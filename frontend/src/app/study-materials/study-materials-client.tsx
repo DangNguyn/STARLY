@@ -468,6 +468,7 @@ function StudyMaterialsPageContent() {
         plan={plan}
         focusSessionId={searchParams.get("session")}
         focusMode={parseSessionMode(searchParams.get("mode"))}
+        focusAttemptId={searchParams.get("attempt")}
         onBack={() => openSubject(null)}
       />
     );
@@ -639,6 +640,7 @@ function MaterialReader({
   plan,
   focusSessionId,
   focusMode = null,
+  focusAttemptId = null,
   onBack,
 }: {
   subject: Subject;
@@ -646,6 +648,8 @@ function MaterialReader({
   focusSessionId?: string | null;
   /* Chế độ mở từ lịch: học mới, ôn lại hoặc xem lại */
   focusMode?: SessionMode | null;
+  /* Xem lại câu sai của đúng lượt làm này (thẻ bài, trang kết quả) */
+  focusAttemptId?: string | null;
   onBack: () => void;
 }) {
   const router = useRouter();
@@ -677,7 +681,8 @@ function MaterialReader({
   const quizReview = useSessionQuizResult(
     plan?.id,
     focusSessionId,
-    focusMode === "review" || focusMode === "revisit"
+    focusMode === "review" || focusMode === "revisit",
+    focusMode === "revisit" ? focusAttemptId : null
   );
 
   useEffect(() => {
@@ -1536,6 +1541,7 @@ function MaterialReader({
           ) : openedFromPlan && (focusMode === "review" || focusMode === "revisit") ? (
           <WrongRetryPanel
             mode={focusMode}
+            kind={quizReview.result?.review_context?.attempt_kind || "original"}
             items={wrongItems("original", quizReview.result?.results)}
             loading={quizReview.loading}
             error={quizReview.error}

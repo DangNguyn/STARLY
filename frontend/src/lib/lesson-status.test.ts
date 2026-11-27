@@ -6,6 +6,7 @@ import {
   buildTodayTasks,
   deriveLock,
   lessonCalendarResult,
+  lessonHref,
   lessonLinksFor,
   lessonStateText,
   lessonPath,
@@ -188,5 +189,10 @@ assert.deepEqual(
 
 // Một đích chung cho mọi trang
 assert.equal(lessonLinksFor("sub").call(null, "s9").review, "/study-materials?subject=sub&session=s9&mode=review");
+
+// Quy chuẩn nút: Xem lại kèm đúng lượt làm; tham số lượt chỉ đi với chế độ Xem lại
+assert.equal(lessonHref("sub", "s9", "revisit", "a1"), "/study-materials?subject=sub&session=s9&mode=revisit&attempt=a1");
+assert.equal(lessonHref("sub", "s9", "review", "a1"), "/study-materials?subject=sub&session=s9&mode=review");
+assert.equal(lessonHref(null, "s9", "learn"), "/study-materials?session=s9&mode=learn");
 
 console.log("OK: lesson-status");

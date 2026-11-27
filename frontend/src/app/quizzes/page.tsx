@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { SmartLoading } from "@/components/loading-play";
 import { getMainTopicTitle } from "@/lib/content-titles";
-import { buildLessonStatuses, lessonLinksFor } from "@/lib/lesson-status";
+import { buildLessonStatuses, deriveLock, lessonHref, lessonLinksFor, type LessonStatus } from "@/lib/lesson-status";
 import { isPass, levelLabel, scoreLevel } from "@/lib/score-rules";
 import {
   IconArrowRight,
@@ -43,6 +43,7 @@ interface Quiz {
   plan_title?: string | null;
   is_retake?: boolean;
   review_plan_id?: string | null;
+  subject_id?: string | null;
   review_status?: string | null;
   review_study_seconds?: number;
   study_session_id?: string | null;
@@ -84,6 +85,9 @@ interface QuizAttempt {
 
 type SubjectGroup = {
   planId: string;
+  subjectId: string | null;
+  /* Trạng thái từng buổi (nguồn chung lesson-status): nút việc tiếp theo, khoá */
+  statusBySession: Map<string, LessonStatus>;
   name: string;
   planTitle: string;
   quizzes: Quiz[];
@@ -248,15 +252,17 @@ function QuizzesContent() {
       const ids = new Set(rawQuizzes.map((quiz) => quiz.id));
       // Chỉ tính lượt đã nộp
       const planAttempts = attempts.filter((attempt) => ids.has(attempt.quiz_id) && attempt.submitted_at);
-      const orderBySession = new Map(
-        buildLessonStatuses({
-          sessions: planSessions[planId] || [],
-          quizzes: rawQuizzes,
-          attempts: planAttempts,
-          todayKey,
-          links: lessonLinksFor(null),
-        }).map((status) => [status.sessionId, status.order])
-      );
+      const subjectId = rawQuizzes.find((quiz) => quiz.subject_id)?.subject_id || null;
+      const statuses = buildLessonStatuses({
+        sessions: planSessions[planId] || [],
+        quizzes: rawQuizzes,
+        attempts: planAttempts,
+        todayKey,
+        links: lessonLinksFor(subjectId),
+        lock: deriveLock(rawQuizzes),
+      });
+      const statusBySession = new Map(statuses.map((status) => [status.sessionId, status]));
+      const orderBySession = new Map(statuses.map((status) => [status.sessionId, status.order]));
       const planQuizzes = rawQuizzes.map((quiz) => ({
         ...quiz,
         session_order: orderBySession.get(String(quiz.study_session_id)) ?? null,
@@ -273,6 +279,8 @@ function QuizzesContent() {
 
       return {
         planId,
+        subjectId,
+        statusBySession,
         name:
           planQuizzes[0]?.subject_name ||
           planQuizzes[0]?.plan_title ||
@@ -784,7 +792,16 @@ function SubjectQuizzes({
               cards: grouped[key]
                 .filter(({ quiz }) => !kind || kindOf(quiz) === kind)
                 .map(({ quiz, latest, state }) => (
-                  <QuizCard key={quiz.id} quiz={quiz} latest={latest} state={state} group={key} today={today} />
+                  <QuizCard
+                    key={quiz.id}
+                    quiz={quiz}
+                    latest={latest}
+                    state={state}
+                    group={key}
+                    today={today}
+                    subjectId={subject.subjectId}
+                    status={subject.statusBySession.get(String(quiz.study_session_id))}
+                  />
                 )),
             }))}
           />
@@ -942,12 +959,16 @@ function QuizCard({
   state,
   group,
   today,
+  subjectId,
+  status,
 }: {
   quiz: Quiz;
   latest: QuizAttempt | undefined;
   state: QuizState;
   group: QuizGroup;
   today: string;
+  subjectId: string | null;
+  status?: LessonStatus;
 }) {
   const [overview, setOverview] = useState<QuizOverview | null>(null);
   const [error, setError] = useState("");
@@ -975,16 +996,27 @@ function QuizCard({
   const questionCount = overview?.question_count ?? quiz.question_count ?? 0;
   const typeLabel =
     overview && overview.fill_count > 0 ? tx("{0} trắc nghiệm · {1} điền", [overview.choice_count, overview.fill_count]) : tx("Trắc nghiệm");
-  const mode = group === "done" ? "revisit" : group === "review" ? "review" : "learn";
-  // Bài tổng hợp: ôn câu sai (quiz gốc + kiểm tra lại) ở trang riêng, có nút làm bài
-  const prepHref = quiz.is_final && quiz.review_plan_id ? `/final-prep/${quiz.review_plan_id}` : null;
-  const materialsHref =
-    context?.subject_id && context?.study_session_id
-      ? `/materials?subject=${encodeURIComponent(context.subject_id)}&session=${encodeURIComponent(context.study_session_id)}&mode=${
-          quiz.is_final ? "revisit" : mode
-        }`
-      : "/study-materials";
-  const lessonHref = prepHref || materialsHref;
+  /*
+   * Quy chuẩn nút (27/11/2026): nút chính lấy "việc tiếp theo" của buổi từ lesson-status (giống Tổng quan, Kế hoạch,
+   * Đánh giá năng lực); nút phụ "Xem lại bài học" mở trang học chế độ Xem lại, thẻ đã nộp kèm đúng lượt làm.
+   * Link ghép từ danh sách bài (subject_id), không chờ API overview của từng thẻ.
+   */
+  const sessionId = String(quiz.study_session_id || context?.study_session_id || "");
+  const lessonSubject = subjectId || context?.subject_id || null;
+  const revisitHref = sessionId
+    ? lessonHref(lessonSubject, sessionId, "revisit", group === "done" ? latest?.attempt_id : null)
+    : "/study-materials";
+  const next = status?.next;
+  // Việc tiếp theo của buổi chỉ gắn vào thẻ của đúng loại bài đó
+  const nextFits = Boolean(
+    next &&
+      (quiz.is_final
+        ? next.kind === "final"
+        : quiz.is_retake
+          ? ["pick_date", "review", "retake"].includes(next.kind)
+          : ["learn", "quiz", "ensure_quiz"].includes(next.kind))
+  );
+  const showRevisit = !(nextFits && next?.kind === "learn" && !next.locked);
 
   /* Điểm: bài đã làm → lần làm gần nhất; ôn tập → lần trước */
   const scoreSource =
@@ -1209,41 +1241,38 @@ function QuizCard({
         {group === "done" && latest ? (
           <Link href={`/quiz-results/${latest.attempt_id}`} className="sp-btn sp-btn-primary h-[42px] justify-center !bg-emerald-600 text-[13.5px]">
             <IconCheck size={16} />
-
-            {tx("Xem câu sai")}
+            {tx("Xem kết quả")}
           </Link>
-        ) : !locked && prepHref ? (
-          // Bài tổng hợp luôn qua trang ôn câu sai trước, nút làm bài 20 câu nằm ở đó (giống mọi trang)
-          <Link href={prepHref} className="sp-btn sp-btn-primary h-[42px] justify-center !bg-[var(--sp-pink)] text-[13.5px]">
-            <IconRepeat size={16} />
-            {tx("Ôn câu sai")}
-          </Link>
-        ) : !locked ? (
-          <Link
-            href={`/quizzes/${quiz.id}`}
-            className={`sp-btn sp-btn-primary h-[42px] justify-center text-[13.5px] ${group === "review" ? "!bg-[var(--sp-pink)]" : ""}`}
+        ) : nextFits && next?.locked ? (
+          <span
+            title={next.lockReason || undefined}
+            className="sp-btn h-[42px] cursor-not-allowed justify-center border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] text-[13.5px] text-[var(--sp-soft)]"
           >
-            <IconPlay size={16} />
-            {/* Cùng nhãn với mọi trang (L7) */}
-            {quiz.is_final ? tx("Làm bài tổng hợp") : quiz.is_retake ? tx("Làm bài kiểm tra lại") : tx("Làm bài kiểm tra")}
-          </Link>
-        ) : group === "review" && !quiz.plan_locked ? (
-          <Link href={lessonHref} className="sp-btn sp-btn-primary h-[42px] justify-center !bg-[var(--sp-pink)] text-[13.5px]">
-            <IconRepeat size={16} />
-
-            {quiz.is_final ? tx("Ôn câu sai") : tx("Vào ôn")}
+            <IconLock size={15} />
+            {tx("Mở sau bài tổng hợp")}
+          </span>
+        ) : nextFits && next?.href ? (
+          <Link
+            href={next.href}
+            className={`sp-btn sp-btn-primary h-[42px] justify-center text-[13.5px] ${group === "review" ? "!bg-[var(--sp-pink)]" : ""} ${
+              showRevisit ? "" : "col-span-2"
+            }`}
+          >
+            {next.kind === "learn" ? <IconBook size={16} /> : next.kind === "final" || next.kind === "review" ? <IconRepeat size={16} /> : <IconPlay size={16} />}
+            {next.label}
           </Link>
         ) : (
           <span className="sp-btn h-[42px] cursor-not-allowed justify-center border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] text-[13.5px] text-[var(--sp-soft)]">
             <IconLock size={15} />
-
-            {quiz.plan_locked ? tx("Đang khoá") : tx("Chưa mở")}
+            {quiz.plan_locked ? tx("Mở sau bài tổng hợp") : tx("Chưa mở")}
           </span>
         )}
-        <Link href={materialsHref} className="sp-btn sp-btn-secondary h-[42px] justify-center text-[13.5px]">
-          {locked && group === "todo" ? <IconBook size={16} /> : <IconFile size={16} />}
-          {locked && group === "todo" ? tx("Vào học") : tx("Xem lại bài học")}
-        </Link>
+        {showRevisit && (
+          <Link href={revisitHref} className="sp-btn sp-btn-secondary h-[42px] justify-center text-[13.5px]">
+            <IconFile size={16} />
+            {tx("Xem lại bài học")}
+          </Link>
+        )}
         <p className="col-span-2 text-[12px] leading-5 text-[var(--sp-muted)]">
           {group === "done"
             ? quiz.is_final

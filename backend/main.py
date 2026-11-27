@@ -7734,6 +7734,7 @@ def get_quizzes(exam_plan_id: UUID | None = None):
         # 7.1. Lấy tên kế hoạch và tên môn học
         plan_subject_map = {}
         plan_title_map = {}
+        plan_subject_id_map = {}
 
         if plan_ids:
             plans_response = (
@@ -7785,9 +7786,13 @@ def get_quizzes(exam_plan_id: UUID | None = None):
                 plan_title_map[plan_id] = (
                     plan.get("title") or "Kế hoạch ôn tập"
                 )
+                if plan.get("subject_id"):
+                    plan_subject_id_map[plan_id] = str(plan["subject_id"])
 
         for quiz in quizzes:
             plan_id = str(quiz.get("exam_plan_id") or "")
+            # Mã môn để nút Xem lại bài học ghép link ngay, không chờ API overview của từng thẻ
+            quiz["subject_id"] = plan_subject_id_map.get(plan_id)
 
             quiz["subject_name"] = plan_subject_map.get(
                 plan_id,

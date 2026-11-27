@@ -6,7 +6,8 @@ import { scoreLevel } from "@/lib/score-rules";
  * Trang Tài liệu học tập mở theo 3 chế độ (từ lịch tháng):
  * - learn: học như bình thường (không có khối riêng);
  * - review: buổi ôn lại, trả lời lại các câu sai của quiz gốc để mở bài kiểm tra lại;
- * - revisit: xem lại buổi đã học kèm danh sách câu sai (chỉ đọc).
+ * - revisit: xem lại buổi đã học kèm danh sách câu sai (chỉ đọc); có &attempt=<lượt> thì là câu sai của đúng lượt đó
+ *   (quiz gốc, kiểm tra lại hoặc bài tổng hợp), không có thì là lượt đầu quiz gốc.
  * Câu hỏi lồng chỉ còn ở lần đầu học (learn).
  */
 
@@ -31,6 +32,7 @@ type AttemptResult = {
   correct_count: number;
   total_questions: number;
   results: ReviewQuestion[];
+  review_context?: { attempt_kind?: "original" | "retake" | "final" } | null;
 };
 
 async function list<T>(url: string): Promise<T[]> {
@@ -41,7 +43,13 @@ async function list<T>(url: string): Promise<T[]> {
 }
 
 /* Kết quả lượt nộp ĐẦU của bài kiểm tra gốc (lượt quyết định phải ôn và câu sai để ôn) */
-export function useSessionQuizResult(planId: string | undefined, sessionId: string | null | undefined, enabled: boolean) {
+export function useSessionQuizResult(
+  planId: string | undefined,
+  sessionId: string | null | undefined,
+  enabled: boolean,
+  /* lượt cụ thể (Xem lại bài học từ thẻ bài / trang kết quả) */
+  attemptId?: string | null
+) {
   const [state, setState] = useState<{ result: AttemptResult | null; loading: boolean; error: string }>({
     result: null,
     loading: false,
@@ -54,6 +62,13 @@ export function useSessionQuizResult(planId: string | undefined, sessionId: stri
     (async () => {
       setState({ result: null, loading: true, error: "" });
       try {
+        if (attemptId) {
+          const response = await fetch(`${API_URL}/api/quiz-attempts/${attemptId}/result`, { cache: "no-store" });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data?.detail || tx("Không thể tải kết quả bài kiểm tra."));
+          if (!cancelled) setState({ result: { ...data, attempt_id: attemptId }, loading: false, error: "" });
+          return;
+        }
         const [quizzes, attempts] = await Promise.all([
           list<Quiz>(`${API_URL}/api/quizzes?exam_plan_id=${planId}`),
           list<Attempt>(`${API_URL}/api/quiz-attempts`),
@@ -85,7 +100,7 @@ export function useSessionQuizResult(planId: string | undefined, sessionId: stri
     return () => {
       cancelled = true;
     };
-  }, [enabled, planId, sessionId]);
+  }, [enabled, planId, sessionId, attemptId]);
 
   return state;
 }
@@ -144,7 +159,11 @@ export function SessionModeBanner({
         <p className="text-lg font-extrabold text-[var(--sp-ink)]">{topicTitle}</p>
         <p className="text-sm text-[var(--sp-text-2)]">
           {percent !== null
-            ? tx("Bài kiểm tra: {0}/{1} câu ({2}%).", [result?.correct_count, result?.total_questions, percent])
+            ? result?.review_context?.attempt_kind === "retake"
+              ? tx("Kiểm tra lại: {0}/{1} câu ({2}%).", [result?.correct_count, result?.total_questions, percent])
+              : result?.review_context?.attempt_kind === "final"
+                ? tx("Bài tổng hợp: {0}/{1} câu ({2}%).", [result?.correct_count, result?.total_questions, percent])
+                : tx("Bài kiểm tra: {0}/{1} câu ({2}%).", [result?.correct_count, result?.total_questions, percent])
             : tx("Ôn lại tóm tắt và các câu sai của buổi này.")}
         </p>
       </div>

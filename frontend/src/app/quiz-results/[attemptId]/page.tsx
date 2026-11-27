@@ -9,11 +9,11 @@ import LessonPeek, { type LessonPeekRequest } from "@/components/lesson-peek";
 import Link from "next/link";
 import { getMainTopicTitle, stripOutlineNumbers } from "@/lib/content-titles";
 import WrongAnswerReview, { type Mistake } from "@/components/wrong-answer-review";
+import { lessonHref } from "@/lib/lesson-status";
 import {
   IconAlert,
   IconArrowLeft,
   IconArrowRight,
-  IconBook,
   IconBulb,
   IconCalendar,
   IconCheck,
@@ -400,10 +400,11 @@ export default function QuizResultPage() {
   // Kế hoạch đang khoá chờ bài tổng hợp: chưa làm được bài kiểm tra lại, nên không bắt chọn ngày (chỉ nhắc)
   const needsReviewDate = dateMissing && planLocked === false;
   const dateWaitsForFinal = dateMissing && planLocked === true;
-  const materialsHref = context?.subject_id
-    ? `/study-materials?subject=${encodeURIComponent(context.subject_id)}&session=${encodeURIComponent(context.study_session_id)}`
+  // Quy chuẩn nút (27/11/2026): Xem lại bài học kèm đúng lượt này; Vào ôn = chế độ ôn câu sai của buổi
+  const materialsHref = context?.study_session_id
+    ? lessonHref(context.subject_id, context.study_session_id, "revisit", attemptId)
     : "/study-materials";
-  const reviewModeHref = context?.subject_id ? `${materialsHref}&mode=review` : materialsHref;
+  const reviewModeHref = context?.study_session_id ? lessonHref(context.subject_id, context.study_session_id, "review") : materialsHref;
   const finalPrepHref = retake?.review_plan_id ? `/final-prep/${retake.review_plan_id}` : reviewModeHref;
   // Không gắn session: trang học tự mở ngày đầu tiên chưa xong (buổi kế tiếp)
   const nextLessonHref = context?.subject_id ? `/study-materials?subject=${encodeURIComponent(context.subject_id)}` : "/study-materials";
@@ -481,23 +482,30 @@ export default function QuizResultPage() {
 
             {tx("Xem đánh giá điểm yếu")}
           </button>
-          {finalRequired ? (
+          {finalRequired && !isFinal ? (
             <Link href={finalPrepHref} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
               <IconRepeat size={16} />
-
-              {tx("Ôn câu sai và làm bài tổng hợp 20 câu")}
+              {tx("Ôn câu sai")}
             </Link>
+          ) : !isFinal && retake && retake.status !== "completed" && planLocked ? (
+            <span className="sp-btn cursor-not-allowed border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] px-4 py-2.5 text-sm text-[var(--sp-soft)]">
+              <IconLock size={16} />
+              {tx("Mở sau bài tổng hợp")}
+            </span>
           ) : !isFinal && retake && retake.status === "in_progress" ? (
             <Link href={`/quizzes/${retake.quiz_id}`} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
               <IconRepeat size={16} />
-
-              {tx("Làm lại câu sai")}
+              {tx("Làm bài kiểm tra lại")}
             </Link>
+          ) : !isFinal && retake && retake.status !== "completed" && (!reviewDate || reviewDatePassed) ? (
+            <button type="button" onClick={() => setPickerOpen(true)} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
+              <IconCalendar size={16} />
+              {tx("Chọn ngày ôn")}
+            </button>
           ) : !isFinal && retake && retake.status !== "completed" ? (
-            <Link href={reviewModeHref} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm" title={tx("Trả lời Tự kiểm tra nhanh để mở bài kiểm tra lại")}>
+            <Link href={reviewModeHref} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm" title={tx("Trả lời lại câu sai để mở bài kiểm tra lại")}>
               <IconRepeat size={16} />
-
-              {tx("Ôn để làm lại câu sai")}
+              {tx("Vào ôn")}
             </Link>
           ) : (
             <Link href="/quizzes" className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
@@ -822,6 +830,7 @@ export default function QuizResultPage() {
           weakAreas={weakAreas}
           retake={retake}
           materialsHref={reviewModeHref}
+          planLocked={planLocked === true}
           dayLabel={dayLabel}
           reviewDate={reviewDate}
           onPickDate={() => setPickerOpen(true)}
@@ -878,6 +887,7 @@ function RoadmapSection({
   weakAreas,
   retake,
   materialsHref,
+  planLocked,
   dayLabel,
   reviewDate,
   onPickDate,
@@ -891,6 +901,8 @@ function RoadmapSection({
   weakAreas: WeakArea[];
   retake: ReviewContext["retake"];
   materialsHref: string;
+  /* Kế hoạch đang khoá chờ bài tổng hợp của buổi khác */
+  planLocked: boolean;
   dayLabel: string;
   reviewDate: string | null;
   onPickDate: () => void;
@@ -1072,6 +1084,11 @@ function RoadmapSection({
 
             {tx("Thử tạo lại")}
           </button>
+        ) : retake && !retakeDone && planLocked ? (
+          <span className="sp-btn w-fit shrink-0 cursor-not-allowed border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] px-4 py-2.5 text-sm text-[var(--sp-soft)]">
+            <IconLock size={15} />
+            {tx("Mở sau bài tổng hợp")}
+          </span>
         ) : retake && retakeOpen ? (
           <Link href={`/quizzes/${retake.quiz_id}`} className="sp-btn sp-btn-primary w-fit shrink-0 px-4 py-2.5 text-sm">
 
@@ -1080,9 +1097,8 @@ function RoadmapSection({
           </Link>
         ) : !retakeDone ? (
           <Link href={materialsHref} className="sp-btn sp-btn-primary w-fit shrink-0 px-4 py-2.5 text-sm">
-            <IconBook size={15} />
-
-            {tx("Học lại & tự kiểm tra")}
+            <IconRepeat size={15} />
+            {tx("Vào ôn")}
           </Link>
         ) : null}
       </div>

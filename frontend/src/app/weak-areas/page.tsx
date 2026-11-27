@@ -24,7 +24,7 @@ import {
   IconTarget,
   Sparkle,
 } from "@/components/icons";
-import { buildLessonStatuses, lessonLinksFor, type LessonStatus } from "@/lib/lesson-status";
+import { buildLessonStatuses, lessonHref as sharedLessonHref, lessonLinksFor, type LessonStatus } from "@/lib/lesson-status";
 import { PASS_SCORE, isPass, levelLabel, scoreLevel } from "@/lib/score-rules";
 
 const API_URL =
@@ -630,8 +630,7 @@ function WeakAreasPageContent() {
     : null;
   const lastStudy = analysis.lastSessionDate ? formatDate(analysis.lastSessionDate).slice(0, 5) : "";
 
-  const lessonHref = (lesson: LessonScore, mode: "review" | "revisit") =>
-    `/materials?subject=${encodeURIComponent(subject.id)}&session=${encodeURIComponent(lesson.session.id)}&mode=${mode}`;
+  const lessonHref = (lesson: LessonScore, mode: "review" | "revisit") => sharedLessonHref(subject.id, lesson.session.id, mode);
 
   /* Trạng thái bài ôn của một bài học: cùng nút "việc tiếp theo" với mọi trang (L7) */
   const reviewFor = (lesson: LessonScore): ReviewInfo => {
@@ -1090,7 +1089,7 @@ function WeakAreasPageContent() {
 
         <div className="col-span-2 grid grid-cols-1 gap-3 border-t border-white/15 pt-4 sm:grid-cols-3 xl:col-start-2">
           <Link
-            href={`/materials?subject=${encodeURIComponent(subject.id)}`}
+            href={`/study-materials?subject=${encodeURIComponent(subject.id)}`}
             className="sp-btn h-[42px] whitespace-nowrap border-2 border-white/25 px-3 text-[13.5px] text-white hover:bg-white/10"
           >
             <IconFile size={16} />

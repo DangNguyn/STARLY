@@ -405,7 +405,7 @@ export default function StudyPlanDetailPage() {
           )[0];
         const reviewDate = pendingReviewId ? retakeQuiz?.review_date || null : null;
         const base = plan?.subject_id
-          ? `/materials?subject=${encodeURIComponent(plan.subject_id)}&session=${encodeURIComponent(session.id)}`
+          ? `/study-materials?subject=${encodeURIComponent(plan.subject_id)}&session=${encodeURIComponent(session.id)}`
           : `/study-materials?session=${encodeURIComponent(session.id)}`;
         const currentScore = latestAny
           ? Number(latestAny.total_questions)

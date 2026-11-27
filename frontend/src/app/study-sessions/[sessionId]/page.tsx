@@ -30,7 +30,7 @@ export default function StudySessionRedirect() {
         const mode = detail?.session?.status === "completed" ? "revisit" : "learn";
         if (!cancelled) {
           router.replace(
-            `/materials?subject=${encodeURIComponent(plan.subject_id)}&session=${encodeURIComponent(sessionId)}&mode=${mode}`
+            `/study-materials?subject=${encodeURIComponent(plan.subject_id)}&session=${encodeURIComponent(sessionId)}&mode=${mode}`
           );
         }
       } catch {

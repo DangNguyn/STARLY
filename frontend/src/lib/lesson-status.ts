@@ -124,13 +124,27 @@ export type LessonStatus = {
 export type LessonLinks = (sessionId: string) => { learn: string; review: string; revisit: string };
 
 /* Một đích duy nhất cho mọi trang: trang Tài liệu học tập của buổi, theo chế độ */
+/*
+ * Link tới trang học, dùng chung cho mọi trang (quy chuẩn nút 27/11/2026).
+ * attemptId (chỉ với revisit): Xem lại kèm câu sai của đúng lượt đó.
+ */
+export function lessonHref(
+  subjectId: string | null | undefined,
+  sessionId: string,
+  mode: "learn" | "review" | "revisit",
+  attemptId?: string | null
+) {
+  const subject = subjectId ? `subject=${encodeURIComponent(subjectId)}&` : "";
+  const attempt = mode === "revisit" && attemptId ? `&attempt=${encodeURIComponent(attemptId)}` : "";
+  return `/study-materials?${subject}session=${encodeURIComponent(sessionId)}&mode=${mode}${attempt}`;
+}
+
 export function lessonLinksFor(subjectId?: string | null): LessonLinks {
-  return (sessionId) => {
-    const base = subjectId
-      ? `/study-materials?subject=${encodeURIComponent(subjectId)}&session=${encodeURIComponent(sessionId)}`
-      : `/study-materials?session=${encodeURIComponent(sessionId)}`;
-    return { learn: `${base}&mode=learn`, review: `${base}&mode=review`, revisit: `${base}&mode=revisit` };
-  };
+  return (sessionId) => ({
+    learn: lessonHref(subjectId, sessionId, "learn"),
+    review: lessonHref(subjectId, sessionId, "review"),
+    revisit: lessonHref(subjectId, sessionId, "revisit"),
+  });
 }
 
 /* Trang không gọi /lock: suy ra khoá từ bài kiểm tra lại / bài tổng hợp đang "final_required" */

@@ -41,6 +41,7 @@ function isRight(item: WrongItem, answer: string) {
 
 export default function WrongRetryPanel({
   mode,
+  kind = "original",
   items,
   loading,
   error,
@@ -50,6 +51,8 @@ export default function WrongRetryPanel({
   onPeekLesson,
 }: {
   mode: "review" | "revisit";
+  /* lượt đang xem: quiz gốc / kiểm tra lại / bài tổng hợp (chỉ đổi chữ) */
+  kind?: "original" | "retake" | "final";
   items: WrongItem[];
   loading: boolean;
   error: string;
@@ -80,7 +83,11 @@ export default function WrongRetryPanel({
           ) : loading ? (
             tx("Đang tải câu sai…")
           ) : (
-            tx("{0} câu sai của quiz gốc", [total])
+            kind === "retake"
+              ? tx("{0} câu sai của bài kiểm tra lại", [total])
+              : kind === "final"
+                ? tx("{0} câu sai của bài tổng hợp", [total])
+                : tx("{0} câu sai của quiz gốc", [total])
           )}
         </h2>
       </div>
