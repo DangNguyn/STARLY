@@ -1800,7 +1800,6 @@ export const EN: Record<string, string> = {
   "Bài tổng hợp": "Final quiz",
   "Tạm khoá: làm xong bài tổng hợp 20 câu để mở": "Paused: finish the 20-question final quiz to unlock",
   "Kế hoạch đang tạm khoá: làm xong bài tổng hợp 20 câu để mở.": "The plan is paused: finish the 20-question final quiz to unlock it.",
-  "Cần làm bài tổng hợp 20 câu": "20-question final quiz needed",
   "Đã ôn xong · Cần chú ý": "Reviewed · Needs attention",
   "Ưu tiên {0} · Buổi {1}": "Priority {0} · Session {1}",
   "Lần đầu {0}% · Lần gần nhất {1}%": "First try {0}% · Latest {1}%",

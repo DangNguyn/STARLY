@@ -352,6 +352,8 @@ type Review = {
   text: string;
   label: string;
   href: string;
+  /* Kế hoạch đang khoá chờ bài tổng hợp: chưa làm được */
+  locked?: boolean;
 };
 
 type Lesson = {
@@ -390,6 +392,7 @@ type WeakItem = {
   tone: Review["tone"];
   label: string;
   href: string;
+  locked?: boolean;
 };
 
 type WeekDay = { key: string; label: string; learn: number; learnDone: number; reviews: number };
@@ -461,7 +464,19 @@ function buildView(data: Dashboard, todayKey: string) {
     const href = next.href || links(status.sessionId).learn;
     const dateKey = status.review?.reviewDate?.slice(0, 10) || null;
     if (next.kind === "final") {
-      return { dateKey, rank: 0, tone: "red", text: tx("Cần làm bài tổng hợp 20 câu"), label: next.label, href };
+      return { dateKey, rank: -1, tone: "red", text: tx("Bắt buộc: làm bài tổng hợp 20 câu"), label: next.label, href };
+    }
+    // Giống Đánh giá năng lực: việc đang khoá xếp sau các việc làm được
+    if (next.locked) {
+      return {
+        dateKey,
+        rank: 2.5,
+        tone: "muted",
+        text: dateKey && dateKey < todayKey ? tx("Quá hạn từ {0} · mở sau bài tổng hợp", [dayMonth(dateKey)]) : tx("Mở sau bài tổng hợp"),
+        label: tx("Mở sau bài tổng hợp"),
+        href,
+        locked: true,
+      };
     }
     if (next.kind === "pick_date") {
       return { dateKey: null, rank: 1, tone: "pink", text: tx("Chưa chọn ngày ôn"), label: next.label, href };
@@ -535,6 +550,7 @@ function buildView(data: Dashboard, todayKey: string) {
         tone: weakest.review.tone,
         label: weakest.review.label,
         href: weakest.review.href,
+        locked: weakest.review.locked,
       };
     });
   } else {
@@ -548,6 +564,7 @@ function buildView(data: Dashboard, todayKey: string) {
       tone: lesson.review.tone,
       label: lesson.review.label,
       href: lesson.review.href,
+      locked: lesson.review.locked,
     }));
   }
 
@@ -1099,14 +1116,21 @@ function WeakCard({ view, loading }: { view: View; loading: boolean }) {
                     )}
                     {item.text}
                   </p>
-                  <Link
-                    href={item.href}
-                    className={`sp-btn mt-2.5 h-9 w-[120px] text-[13px] ${
-                      index === 0 ? "sp-btn-primary !bg-[var(--sp-pink)]" : "sp-btn-secondary !text-[var(--sp-peri-dark)]"
-                    }`}
-                  >
-                    {item.label}
-                  </Link>
+                  {item.locked ? (
+                    <span className="sp-btn mt-2.5 h-9 w-fit min-w-[140px] cursor-not-allowed justify-center whitespace-nowrap border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] px-4 text-[13px] text-[var(--sp-soft)]">
+                      <IconLock size={13} />
+                      {item.label}
+                    </span>
+                  ) : (
+                    <Link
+                      href={item.href}
+                      className={`sp-btn mt-2.5 h-9 w-fit min-w-[140px] justify-center whitespace-nowrap px-4 text-[13px] ${
+                        index === 0 ? "sp-btn-primary !bg-[var(--sp-pink)]" : "sp-btn-secondary !text-[var(--sp-peri-dark)]"
+                      }`}
+                    >
+                      {item.label}
+                    </Link>
+                  )}
                 </div>
               </li>
             ))}
