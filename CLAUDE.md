@@ -102,3 +102,7 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 ## Quy chuẩn nút (27/11/2026)
 - Nút chính của một buổi ở MỌI trang (Tổng quan, Kế hoạch, lịch, Đánh giá năng lực, Kiểm tra kiến thức, Kết quả bài làm) lấy từ `LessonStatus.next` (lesson-status.ts): Vào học / Làm bài kiểm tra / Chọn ngày ôn / Vào ôn / Làm bài kiểm tra lại / Ôn câu sai (→ /final-prep) / Xem lại; kế hoạch khoá thì "Mở sau bài tổng hợp" không bấm được.
 - Link trang học chỉ ghép bằng `lessonHref(subject, session, mode, attemptId?)` (đường `/study-materials`). Nút phụ của một lượt làm: "Xem kết quả" (/quiz-results) và "Xem lại bài học" (`mode=revisit&attempt=<lượt>` → trang học hiện câu sai của đúng lượt đó).
+
+## Bộ nhớ đệm API chỉ đọc (28/11/2026)
+- `backend/read_cache.py`: `@cached_read` (đặt ngay dưới `@app.get`) nhớ kết quả theo người dùng + ngày; mọi lệnh ghi Supabase (insert/update/upsert/delete) xoá sạch bộ nhớ (`install_write_hooks`). Đang dùng cho kết quả bài làm, overview, khoá kế hoạch, final-prep, danh sách bài/lượt làm/buổi học/kế hoạch/môn/tài liệu/chunks, weak-areas, câu hỏi quiz. API GET nào có ghi dữ liệu (vd. `/api/topics`) thì KHÔNG gắn. Supabase giả trong test tự bỏ qua bộ nhớ. Test: `test_read_cache.py`.
+- Lần mở đầu của API kết quả chạy song song các nhóm truy vấn độc lập (`_run_parallel`).

@@ -19,6 +19,10 @@ from ai_text import generate_light_text
 from claude_client import generate_claude_text
 from flashcard_quality import cards_look_ok, parse_cards_json
 from claude_client import claude_health, is_claude_configured
+from read_cache import cached_read, install_write_hooks
+
+# Mọi lệnh ghi Supabase xoá bộ nhớ đệm của các API chỉ đọc (read_cache.py)
+install_write_hooks()
 from document_analyzer import (
     analyze_document_with_claude,
     build_outline,
@@ -1337,6 +1341,7 @@ def create_subject(subject: SubjectCreate):
 
 
 @app.get("/api/subjects")
+@cached_read
 def get_subjects():
     try:
         response = (
@@ -1408,6 +1413,7 @@ def create_exam_plan(plan: ExamPlanCreate):
 
 
 @app.get("/api/exam-plans")
+@cached_read
 def get_exam_plans():
     try:
         # 1. Lấy danh sách kế hoạch
@@ -3803,6 +3809,7 @@ def complete_study_session(session_id: UUID):
 
 
 @app.get("/api/study-sessions")
+@cached_read
 def get_study_sessions(
     topic_id: UUID | None = None,
     exam_plan_id: UUID | None = None
@@ -4054,6 +4061,7 @@ def get_study_sessions(
         )
 
 @app.get("/api/study-sessions/{session_id}")
+@cached_read
 def get_study_session_detail(session_id: UUID):
     try:
         # 1. Lấy thông tin buổi học
@@ -4492,6 +4500,7 @@ async def upload_study_material(
         )
 
 @app.get("/api/study-materials")
+@cached_read
 def get_study_materials(exam_plan_id: UUID | None = None):
     try:
         query = (
@@ -4789,6 +4798,7 @@ def process_study_material(material_id: UUID):
 
     
 @app.get("/api/study-materials/{material_id}/chunks")
+@cached_read
 def get_material_chunks(material_id: UUID):
     try:
         # 1. Kiểm tra tài liệu có thuộc người dùng hiện tại không
@@ -5127,6 +5137,7 @@ NỘI DUNG TÀI LIỆU:
 
 
 @app.get("/api/quizzes/{quiz_id}/questions")
+@cached_read
 def get_quiz_questions(quiz_id: UUID):
     try:
         # 1. Kiểm tra Quiz có tồn tại và thuộc người dùng
@@ -6268,6 +6279,7 @@ def _final_quiz_id_of(review_plan_id):
 
 
 @app.get("/api/exam-plans/{exam_plan_id}/lock")
+@cached_read
 def get_plan_lock(exam_plan_id: UUID):
     """Kế hoạch có đang khoá chờ bài tổng hợp 20 câu không (để hiện banner, ổ khoá)."""
     lock = _final_lock_for_plan(str(exam_plan_id))
@@ -6305,6 +6317,7 @@ def _final_prep_plan(review_plan_id):
 
 
 @app.get("/api/review-plans/{review_plan_id}/final-prep")
+@cached_read
 def get_final_prep(review_plan_id: UUID):
     """
     Trang ôn câu sai trước bài tổng hợp 20 câu: lượt đầu quiz gốc + lượt mới nhất
@@ -7167,6 +7180,7 @@ def _attempt_answer_stats(attempt_id):
 
 
 @app.get("/api/quizzes/{quiz_id}/overview")
+@cached_read
 def get_quiz_overview(quiz_id: UUID):
     """
     Tổng quan trước khi làm bài: phạm vi, số câu, thời gian, kết quả lần trước
@@ -7421,6 +7435,7 @@ def get_quiz_overview(quiz_id: UUID):
 
 @app.get("/api/quizzes")
 
+@cached_read
 def get_quizzes(exam_plan_id: UUID | None = None):
     try:
         # 1. Lấy danh sách Quiz
@@ -10256,7 +10271,18 @@ def _normalize_result_options(raw_options):
     return []
 
 
+def _run_parallel(*tasks):
+    """Chạy vài truy vấn độc lập cùng lúc (giữ người dùng hiện tại trong từng luồng)."""
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+        futures = [pool.submit(contextvars.copy_context().run, task) for task in tasks]
+        return [future.result() for future in futures]
+
+
 @app.get("/api/quiz-attempts/{attempt_id}/result")
+@cached_read
 def get_quiz_attempt_result(attempt_id: UUID):
     try:
         # 1. Kiểm tra lượt làm bài
@@ -10282,13 +10308,38 @@ def get_quiz_attempt_result(attempt_id: UUID):
                 detail="Lượt làm bài chưa được nộp."
             )
 
-        # 2. Lấy thông tin Quiz
-        quiz_response = (
-            supabase.table("quizzes")
-            .select("id, title")
-            .eq("id", attempt["quiz_id"])
-            .eq("user_id", current_user_id())
-            .execute()
+        # 2–4. Quiz, câu hỏi, câu trả lời: độc lập nhau nên hỏi Supabase cùng lúc
+        quiz_response, questions_response, answers_response = _run_parallel(
+            lambda: (
+                supabase.table("quizzes")
+                .select("id, title")
+                .eq("id", attempt["quiz_id"])
+                .eq("user_id", current_user_id())
+                .execute()
+            ),
+            lambda: (
+                supabase.table("quiz_questions")
+                .select(
+                    "id, question_text, correct_answer, "
+                    "explanation, points, question_order, "
+                    "source_chunk_id, options, question_type, difficulty_level"
+                )
+                .eq("quiz_id", attempt["quiz_id"])
+                .eq("user_id", current_user_id())
+                .eq("status", "ready")
+                .order("question_order")
+                .execute()
+            ),
+            lambda: (
+                supabase.table("quiz_answers")
+                .select(
+                    "question_id, selected_answer, "
+                    "is_correct, earned_points"
+                )
+                .eq("attempt_id", str(attempt_id))
+                .eq("user_id", current_user_id())
+                .execute()
+            ),
         )
 
         if not quiz_response.data:
@@ -10297,83 +10348,263 @@ def get_quiz_attempt_result(attempt_id: UUID):
                 detail="Không tìm thấy Quiz."
             )
 
-        # 3. Lấy danh sách câu hỏi
-        questions_response = (
-            supabase.table("quiz_questions")
-            .select(
-                "id, question_text, correct_answer, "
-                "explanation, points, question_order, "
-                "source_chunk_id, options, question_type, difficulty_level"
-            )
-            .eq("quiz_id", attempt["quiz_id"])
-            .eq("user_id", current_user_id())
-            .eq("status", "ready")
-            .order("question_order")
-            .execute()
-        )
-
         questions = questions_response.data or []
-
-        # 4. Lấy câu trả lời của sinh viên
-        answers_response = (
-            supabase.table("quiz_answers")
-            .select(
-                "question_id, selected_answer, "
-                "is_correct, earned_points"
-            )
-            .eq("attempt_id", str(attempt_id))
-            .eq("user_id", current_user_id())
-            .execute()
-        )
 
         answers_by_question = {
             str(answer["question_id"]): answer
             for answer in (answers_response.data or [])
         }
 
-        # 5. Lấy vị trí tài liệu nguồn của các câu hỏi
-        source_chunk_ids = list({
-            str(question["source_chunk_id"])
-            for question in questions
-            if question.get("source_chunk_id")
-        })
+        # 5, 7–8, 9: ba nhóm truy vấn độc lập (nguồn tài liệu / đánh giá AI + buổi ôn / ngữ cảnh buổi học) chạy cùng lúc
+        def load_sources():
+            # 5. Lấy vị trí tài liệu nguồn của các câu hỏi
+            source_chunk_ids = list({
+                str(question["source_chunk_id"])
+                for question in questions
+                if question.get("source_chunk_id")
+            })
 
-        source_chunk_map = {}
+            source_chunk_map = {}
 
-        if source_chunk_ids:
-            chunk_response = (
-                supabase.table("material_chunks")
-                .select(
-                    "id, content, page_number, chunk_index, material_id"
+            if source_chunk_ids:
+                chunk_response = (
+                    supabase.table("material_chunks")
+                    .select(
+                        "id, content, page_number, chunk_index, material_id"
+                    )
+                    .eq("user_id", current_user_id())
+                    .in_("id", source_chunk_ids)
+                    .execute()
                 )
-                .eq("user_id", current_user_id())
-                .in_("id", source_chunk_ids)
-                .execute()
-            )
 
-            source_chunk_map = {
-                str(chunk["id"]): chunk
-                for chunk in (chunk_response.data or [])
-            }
+                source_chunk_map = {
+                    str(chunk["id"]): chunk
+                    for chunk in (chunk_response.data or [])
+                }
 
-        # Tên tài liệu nguồn để ghi chú "trích từ ... trang ..."
-        material_ids = list({
-            str(chunk.get("material_id"))
-            for chunk in source_chunk_map.values()
-            if chunk.get("material_id")
-        })
-        material_name_map = {}
+            # Tên tài liệu nguồn để ghi chú "trích từ ... trang ..."
+            material_ids = list({
+                str(chunk.get("material_id"))
+                for chunk in source_chunk_map.values()
+                if chunk.get("material_id")
+            })
+            material_name_map = {}
 
-        if material_ids:
-            material_name_map = {
-                str(item["id"]): item.get("file_name")
-                for item in (
-                    supabase.table("study_materials")
-                    .select("id, file_name")
-                    .in_("id", material_ids)
+            if material_ids:
+                material_name_map = {
+                    str(item["id"]): item.get("file_name")
+                    for item in (
+                        supabase.table("study_materials")
+                        .select("id, file_name")
+                        .in_("id", material_ids)
+                        .execute()
+                    ).data or []
+                }
+            return source_chunk_map, material_name_map
+
+        def load_assessment():
+            # 7. Lấy đánh giá AI của lượt làm bài.
+            # Kết quả điểm không được phụ thuộc vào quyền đọc bảng đánh giá.
+            assessment_read_error = None
+
+            try:
+                assessment_response = (
+                    supabase.table("quiz_assessments")
+                    .select(
+                        "id, mastery_level, summary, strengths, "
+                        "weak_areas, recommendations, ai_model, "
+                        "assessment_status, created_at"
+                    )
+                    .eq("quiz_attempt_id", str(attempt_id))
+                    .eq("user_id", current_user_id())
+                    .limit(1)
+                    .execute()
+                )
+
+                ai_assessment = (
+                    assessment_response.data[0]
+                    if assessment_response.data
+                    else None
+                )
+
+                if not ai_assessment:
+                    raise ValueError(
+                        "Chưa có bản ghi đánh giá cho lượt làm bài."
+                    )
+            except Exception as assessment_error:
+                print(
+                    "Không thể đọc quiz_assessments:",
+                    str(assessment_error)
+                )
+                score = float(attempt.get("score") or 0)
+                fallback_mastery = mastery_for_score(score)
+                if score < WEAK_BELOW:
+                    fallback_summary = (
+                        "Bạn chưa nắm được phần lớn kiến thức của bài này. Hãy ôn lại các phần "
+                        "trả lời sai trước khi làm bài kiểm tra lại."
+                    )
+                    fallback_recommendations = [
+                        "Ôn lại toàn bộ nội dung trong các câu trả lời sai.",
+                        "Làm bài kiểm tra lại sau khi ôn xong."
+                    ]
+                elif not is_pass(score):
+                    fallback_summary = (
+                        "Bạn đã nắm được một phần kiến thức, nhưng vẫn cần củng cố "
+                        "trước khi đạt mức 80%."
+                    )
+                    fallback_recommendations = [
+                        "Ôn lại các câu trả lời chưa chính xác rồi làm bài kiểm tra lại."
+                    ]
+                else:
+                    fallback_summary = (
+                        "Bạn đã đạt yêu cầu và nắm vững phần lớn kiến thức."
+                    )
+                    fallback_recommendations = [
+                        "Chuyển sang buổi học tiếp theo trong kế hoạch."
+                    ]
+                    fallback_mastery = "mastered"
+
+                ai_assessment = {
+                    "id": None,
+                    "mastery_level": fallback_mastery,
+                    "summary": fallback_summary,
+                    "strengths": [],
+                    "weak_areas": [],
+                    "recommendations": fallback_recommendations,
+                    "ai_model": "Fallback",
+                    "assessment_status": "not_persisted"
+                }
+                assessment_read_error = (
+                    "Chưa thể tải đánh giá năng lực do thiếu quyền truy cập "
+                    "bảng quiz_assessments."
+                )
+
+            # 8. Tìm Review Plan
+            review_plan = None
+
+            # 8.1. Tìm theo assessment_id của lượt làm bài hiện tại
+            if ai_assessment and ai_assessment.get("id"):
+                review_plan_response = (
+                    supabase.table("review_plans")
+                    .select(
+                        "id, assessment_id, review_items, "
+                        "overall_goal, status, retake_quiz_id, "
+                        "review_study_seconds, created_at, "
+                        "updated_at"
+                    )
+                    .eq("assessment_id", ai_assessment["id"])
+                    .eq("user_id", current_user_id())
+                    .limit(1)
+                    .execute()
+                )
+
+                if review_plan_response.data:
+                    review_plan = review_plan_response.data[0]
+
+            # 8.2. Nếu đây là bài kiểm tra lại,
+            # tìm Review Plan gốc bằng retake_quiz_id
+            if not review_plan:
+                review_plan_response = (
+                    supabase.table("review_plans")
+                    .select(
+                        "id, assessment_id, review_items, "
+                        "overall_goal, status, retake_quiz_id, "
+                        "review_study_seconds, created_at, "
+                        "updated_at"
+                    )
+                    .eq("retake_quiz_id", attempt["quiz_id"])
+                    .eq("user_id", current_user_id())
+                    .limit(1)
+                    .execute()
+                )
+
+                if review_plan_response.data:
+                    review_plan = review_plan_response.data[0]
+            return ai_assessment, assessment_read_error, review_plan
+
+        def load_context():
+            # 9. Trả kết quả
+            # Ngữ cảnh ôn lại: buổi học gốc, tuần học, bài kiểm tra lại
+            review_context = None
+
+            try:
+                # Bài tổng hợp 20 câu (L4): ngữ cảnh là buổi học gốc của bài kiểm tra lại
+                final_plan = _review_plan_by_final_quiz(attempt["quiz_id"])
+                if final_plan and final_plan.get("retake_quiz_id"):
+                    original_quiz_id, own_retake_plan = _resolve_original_quiz(
+                        final_plan["retake_quiz_id"]
+                    )
+                else:
+                    original_quiz_id, own_retake_plan = _resolve_original_quiz(
+                        attempt["quiz_id"]
+                    )
+                original_quiz_rows = (
+                    supabase.table("quizzes")
+                    .select("id, title, study_session_id")
+                    .eq("id", original_quiz_id)
+                    .limit(1)
                     .execute()
                 ).data or []
-            }
+                session_id = (
+                    original_quiz_rows[0].get("study_session_id")
+                    if original_quiz_rows
+                    else None
+                )
+                review_context = (
+                    _session_day_context(session_id) if session_id else None
+                )
+
+                if review_context is not None:
+                    retake_plan = own_retake_plan or _find_retake_plan_for_quiz(
+                        original_quiz_id
+                    )
+                    retake_info = None
+
+                    if retake_plan:
+                        retake_quiz_rows = (
+                            supabase.table("quizzes")
+                            .select("id, title")
+                            .eq("id", str(retake_plan["retake_quiz_id"]))
+                            .limit(1)
+                            .execute()
+                        ).data or []
+                        retake_info = {
+                            "review_plan_id": str(retake_plan["id"]),
+                            "quiz_id": str(retake_plan["retake_quiz_id"]),
+                            "title": (
+                                retake_quiz_rows[0]["title"]
+                                if retake_quiz_rows
+                                else "Kiểm tra lại"
+                            ),
+                            "status": retake_plan.get("status"),
+                            "review_date": _plan_review_date(retake_plan),
+                        }
+
+                    plan_extra = _review_plan_by_id_safe(retake_plan["id"]) if retake_plan else None
+                    if retake_info and plan_extra:
+                        retake_info["final_quiz_id"] = (
+                            str(plan_extra["final_quiz_id"]) if plan_extra.get("final_quiz_id") else None
+                        )
+                        retake_info["needs_attention"] = bool(plan_extra.get("needs_attention"))
+
+                    review_context["is_retake"] = own_retake_plan is not None or bool(final_plan)
+                    # "original" | "retake" | "final": trang kết quả hiển thị theo loại bài
+                    review_context["attempt_kind"] = (
+                        "final" if final_plan else "retake" if own_retake_plan else "original"
+                    )
+                    review_context["original_quiz_id"] = original_quiz_id
+                    review_context["retake"] = retake_info
+                    review_context["review_level"] = _review_level(
+                        attempt.get("score")
+                    )
+
+            except Exception as context_error:
+                print("Không thể tạo ngữ cảnh ôn lại:", str(context_error))
+            return review_context
+
+        (source_chunk_map, material_name_map), (ai_assessment, assessment_read_error, review_plan), review_context = _run_parallel(
+            load_sources, load_assessment, load_context
+        )
 
         # 6. Ghép câu hỏi, câu trả lời và nguồn tài liệu
         results = []
@@ -10446,202 +10677,6 @@ def get_quiz_attempt_result(attempt_id: UUID):
                     else None
                 ),
             })
-
-        # 7. Lấy đánh giá AI của lượt làm bài.
-        # Kết quả điểm không được phụ thuộc vào quyền đọc bảng đánh giá.
-        assessment_read_error = None
-
-        try:
-            assessment_response = (
-                supabase.table("quiz_assessments")
-                .select(
-                    "id, mastery_level, summary, strengths, "
-                    "weak_areas, recommendations, ai_model, "
-                    "assessment_status, created_at"
-                )
-                .eq("quiz_attempt_id", str(attempt_id))
-                .eq("user_id", current_user_id())
-                .limit(1)
-                .execute()
-            )
-
-            ai_assessment = (
-                assessment_response.data[0]
-                if assessment_response.data
-                else None
-            )
-
-            if not ai_assessment:
-                raise ValueError(
-                    "Chưa có bản ghi đánh giá cho lượt làm bài."
-                )
-        except Exception as assessment_error:
-            print(
-                "Không thể đọc quiz_assessments:",
-                str(assessment_error)
-            )
-            score = float(attempt.get("score") or 0)
-            fallback_mastery = mastery_for_score(score)
-            if score < WEAK_BELOW:
-                fallback_summary = (
-                    "Bạn chưa nắm được phần lớn kiến thức của bài này. Hãy ôn lại các phần "
-                    "trả lời sai trước khi làm bài kiểm tra lại."
-                )
-                fallback_recommendations = [
-                    "Ôn lại toàn bộ nội dung trong các câu trả lời sai.",
-                    "Làm bài kiểm tra lại sau khi ôn xong."
-                ]
-            elif not is_pass(score):
-                fallback_summary = (
-                    "Bạn đã nắm được một phần kiến thức, nhưng vẫn cần củng cố "
-                    "trước khi đạt mức 80%."
-                )
-                fallback_recommendations = [
-                    "Ôn lại các câu trả lời chưa chính xác rồi làm bài kiểm tra lại."
-                ]
-            else:
-                fallback_summary = (
-                    "Bạn đã đạt yêu cầu và nắm vững phần lớn kiến thức."
-                )
-                fallback_recommendations = [
-                    "Chuyển sang buổi học tiếp theo trong kế hoạch."
-                ]
-                fallback_mastery = "mastered"
-
-            ai_assessment = {
-                "id": None,
-                "mastery_level": fallback_mastery,
-                "summary": fallback_summary,
-                "strengths": [],
-                "weak_areas": [],
-                "recommendations": fallback_recommendations,
-                "ai_model": "Fallback",
-                "assessment_status": "not_persisted"
-            }
-            assessment_read_error = (
-                "Chưa thể tải đánh giá năng lực do thiếu quyền truy cập "
-                "bảng quiz_assessments."
-            )
-
-        # 8. Tìm Review Plan
-        review_plan = None
-
-        # 8.1. Tìm theo assessment_id của lượt làm bài hiện tại
-        if ai_assessment and ai_assessment.get("id"):
-            review_plan_response = (
-                supabase.table("review_plans")
-                .select(
-                    "id, assessment_id, review_items, "
-                    "overall_goal, status, retake_quiz_id, "
-                    "review_study_seconds, created_at, "
-                    "updated_at"
-                )
-                .eq("assessment_id", ai_assessment["id"])
-                .eq("user_id", current_user_id())
-                .limit(1)
-                .execute()
-            )
-
-            if review_plan_response.data:
-                review_plan = review_plan_response.data[0]
-
-        # 8.2. Nếu đây là bài kiểm tra lại,
-        # tìm Review Plan gốc bằng retake_quiz_id
-        if not review_plan:
-            review_plan_response = (
-                supabase.table("review_plans")
-                .select(
-                    "id, assessment_id, review_items, "
-                    "overall_goal, status, retake_quiz_id, "
-                    "review_study_seconds, created_at, "
-                    "updated_at"
-                )
-                .eq("retake_quiz_id", attempt["quiz_id"])
-                .eq("user_id", current_user_id())
-                .limit(1)
-                .execute()
-            )
-
-            if review_plan_response.data:
-                review_plan = review_plan_response.data[0]
-
-        # 9. Trả kết quả
-        # Ngữ cảnh ôn lại: buổi học gốc, tuần học, bài kiểm tra lại
-        review_context = None
-
-        try:
-            # Bài tổng hợp 20 câu (L4): ngữ cảnh là buổi học gốc của bài kiểm tra lại
-            final_plan = _review_plan_by_final_quiz(attempt["quiz_id"])
-            if final_plan and final_plan.get("retake_quiz_id"):
-                original_quiz_id, own_retake_plan = _resolve_original_quiz(
-                    final_plan["retake_quiz_id"]
-                )
-            else:
-                original_quiz_id, own_retake_plan = _resolve_original_quiz(
-                    attempt["quiz_id"]
-                )
-            original_quiz_rows = (
-                supabase.table("quizzes")
-                .select("id, title, study_session_id")
-                .eq("id", original_quiz_id)
-                .limit(1)
-                .execute()
-            ).data or []
-            session_id = (
-                original_quiz_rows[0].get("study_session_id")
-                if original_quiz_rows
-                else None
-            )
-            review_context = (
-                _session_day_context(session_id) if session_id else None
-            )
-
-            if review_context is not None:
-                retake_plan = own_retake_plan or _find_retake_plan_for_quiz(
-                    original_quiz_id
-                )
-                retake_info = None
-
-                if retake_plan:
-                    retake_quiz_rows = (
-                        supabase.table("quizzes")
-                        .select("id, title")
-                        .eq("id", str(retake_plan["retake_quiz_id"]))
-                        .limit(1)
-                        .execute()
-                    ).data or []
-                    retake_info = {
-                        "review_plan_id": str(retake_plan["id"]),
-                        "quiz_id": str(retake_plan["retake_quiz_id"]),
-                        "title": (
-                            retake_quiz_rows[0]["title"]
-                            if retake_quiz_rows
-                            else "Kiểm tra lại"
-                        ),
-                        "status": retake_plan.get("status"),
-                        "review_date": _plan_review_date(retake_plan),
-                    }
-
-                plan_extra = _review_plan_by_id_safe(retake_plan["id"]) if retake_plan else None
-                if retake_info and plan_extra:
-                    retake_info["final_quiz_id"] = (
-                        str(plan_extra["final_quiz_id"]) if plan_extra.get("final_quiz_id") else None
-                    )
-                    retake_info["needs_attention"] = bool(plan_extra.get("needs_attention"))
-
-                review_context["is_retake"] = own_retake_plan is not None or bool(final_plan)
-                # "original" | "retake" | "final": trang kết quả hiển thị theo loại bài
-                review_context["attempt_kind"] = (
-                    "final" if final_plan else "retake" if own_retake_plan else "original"
-                )
-                review_context["original_quiz_id"] = original_quiz_id
-                review_context["retake"] = retake_info
-                review_context["review_level"] = _review_level(
-                    attempt.get("score")
-                )
-
-        except Exception as context_error:
-            print("Không thể tạo ngữ cảnh ôn lại:", str(context_error))
 
         return {
             "message": "Lấy kết quả Quiz thành công!",
@@ -10838,6 +10873,7 @@ def generate_attempt_assessment(attempt_id: UUID, force: bool = False):
     return {"message": "AI đã đánh giá bài làm!", "data": data}
 
 @app.get("/api/quiz-attempts")
+@cached_read
 def get_quiz_attempts(quiz_id: UUID | None = None):
     try:
         # 1. Lấy các lượt làm Quiz đã nộp
@@ -11163,6 +11199,7 @@ def get_quiz_attempts(quiz_id: UUID | None = None):
         )
     
 @app.get("/api/analytics/weak-areas")
+@cached_read
 def get_weak_areas():
     try:
         # 1. Lấy các lượt làm bài đã nộp
