@@ -2,7 +2,7 @@
 
 import { currentLocale, tx } from "@/lib/i18n";
 import { useEffect, useMemo, useRef, useState, Suspense } from "react";
-import AttemptTrail from "@/components/attempt-trail";
+import LessonPath from "@/components/lesson-path";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { SmartLoading } from "@/components/loading-play";
@@ -16,6 +16,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconClock,
+  IconLock,
   IconFile,
   IconFlag,
   IconPlay,
@@ -1265,6 +1266,7 @@ function GroupCard({
   defaultOpen: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const todayKey = toDateKey(new Date());
   const score = average(lessons.filter((lesson) => lesson.current !== null).map((lesson) => lesson.current as number));
   const level = getLevel(score);
   const stripe = tint === "peri" ? "bg-[var(--sp-peri)]" : "bg-[var(--sp-pink)]";
@@ -1317,30 +1319,20 @@ function GroupCard({
                 className="grid grid-cols-[minmax(0,1fr)_58px] items-center gap-x-3.5 py-3 pl-[26px] pr-[18px] sm:grid-cols-[minmax(0,1fr)_58px_112px_118px] sm:pl-[96px]"
               >
                 <div className="min-w-0">
-                  <p className="text-[11.5px] font-extrabold uppercase tracking-wide text-[var(--sp-purple)]">
-                    {tx("Buổi {0} · {1}", [lesson.order, formatDayMonth(lesson.dateKey)])}
-                  </p>
-                  <p className="mt-0.5 text-[14.5px] font-semibold leading-snug text-[var(--sp-ink)]">
+                  <p className="truncate text-[14.5px] font-semibold leading-snug text-[var(--sp-ink)]">
+                    <span className="mr-1.5 text-[11.5px] font-extrabold uppercase tracking-wide text-[var(--sp-purple)]">
+                      {tx("Buổi {0} · {1}", [lesson.order, formatDayMonth(lesson.dateKey)])}
+                    </span>
                     {lesson.topic ? getMainTopicTitle(lesson.topic.name) : tx("Bài học")}
                   </p>
                   {lesson.status ? (
-                    // Dải bài làm dùng chung: mọi lượt đã nộp bấm được để xem lại
-                    <div className="mt-1.5">
-                      <AttemptTrail trail={lesson.status.trail} finalPending={lesson.status.next.kind === "final"} />
+                    // Đường đi 5 bước cỡ gọn: các bước của mọi buổi nằm đúng cột
+                    <div className="mt-2 overflow-x-auto">
+                      <LessonPath status={lesson.status} todayKey={todayKey} size="compact" />
                     </div>
-                  ) : (lesson.main || lesson.retake) && (
-                    <p className="mt-1.5 flex flex-wrap gap-1.5 text-[12px]">
-                      {lesson.main && (
-                        <span className="whitespace-nowrap rounded-full border border-[var(--sp-line)] bg-white px-2 py-0.5 font-semibold text-[var(--sp-text-2)]">
-                          {tx("Lần đầu {0}%", [lesson.main.percent])}</span>
-                      )}
-                      {lesson.retake && (
-                        <span className="whitespace-nowrap rounded-full border border-[var(--sp-pink-line)] bg-[var(--sp-pink-bg)] px-2 py-0.5 font-semibold text-[var(--sp-pink-dark)]">
-                          {tx("Kiểm tra lại {0}%", [lesson.retake.percent])}</span>
-                      )}
-                    </p>
+                  ) : (
+                    <ScoreBar percent={lesson.current} small />
                   )}
-                  <ScoreBar percent={lesson.current} small />
                 </div>
                 <p className={`text-right text-lg font-extrabold ${lesson.current === null ? "text-[var(--sp-soft)]" : lessonLevel.text}`}>
                   {lesson.current === null ? "–" : `${lesson.current}%`}
@@ -1348,27 +1340,47 @@ function GroupCard({
                 <span className={`sp-chip hidden w-full justify-center px-1.5 text-[12px] sm:inline-flex ${lessonLevel.chip}`}>
                   {lessonLevel.label}
                 </span>
-                {lesson.latest ? (
-                  <Link
-                    href={`/quiz-results/${lesson.latest.attempt.attempt_id}`}
-                    className="sp-btn sp-btn-secondary hidden h-[34px] w-full text-[13px] !text-[var(--sp-peri-dark)] sm:inline-flex"
-                  >
-
-                    {tx("Xem bài")}
-                    <IconArrowRight size={14} />
-                  </Link>
-                ) : (
-                  <span className="sp-btn hidden h-[34px] w-full cursor-default border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] text-[13px] text-[var(--sp-soft)] sm:inline-flex">
-
-                    {tx("Chưa làm")}
-                  </span>
-                )}
+                <LessonAction lesson={lesson} />
               </li>
             );
           })}
         </ul>
       )}
     </article>
+  );
+}
+
+/* Một nút việc tiếp theo, cùng bề rộng 118px; khoá thì ghi rõ */
+function LessonAction({ lesson }: { lesson: LessonScore }) {
+  const next = lesson.status?.next;
+  const base = "sp-btn hidden h-[34px] w-full justify-center px-1 text-[12.5px] sm:inline-flex";
+  if (next?.locked) {
+    return (
+      <span
+        title={next.lockReason || undefined}
+        className={`${base} cursor-not-allowed border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] text-[var(--sp-soft)]`}
+      >
+        <IconLock size={13} />
+        {tx("Mở sau")}
+      </span>
+    );
+  }
+  const href = next?.href || (lesson.latest ? `/quiz-results/${lesson.latest.attempt.attempt_id}` : null);
+  if (!href) {
+    return (
+      <span className={`${base} cursor-default border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] text-[var(--sp-soft)]`}>
+        {tx("Chưa làm")}
+      </span>
+    );
+  }
+  const primary = next && next.kind !== "revisit";
+  return (
+    <Link
+      href={href}
+      className={`${base} ${primary ? "sp-btn-primary" : "sp-btn-secondary !text-[var(--sp-peri-dark)]"} ${next?.kind === "final" ? "!bg-[var(--sp-pink)]" : ""}`}
+    >
+      {next ? next.label : tx("Xem bài")}
+    </Link>
   );
 }
 

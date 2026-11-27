@@ -257,8 +257,9 @@ const NODE_TONE: Record<PathNode["state"], string> = {
   bad: "border-[var(--sp-red)] bg-[var(--sp-red-bg)] text-[var(--sp-red-dark)]",
   now: "border-[var(--sp-pink)] bg-[var(--sp-pink)] text-white shadow-[0_0_0_4px_var(--sp-pink-bg)]",
   todo: "border-dashed border-[var(--sp-lav-line)] bg-white text-[var(--sp-soft)]",
+  skip: "border-dashed border-[var(--sp-line)] bg-[var(--sp-surface-2)] text-[var(--sp-soft)]",
 };
-const NODE_ICON: Record<PathNode["state"], string> = { ok: "✓", mid: "!", bad: "!", now: "●", todo: "" };
+const NODE_ICON: Record<PathNode["state"], string> = { ok: "✓", mid: "!", bad: "!", now: "●", todo: "", skip: "–" };
 
 const scoreTone = (score: number) => {
   const level = scoreLevel(score);

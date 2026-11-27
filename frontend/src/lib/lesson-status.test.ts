@@ -161,13 +161,14 @@ assert.equal(lessonStateText(by.s8).tone, "yellow");
 
 // Sơ đồ đường đi
 const pathKeys = (st: Parameters<typeof lessonPath>[0]) => lessonPath(st, TODAY).map((n) => `${n.key}:${n.state}${n.here ? "*" : ""}`);
-assert.deepEqual(pathKeys(by.s7), ["learn:now*", "original:todo"]);
-assert.equal(pathKeys(by.s1).at(-1), "done:ok");
+assert.deepEqual(pathKeys(by.s7), ["learn:now*", "original:todo", "review:todo", "retake:todo", "final:todo"]);
+assert.deepEqual(pathKeys(by.s1).slice(2), ["review:skip", "retake:skip", "final:skip"]);
+assert.ok([by.s1, by.s4, by.s5, by.s7, locked.s2].every((st) => lessonPath(st, TODAY).length === 5));
 assert.deepEqual(pathKeys(locked.s2).slice(-1), ["final:now*"]);
 assert.ok(pathKeys(by.s4).includes("review:now*"));
 // Bài kiểm tra lại đã mở: bước ôn đã qua, "đang ở đây" là bài kiểm tra lại
 const retakeOpen = { ...by.s5, next: { ...by.s5.next, kind: "retake" as const }, trail: { ...by.s5.trail, retake: [] } };
-assert.deepEqual(pathKeys(retakeOpen).slice(-2), ["review:ok", "retake:now*"]);
+assert.deepEqual(pathKeys(retakeOpen).slice(2), ["review:ok", "retake:now*", "final:todo"]);
 
 // Trang không gọi /lock: tự suy ra khoá từ bài đang chờ bài tổng hợp
 assert.equal(deriveLock([{ id: "q", study_session_id: "s1", review_status: "pending", is_retake: true }]).locked, false);

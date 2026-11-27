@@ -387,98 +387,81 @@ export function lessonStateText(status: LessonStatus): { text: string; tone: Les
 }
 
 /*
- * Sơ đồ đường đi của một buổi: Học → Quiz gốc → Ôn câu sai → Kiểm tra lại → Bài tổng hợp.
- * ok = đã qua, mid/bad = đã làm nhưng chưa đạt, now = bước đang phải làm, todo = chưa tới.
+ * Sơ đồ đường đi của một buổi, LUÔN đủ 5 bước theo thứ tự cố định (để các buổi thẳng cột):
+ * Học → Quiz gốc → Ôn câu sai → Kiểm tra lại → Bài tổng hợp.
+ * ok = đã qua, mid/bad = đã làm nhưng chưa đạt, now = bước đang phải làm, todo = chưa tới,
+ * skip = không cần (vd quiz gốc đã đạt thì không cần ôn).
  */
-export type PathState = "ok" | "mid" | "bad" | "now" | "todo";
-export type PathNode = { key: string; state: PathState; label: string; caption: string; attempts?: TrailAttempt[]; here?: boolean };
+export type PathState = "ok" | "mid" | "bad" | "now" | "todo" | "skip";
+export type PathKey = "learn" | "original" | "review" | "retake" | "final";
+export type PathNode = { key: PathKey; state: PathState; label: string; caption: string; attempts?: TrailAttempt[]; here?: boolean };
 
 const dayMonthKey = (key: string | null | undefined) => (key ? `${key.slice(8, 10)}/${key.slice(5, 7)}` : "");
+const dayMonthOf = (value: string | null | undefined) => (value ? dayMonthKey(toDateKey(value)) : "");
 const scoreState = (score: number): PathState => (isPass(score) ? "ok" : scoreLevel(score) === "mid" ? "mid" : "bad");
 
 export function lessonPath(status: LessonStatus, todayKey: string): PathNode[] {
-  const nodes: PathNode[] = [];
   const kind = status.next.kind;
   const started = status.sessionStatus === "in_progress" || status.sessionStatus === "completed";
-  nodes.push({
-    key: "learn",
-    state: started ? "ok" : kind === "learn" ? "now" : "todo",
-    label: tx("Học"),
-    caption: dayMonthKey(status.dateKey),
+  const node = (key: PathKey, label: string, state: PathState, caption: string, attempts?: TrailAttempt[]): PathNode => ({
+    key,
+    label,
+    state,
+    caption,
+    ...(attempts && attempts.length ? { attempts } : {}),
   });
+  const learn = node("learn", tx("Học"), started ? "ok" : kind === "learn" ? "now" : "todo", dayMonthKey(status.dateKey));
+  const labels = { original: tx("Quiz gốc"), review: tx("Ôn câu sai"), retake: tx("Kiểm tra lại"), final: tx("Bài tổng hợp") };
+  const skip = (key: "review" | "retake" | "final") => node(key, labels[key], "skip", tx("Không cần"));
+
   const original = status.trail.original;
   if (!original || !original.length || status.firstScore === null) {
-    nodes.push({
-      key: "original",
-      state: started ? "now" : "todo",
-      label: tx("Quiz gốc"),
-      caption: original ? tx("Chưa làm · 10 câu") : tx("Chưa có bài · tạo khi mở"),
-    });
-    return markHere(nodes);
+    return markHere([
+      learn,
+      node("original", labels.original, started ? "now" : "todo", original ? tx("Chưa làm") : tx("Chưa có bài")),
+      node("review", labels.review, "todo", ""),
+      node("retake", labels.retake, "todo", ""),
+      node("final", labels.final, "todo", ""),
+    ]);
   }
-  nodes.push({
-    key: "original",
-    state: scoreState(status.firstScore),
-    label: tx("Quiz gốc"),
-    caption: isPass(status.firstScore) ? tx("Đạt") : tx("Chưa đạt 80%"),
-    attempts: original,
-  });
-  if (isPass(status.firstScore)) {
-    nodes.push({ key: "done", state: "ok", label: tx("Xong"), caption: tx("Không cần ôn") });
-    return markHere(nodes);
-  }
-  const review = status.review;
+  const first = node("original", labels.original, scoreState(status.firstScore), dayMonthOf(original[0].submittedAt), original);
+  if (isPass(status.firstScore)) return markHere([learn, first, skip("review"), skip("retake"), skip("final")]);
+
+  const reviewDate = status.review?.reviewDate || null;
   const retake = status.trail.retake || [];
-  const reviewDate = review?.reviewDate || null;
   // Bài kiểm tra lại đã mở = đã ôn xong câu sai
   const reviewed = retake.length > 0 || kind === "retake";
-  nodes.push({
-    key: "review",
-    state: reviewed ? "ok" : "now",
-    label: tx("Ôn câu sai"),
-    caption: reviewDate
+  const review = node(
+    "review",
+    labels.review,
+    reviewed ? "ok" : "now",
+    reviewDate
       ? tx("Ngày ôn {0}{1}", [dayMonthKey(reviewDate), !reviewed && reviewDate < todayKey ? tx(" · trễ") : ""])
-      : tx("Chưa chọn ngày ôn"),
-  });
-  if (!retake.length) {
-    nodes.push({
-      key: "retake",
-      state: kind === "retake" ? "now" : "todo",
-      label: tx("Kiểm tra lại"),
-      caption: kind === "retake" ? tx("Đã mở · 10 câu") : tx("Mở sau khi ôn câu sai"),
-    });
-    return markHere(nodes);
-  }
-  const lastRetake = retake[retake.length - 1].score;
-  nodes.push({
-    key: "retake",
-    state: scoreState(lastRetake),
-    label: tx("Kiểm tra lại"),
-    caption: isPass(lastRetake) ? tx("Đạt") : tx("Chưa đạt 80%"),
-    attempts: retake,
-  });
-  if (isPass(lastRetake)) {
-    nodes.push({ key: "done", state: "ok", label: tx("Xong"), caption: tx("Buổi ôn đạt") });
-    return markHere(nodes);
-  }
-  const final = status.trail.final || [];
-  nodes.push(
-    final.length
-      ? {
-          key: "final",
-          state: isPass(final[0].score) ? "ok" : "mid",
-          label: tx("Bài tổng hợp 20 câu"),
-          caption: isPass(final[0].score) ? tx("Đạt") : tx("Xong · cần chú ý"),
-          attempts: final,
-        }
-      : { key: "final", state: "now", label: tx("Bài tổng hợp 20 câu"), caption: tx("Ôn câu sai rồi làm 1 lần") }
+      : tx("Chưa chọn ngày")
   );
-  return markHere(nodes);
+  if (!retake.length) {
+    return markHere([
+      learn,
+      first,
+      review,
+      node("retake", labels.retake, kind === "retake" ? "now" : "todo", kind === "retake" ? tx("Đã mở") : tx("Sau khi ôn")),
+      node("final", labels.final, "todo", tx("Nếu dưới 80%")),
+    ]);
+  }
+  const lastRetake = retake[retake.length - 1];
+  const retakeNode = node("retake", labels.retake, scoreState(lastRetake.score), dayMonthOf(lastRetake.submittedAt), retake);
+  if (isPass(lastRetake.score)) return markHere([learn, first, review, retakeNode, skip("final")]);
+
+  const final = status.trail.final || [];
+  const finalNode = final.length
+    ? node("final", labels.final, isPass(final[0].score) ? "ok" : "mid", isPass(final[0].score) ? tx("Đạt") : tx("Cần chú ý"), final)
+    : node("final", labels.final, "now", tx("20 câu · 1 lần"));
+  return markHere([learn, first, review, retakeNode, finalNode]);
 }
 
-/* "Bạn đang ở đây" ở bước đầu tiên đang phải làm; buổi đã xong ở nút "Xong" */
+/* "Bạn đang ở đây" ở bước đầu tiên đang phải làm */
 function markHere(nodes: PathNode[]) {
-  const index = nodes.findIndex((node) => node.state === "now");
+  const index = nodes.findIndex((item) => item.state === "now");
   if (index >= 0) nodes[index].here = true;
   return nodes;
 }
