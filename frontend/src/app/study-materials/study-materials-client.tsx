@@ -379,6 +379,8 @@ function StudyMaterialsPageContent() {
   // Người dùng đang chơi game ở màn chờ: giữ màn chờ tới khi họ bấm "Vào học ngay"
   const [holdLoading, setHoldLoading] = useState(false);
   const [error, setError] = useState("");
+  /* Mở thẳng một môn: một màn chờ duy nhất, chạy tới khi nội dung buổi học tải xong */
+  const [readerReady, setReaderReady] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -433,6 +435,42 @@ function StudyMaterialsPageContent() {
   const openSubject = (id: string | null) => {
     router.push(id ? `${pathname}?subject=${encodeURIComponent(id)}` : pathname);
   };
+
+  const openingSubject = subjectId ? subjects.find((item) => item.id === subjectId) : undefined;
+  // Mở thẳng một môn (từ Kế hoạch, Kiểm tra kiến thức…): gộp màn chờ danh sách môn và màn chờ nội dung buổi thành một
+  if (subjectId && !error && (isLoading || openingSubject)) {
+    const waiting = isLoading || !readerReady || holdLoading;
+    return (
+      <>
+        {waiting && (
+          <div className="mx-auto max-w-[1240px]">
+            <LoadingPlay
+              title={openingSubject ? tx("Đang mở tài liệu {0}…", [openingSubject.name]) : tx("Đang tải tài liệu học tập…")}
+              stages={MATERIAL_STAGES}
+              expectedSeconds={25}
+              done={!isLoading && readerReady}
+              onPlayingChange={setHoldLoading}
+              onContinue={() => setHoldLoading(false)}
+            />
+          </div>
+        )}
+        {openingSubject && (
+          <div hidden={waiting}>
+            <MaterialReader
+              key={openingSubject.id}
+              subject={openingSubject}
+              plan={planBySubject.get(openingSubject.id)}
+              focusSessionId={searchParams.get("session")}
+              focusMode={parseSessionMode(searchParams.get("mode"))}
+              focusAttemptId={searchParams.get("attempt")}
+              onBack={() => openSubject(null)}
+              onLoaded={setReaderReady}
+            />
+          </div>
+        )}
+      </>
+    );
+  }
 
   if (isLoading || holdLoading) {
     return (
@@ -642,6 +680,7 @@ function MaterialReader({
   focusMode = null,
   focusAttemptId = null,
   onBack,
+  onLoaded,
 }: {
   subject: Subject;
   plan: ExamPlan | undefined;
@@ -651,6 +690,8 @@ function MaterialReader({
   /* Xem lại câu sai của đúng lượt làm này (thẻ bài, trang kết quả) */
   focusAttemptId?: string | null;
   onBack: () => void;
+  /* Trang cha giữ màn chờ chung: báo khi nội dung tải xong (không vẽ màn chờ riêng) */
+  onLoaded?: (loaded: boolean) => void;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -684,6 +725,10 @@ function MaterialReader({
     focusMode === "review" || focusMode === "revisit",
     focusMode === "revisit" ? focusAttemptId : null
   );
+  // Báo trang cha khi nội dung buổi và câu sai (Vào ôn / Xem lại) đều đã tải xong: hiện mọi thứ cùng lúc
+  useEffect(() => {
+    onLoaded?.(!isLoading && !quizReview.loading);
+  }, [isLoading, quizReview.loading, onLoaded]);
 
   useEffect(() => {
     if (!plan) {
@@ -909,6 +954,7 @@ function MaterialReader({
     </nav>
   );
 
+  if (onLoaded && isLoading) return null;
   if (isLoading || holdLoading) {
     return (
       <div className="mx-auto max-w-[1240px]">
