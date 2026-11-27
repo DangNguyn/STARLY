@@ -56,6 +56,23 @@ export type PlanLock = {
   final_quiz_id?: string | null;
   review_done?: boolean;
   reason?: string;
+  /* MỌI buổi đang chờ bài tổng hợp: buổi nào trong đó cũng vào ôn và làm được */
+  pending?: { review_plan_id: string; origin_session_id?: string | null; session_order?: number | null }[];
+};
+
+/* Buổi này có được làm khi kế hoạch đang khoá không */
+export function lockAllows(lock: PlanLock | null | undefined, sessionId: string) {
+  if (!lock?.locked) return true;
+  const pending = lock.pending?.length ? lock.pending : [{ origin_session_id: lock.origin_session_id }];
+  return pending.some((item) => item.origin_session_id === sessionId);
+}
+
+/* Một lượt nộp trong dải bài làm (Quiz gốc → Kiểm tra lại → Bài tổng hợp) */
+export type TrailAttempt = { attemptId: string; score: number; submittedAt: string | null };
+export type LessonTrail = {
+  original: TrailAttempt[] | null;
+  retake: TrailAttempt[] | null;
+  final: TrailAttempt[] | null;
 };
 
 export type LessonLevel = ScoreLevel | "attention" | "none";
@@ -82,6 +99,8 @@ export type LessonStatus = {
   firstScore: number | null;
   currentScore: number | null;
   currentAttemptId: string | null;
+  /* Mọi lượt đã nộp, xem lại được kể cả khi kế hoạch đang khoá */
+  trail: LessonTrail;
   level: LessonLevel;
   levelLabel: string;
   review: null | {
@@ -116,13 +135,18 @@ export function lessonLinksFor(subjectId?: string | null): LessonLinks {
 
 /* Trang không gọi /lock: suy ra khoá từ bài kiểm tra lại / bài tổng hợp đang "final_required" */
 export function deriveLock(quizzes: LessonQuiz[]): PlanLock {
-  const pending = quizzes.find((quiz) => quiz.review_status === "final_required" && quiz.study_session_id);
-  if (!pending) return { locked: false };
+  const waiting = quizzes.filter((quiz) => quiz.review_status === "final_required" && quiz.study_session_id);
+  if (!waiting.length) return { locked: false };
+  const pending = [...new Map(waiting.map((quiz) => [quiz.study_session_id, quiz])).values()].map((quiz) => ({
+    review_plan_id: String(quiz.review_plan_id || ""),
+    origin_session_id: quiz.study_session_id,
+  }));
   return {
     locked: true,
-    origin_session_id: pending.study_session_id,
-    final_quiz_id: pending.is_final ? pending.id : pending.final_quiz_id || null,
-    reason: tx("Kế hoạch đang tạm khoá: làm xong bài tổng hợp 20 câu để mở."),
+    origin_session_id: waiting[0].study_session_id,
+    final_quiz_id: waiting[0].is_final ? waiting[0].id : waiting[0].final_quiz_id || null,
+    reason: tx("Kế hoạch đang tạm khoá: làm xong các bài tổng hợp 20 câu để mở."),
+    pending,
   };
 }
 
@@ -138,7 +162,7 @@ const NEXT_LABEL: Record<NextKind, string> = {
   pick_date: "Chọn ngày ôn",
   review: "Vào ôn",
   retake: "Làm bài kiểm tra lại",
-  final: "Ôn lại ngay",
+  final: "Ôn câu sai",
   revisit: "Xem lại",
 };
 
@@ -234,9 +258,8 @@ export function buildLessonStatuses({
         href = link.revisit;
       } else if (review.status === "final_required") {
         kind = "final";
-        // Đã ôn lại xong → mở thẳng bài tổng hợp 20 câu
-        const reviewDone = Boolean(lock?.review_done || final?.review_done || retake?.review_done);
-        href = reviewDone && review.finalQuizId ? `/quizzes/${review.finalQuizId}` : link.review;
+        // Trang ôn câu sai (quiz gốc + kiểm tra lại) có nút làm bài tổng hợp 20 câu
+        href = `/final-prep/${review.planId}`;
       } else if (!review.reviewDate) {
         kind = "pick_date";
         href = `/quiz-results/${first.attempt_id}`;
@@ -256,7 +279,15 @@ export function buildLessonStatuses({
     }
 
     // Kế hoạch đang chờ bài tổng hợp: mọi việc khác bị khoá (xem lại vẫn được)
-    const lockedHere = Boolean(lock?.locked && lock.origin_session_id !== session.id && kind !== "revisit");
+    const lockedHere = Boolean(lock?.locked && !lockAllows(lock, session.id) && kind !== "revisit");
+    const trailOf = (quiz: LessonQuiz | null): TrailAttempt[] | null =>
+      quiz
+        ? (submittedByQuiz.get(quiz.id) || []).map((attempt) => ({
+            attemptId: attempt.attempt_id,
+            score: attemptPercent(attempt),
+            submittedAt: attempt.submitted_at || null,
+          }))
+        : null;
 
     return {
       sessionId: session.id,
@@ -269,6 +300,11 @@ export function buildLessonStatuses({
       firstScore,
       currentScore,
       currentAttemptId: latest?.attempt_id || null,
+      trail: {
+        original: trailOf(original),
+        retake: trailOf(retake) || (review ? [] : null),
+        final: trailOf(final) || (review?.finalQuizId ? [] : null),
+      },
       level,
       levelLabel: level === "none" ? "" : levelLabel(level),
       review,
@@ -324,6 +360,30 @@ export function buildTodayTasks(statuses: LessonStatus[], todayKey: string): Sha
     if (review.reviewDate <= todayKey) push(status, "review", review.late);
   }
   return tasks;
+}
+
+/* Trạng thái một buổi bằng lời cho người học (một bộ chữ cho mọi trang) */
+export type LessonTone = "red" | "amber" | "green" | "yellow" | "muted";
+export function lessonStateText(status: LessonStatus): { text: string; tone: LessonTone } {
+  const review = status.review;
+  switch (status.next.kind) {
+    case "final":
+      return { text: tx("Cần làm bài tổng hợp"), tone: "red" };
+    case "pick_date":
+      return { text: tx("Cần chọn ngày ôn"), tone: "red" };
+    case "retake":
+      return { text: review?.late ? tx("Cần làm bài kiểm tra lại · trễ") : tx("Cần làm bài kiểm tra lại"), tone: "amber" };
+    case "review":
+      return { text: review?.late ? tx("Cần ôn · trễ") : tx("Cần ôn"), tone: "amber" };
+    case "quiz":
+    case "ensure_quiz":
+      return { text: tx("Đang học, chưa nộp bài kiểm tra"), tone: "amber" };
+    case "learn":
+      return { text: tx("Chưa học"), tone: "muted" };
+    default:
+      if (status.level === "attention") return { text: tx("Xong · cần chú ý"), tone: "yellow" };
+      return { text: review ? tx("Đã ôn đạt") : tx("Đạt"), tone: "green" };
+  }
 }
 
 /* Kết quả của một ngày trên lịch (dấu X): xanh / hồng (còn buổi ôn) / vàng (cần chú ý) */

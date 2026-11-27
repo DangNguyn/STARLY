@@ -13,9 +13,11 @@ import {
   lessonCalendarResult,
   lessonLinksFor,
   buildTodayTasks,
+  lessonStateText,
   type LessonStatus,
   type PlanLock,
 } from "@/lib/lesson-status";
+import AttemptTrail from "@/components/attempt-trail";
 import { isPass, levelLabel, scoreLevel } from "@/lib/score-rules";
 import {
   getReviewUrgency,
@@ -777,9 +779,10 @@ export default function StudyPlanDetailPage() {
       setEnsureError(openError instanceof Error ? openError.message : tx("Chưa tạo được bài kiểm tra, hãy thử lại."));
     }
   };
-  const lockedLesson = planLock?.locked
-    ? insights.find((insight) => insight.session.id === planLock.origin_session_id) || null
-    : null;
+  // Mọi buổi đang chờ bài tổng hợp: làm buổi nào trước cũng được
+  const pendingFinals = planLock?.locked
+    ? insights.filter((insight) => insight.lesson.next.kind === "final").sort((a, b) => a.lesson.order - b.lesson.order)
+    : [];
 
   const renderTask = (task: TodayTask) =>
     featured && task.key === featured.key ? (
@@ -870,27 +873,42 @@ export default function StudyPlanDetailPage() {
       {planLock?.locked && (
         <section
           role="alert"
-          className="grid grid-cols-1 items-center gap-3 rounded-[24px] border-2 border-[var(--sp-red)] bg-[var(--sp-red-bg)] px-5 py-4 shadow-[4px_4px_0_var(--sp-red-line)] sm:grid-cols-[1fr_220px]"
+          className="grid gap-3 rounded-[24px] border-2 border-[var(--sp-red)] bg-[var(--sp-red-bg)] px-5 py-4 shadow-[4px_4px_0_var(--sp-red-line)]"
         >
           <div className="min-w-0">
             <p className="flex items-center gap-2 font-bold text-[var(--sp-red-dark)]">
               <IconLock size={18} className="shrink-0" />
-              {tx("Kế hoạch đang tạm khoá")}
+              {pendingFinals.length > 1
+                ? tx("Kế hoạch đang tạm khoá: còn {0} bài tổng hợp cần làm", [pendingFinals.length])
+                : tx("Kế hoạch đang tạm khoá")}
             </p>
             <p className="mt-1 text-sm text-[var(--sp-text-2)]">
-              {lockedLesson
-                ? tx("Bài kiểm tra lại của buổi {0} ({1}) chưa đạt 80%. Ôn lại buổi đó rồi làm bài tổng hợp 20 câu, xong sẽ mở khoá các buổi khác.", [
-                    lockedLesson.lesson.order,
-                    getTopicTitle(lockedLesson.topic),
-                  ])
+              {pendingFinals.length
+                ? tx("Bài kiểm tra lại của các buổi dưới đây chưa đạt 80%. Ôn câu sai rồi làm bài tổng hợp 20 câu (buổi nào trước cũng được); xong hết thì học tiếp và ôn các buổi khác. Kết quả các bài đã nộp vẫn xem lại được.")
                 : planLock.reason}
             </p>
           </div>
-          {lockedLesson && (
-            <Link href={lockedLesson.links.review} className="sp-btn sp-btn-primary w-full justify-center px-4 py-2.5 text-sm">
-              {tx("Ôn lại ngay")}
-              <IconArrowRight size={16} />
-            </Link>
+          {pendingFinals.length > 0 && (
+            <ul className="grid gap-2">
+              {pendingFinals.map((insight) => (
+                <li
+                  key={insight.session.id}
+                  className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-3 rounded-xl bg-[var(--sp-surface)] px-3 py-2 sm:grid-cols-[72px_minmax(0,1fr)_160px]"
+                >
+                  <b className="font-[family-name:var(--font-sp-display)] text-lg font-normal text-[var(--sp-purple)]">
+                    {tx("Buổi {0}", [insight.lesson.order])}
+                  </b>
+                  <span className="min-w-0 truncate text-sm font-semibold text-[var(--sp-ink)]">{getTopicTitle(insight.topic)}</span>
+                  <Link
+                    href={insight.lesson.next.href || "#"}
+                    className="sp-btn sp-btn-primary col-span-2 w-full justify-center !bg-[var(--sp-pink)] px-3 py-2 text-[13px] sm:col-span-1"
+                  >
+                    {insight.lesson.next.label}
+                    <IconArrowRight size={15} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
       )}
@@ -1064,6 +1082,27 @@ export default function StudyPlanDetailPage() {
         <UpcomingCard days={upcomingDays.days} restDays={upcomingDays.restDays} todayKey={todayKey} daysLeft={daysLeft} />
       </div>
 
+      {/* ===== Bài làm của từng buổi: mọi lượt đã nộp đều mở lại được ===== */}
+      {insights.length > 0 && (
+        <section className="sp-card-pop p-5 sm:p-7">
+          <div className="mb-4">
+            <h2 className="text-xl text-[var(--sp-ink)]">{tx("Bài làm của từng buổi")}</h2>
+            <p className="text-sm text-[var(--sp-muted)]">
+              {tx("Bấm vào ô điểm để xem lại kết quả và câu sai, kể cả khi kế hoạch đang khoá.")}
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <ul className="grid min-w-[860px] gap-2">
+              {[...insights]
+                .sort((a, b) => a.lesson.order - b.lesson.order)
+                .map((insight) => (
+                  <LessonTrailRow key={insight.session.id} insight={insight} />
+                ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
       {/* ===== Lịch tháng ===== */}
       <section id="full-schedule" className="sp-card-pop scroll-mt-24 p-5 sm:p-7">
         <div className="mb-5 flex items-center gap-3">
@@ -1095,6 +1134,56 @@ export default function StudyPlanDetailPage() {
 }
 
 /* ================= Thành phần con ================= */
+
+const STATE_TONE: Record<string, string> = {
+  red: "text-[var(--sp-red-dark)]",
+  amber: "text-[var(--sp-amber-dark)]",
+  green: "text-emerald-700",
+  yellow: "text-[var(--sp-amber-dark)]",
+  muted: "text-[var(--sp-muted)]",
+};
+
+/* Một buổi: tên | dải bài làm | trạng thái | một nút việc tiếp theo (cột cố định) */
+function LessonTrailRow({ insight }: { insight: SessionInsight }) {
+  const lesson = insight.lesson;
+  const state = lessonStateText(lesson);
+  const next = lesson.next;
+  return (
+    <li className="grid grid-cols-[220px_minmax(0,1fr)_170px_190px] items-center gap-4 rounded-2xl border-2 border-[var(--sp-line)] bg-[var(--sp-surface)] px-4 py-3">
+      <div className="min-w-0">
+        <p className="flex items-baseline gap-2">
+          <b className="font-[family-name:var(--font-sp-display)] text-lg font-normal text-[var(--sp-purple)]">
+            {tx("Buổi {0}", [lesson.order])}
+          </b>
+          <span className="text-xs font-semibold text-[var(--sp-muted)]">{formatDayMonth(insight.dateKey)}</span>
+        </p>
+        <p className="truncate text-[13px] font-semibold text-[var(--sp-ink)]" title={getTopicTitle(insight.topic)}>
+          {getTopicTitle(insight.topic)}
+        </p>
+      </div>
+      <AttemptTrail trail={lesson.trail} finalPending={next.kind === "final"} />
+      <p className={`text-[13px] font-bold ${STATE_TONE[state.tone]}`}>{state.text}</p>
+      {next.locked ? (
+        <span
+          title={next.lockReason || undefined}
+          className="flex h-[38px] items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[var(--sp-lav-line)] px-2 text-center text-[12.5px] font-bold text-[var(--sp-muted)]"
+        >
+          <IconLock size={14} className="shrink-0" />
+          {tx("Mở sau bài tổng hợp")}
+        </span>
+      ) : (
+        <Link
+          href={next.href || insight.links.learn}
+          className={`sp-btn h-[38px] justify-center px-3 text-[13px] ${
+            next.kind === "revisit" ? "sp-btn-secondary" : "sp-btn-primary"
+          } ${next.kind === "final" ? "!bg-[var(--sp-pink)]" : ""}`}
+        >
+          {next.label}
+        </Link>
+      )}
+    </li>
+  );
+}
 
 function BannerStat({
   icon,

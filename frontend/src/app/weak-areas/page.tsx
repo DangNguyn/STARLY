@@ -2,6 +2,7 @@
 
 import { currentLocale, tx } from "@/lib/i18n";
 import { useEffect, useMemo, useRef, useState, Suspense } from "react";
+import AttemptTrail from "@/components/attempt-trail";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { SmartLoading } from "@/components/loading-play";
@@ -738,7 +739,7 @@ function WeakAreasPageContent() {
   }`;
   const continueHref = lockedLesson?.status?.next.href || learnHref;
   const continueLabel = lockedLesson
-    ? tx("Ôn lại ngay · Buổi {0}", [lockedLesson.order])
+    ? tx("Ôn câu sai · Buổi {0}", [lockedLesson.order])
     : learnStep
       ? tx("Tiếp tục luyện tập · {0}", [shortStep(learnStep.label)])
       : tx("Tiếp tục luyện tập");
@@ -1322,7 +1323,12 @@ function GroupCard({
                   <p className="mt-0.5 text-[14.5px] font-semibold leading-snug text-[var(--sp-ink)]">
                     {lesson.topic ? getMainTopicTitle(lesson.topic.name) : tx("Bài học")}
                   </p>
-                  {(lesson.main || lesson.retake) && (
+                  {lesson.status ? (
+                    // Dải bài làm dùng chung: mọi lượt đã nộp bấm được để xem lại
+                    <div className="mt-1.5">
+                      <AttemptTrail trail={lesson.status.trail} finalPending={lesson.status.next.kind === "final"} />
+                    </div>
+                  ) : (lesson.main || lesson.retake) && (
                     <p className="mt-1.5 flex flex-wrap gap-1.5 text-[12px]">
                       {lesson.main && (
                         <span className="whitespace-nowrap rounded-full border border-[var(--sp-line)] bg-white px-2 py-0.5 font-semibold text-[var(--sp-text-2)]">

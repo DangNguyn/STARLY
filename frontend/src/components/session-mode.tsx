@@ -5,8 +5,9 @@ import { scoreLevel } from "@/lib/score-rules";
 /*
  * Trang Tài liệu học tập mở theo 3 chế độ (từ lịch tháng):
  * - learn: học như bình thường (không có khối riêng);
- * - review: buổi ôn lại, trả lời Tự kiểm tra nhanh để mở bài kiểm tra lại;
- * - revisit: xem lại buổi đã học, nút Xem câu sai dẫn sang trang kết quả bài kiểm tra.
+ * - review: buổi ôn lại, trả lời lại các câu sai của quiz gốc để mở bài kiểm tra lại;
+ * - revisit: xem lại buổi đã học kèm danh sách câu sai (chỉ đọc).
+ * Câu hỏi lồng chỉ còn ở lần đầu học (learn).
  */
 
 import { useEffect, useState } from "react";
@@ -23,7 +24,7 @@ export function parseSessionMode(value: string | null): SessionMode | null {
 }
 
 type Attempt = { attempt_id: string; quiz_id: string; submitted_at?: string | null };
-type Quiz = { id: string; study_session_id?: string | null; is_retake?: boolean };
+type Quiz = { id: string; study_session_id?: string | null; is_retake?: boolean; is_final?: boolean };
 type AttemptResult = {
   attempt_id: string;
   score: number | null;
@@ -39,7 +40,7 @@ async function list<T>(url: string): Promise<T[]> {
   return Array.isArray(data?.data) ? data.data : [];
 }
 
-/* Kết quả bài kiểm tra gốc gần nhất của buổi học */
+/* Kết quả lượt nộp ĐẦU của bài kiểm tra gốc (lượt quyết định phải ôn và câu sai để ôn) */
 export function useSessionQuizResult(planId: string | undefined, sessionId: string | null | undefined, enabled: boolean) {
   const [state, setState] = useState<{ result: AttemptResult | null; loading: boolean; error: string }>({
     result: null,
@@ -57,11 +58,11 @@ export function useSessionQuizResult(planId: string | undefined, sessionId: stri
           list<Quiz>(`${API_URL}/api/quizzes?exam_plan_id=${planId}`),
           list<Attempt>(`${API_URL}/api/quiz-attempts`),
         ]);
-        const quiz = quizzes.find((item) => !item.is_retake && item.study_session_id === sessionId);
+        const quiz = quizzes.find((item) => !item.is_retake && !item.is_final && item.study_session_id === sessionId);
         const attempt = quiz
           ? attempts
               .filter((item) => item.quiz_id === quiz.id && item.submitted_at)
-              .sort((a, b) => String(b.submitted_at).localeCompare(String(a.submitted_at)))[0]
+              .sort((a, b) => String(a.submitted_at).localeCompare(String(b.submitted_at)))[0]
           : undefined;
         if (!attempt) {
           if (!cancelled) setState({ result: null, loading: false, error: "" });
@@ -121,7 +122,7 @@ export function SessionModeBanner({
             <li>
               {tx("Lần kiểm tra trước: {0}/{1} câu ({2}%)", [result?.correct_count, result?.total_questions, percent])}</li>
           )}
-          <li>{tx("Đọc lại tóm tắt, trả lời phần Tự kiểm tra nhanh bên phải để mở bài kiểm tra lại.")}</li>
+          <li>{tx("Trả lời lại các câu sai của quiz gốc ở bảng bên phải (xem giải thích, mở đúng đoạn trong bài) để mở bài kiểm tra lại.")}</li>
           <li>
 
             {tx("Bài kiểm tra lại:")}{" "}
@@ -144,7 +145,7 @@ export function SessionModeBanner({
         <p className="text-sm text-[var(--sp-text-2)]">
           {percent !== null
             ? tx("Bài kiểm tra: {0}/{1} câu ({2}%).", [result?.correct_count, result?.total_questions, percent])
-            : tx("Ôn lại tóm tắt và câu hỏi lồng của buổi này.")}
+            : tx("Ôn lại tóm tắt và các câu sai của buổi này.")}
         </p>
       </div>
       {percent !== null && result && (

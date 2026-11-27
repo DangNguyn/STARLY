@@ -489,7 +489,7 @@ export default function PracticeQuizPanel({
 }
 
 /* Khối mở bài kiểm tra sau khi trả lời xong */
-function UnlockBlock({
+export function UnlockBlock({
   unlock,
   onComplete,
   compact = false,

@@ -31,6 +31,9 @@ import PracticeQuizPanel, {
   type UnlockState,
 } from "@/components/practice-quiz-panel";
 import StudyTimer from "@/components/study-timer";
+import WrongRetryPanel from "@/components/wrong-retry-panel";
+import LessonPeek, { type LessonPeekRequest } from "@/components/lesson-peek";
+import { wrongItems } from "@/components/wrong-answer-cards";
 import ChapterMindmap from "@/components/chapter-mindmap";
 import { LoadingPlay } from "@/components/loading-play";
 
@@ -668,6 +671,7 @@ function MaterialReader({
   /* Hạt giống mới mỗi lần mở/tải lại trang → câu hỏi khác nhau */
   const [practiceSeed, setPracticeSeed] = useState(() => Math.floor(Math.random() * 1e9));
   const [unlockByDay, setUnlockByDay] = useState<Record<string, UnlockState>>({});
+  const [peek, setPeek] = useState<LessonPeekRequest | null>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const quizReview = useSessionQuizResult(
     plan?.id,
@@ -790,9 +794,10 @@ function MaterialReader({
     setPracticeError("");
   }, [day?.dateKey]);
 
-  /* Tải (hoặc tạo lần đầu) câu hỏi ôn nhanh cho các chủ đề của ngày đang xem */
+  /* Tải (hoặc tạo lần đầu) câu hỏi ôn nhanh cho các chủ đề của ngày đang xem.
+     Câu hỏi lồng chỉ có ở lần đầu học; Vào ôn / Xem lại dùng câu sai của quiz gốc. */
   useEffect(() => {
-    if (!day || practiceError || dayGate !== "open") return;
+    if (!day || practiceError || dayGate !== "open" || openedFromPlan) return;
     const topicIds = Array.from(
       new Set(
         day.parts
@@ -830,7 +835,7 @@ function MaterialReader({
     }
     // practiceLoading cố ý không nằm trong deps để tránh gọi lại khi trạng thái tải đổi
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, practiceByTopic, practiceRetry, practiceError, dayGate]);
+  }, [day, practiceByTopic, practiceRetry, practiceError, dayGate, openedFromPlan]);
 
   /* Tải đoạn gốc khi chuyển sang "Bản gốc" */
   useEffect(() => {
@@ -1053,7 +1058,9 @@ function MaterialReader({
 
   const completeDay = async (answered: number, correct: number) => {
     const dateKey = day.dateKey;
-    const sessionIds = day.parts.map((part) => part.session.id);
+    // Vào ôn từ Kế hoạch: chỉ mở bài kiểm tra lại của đúng buổi đang ôn
+    const sessionIds =
+      openedFromPlan && focusSessionId ? [focusSessionId] : day.parts.map((part) => part.session.id);
     /* Xem lại: chỉ dẫn tới kết quả + câu sai của bài kiểm tra gốc, không đổi trạng thái gì */
     if (focusMode === "revisit") {
       const attemptId = quizReview.result?.attempt_id;
@@ -1498,6 +1505,17 @@ function MaterialReader({
                   : tx("Câu hỏi mở cùng nội dung của ngày này.")}
               </p>
             </div>
+          ) : openedFromPlan && (focusMode === "review" || focusMode === "revisit") ? (
+          <WrongRetryPanel
+            mode={focusMode}
+            items={wrongItems("original", quizReview.result?.results)}
+            loading={quizReview.loading}
+            error={quizReview.error}
+            resultHref={quizReview.result ? `/quiz-results/${quizReview.result.attempt_id}` : null}
+            unlock={unlock}
+            onFinish={() => completeDay(0, 0)}
+            onPeekLesson={setPeek}
+          />
           ) : (
           <PracticeQuizPanel
             questions={dayQuestions}
@@ -1528,6 +1546,15 @@ function MaterialReader({
       </section>
       )}
 
+      {peek && focusSessionId && (
+        <LessonPeek
+          sessionId={focusSessionId}
+          dayLabel={focusPart?.topic ? getMainTopicTitle(focusPart.topic.name) : tx("Bài học")}
+          lessonHref={`${pathname}?subject=${encodeURIComponent(subject.id)}&session=${encodeURIComponent(focusSessionId)}&mode=revisit`}
+          request={peek}
+          onClose={() => setPeek(null)}
+        />
+      )}
     </div>
   );
 }

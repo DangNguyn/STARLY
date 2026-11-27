@@ -335,4 +335,60 @@ take_quiz(db, RETAKE, correct=3)
 assert plan(db)["status"] == "final_required" and plan(db)["final_quiz_id"]
 print("G. tạo bài tổng hợp lỗi → giữ buổi ôn, thử lại được: OK")
 
+# ---- H. Hai buổi cùng chờ bài tổng hợp: vào được cả hai, ôn câu sai (final-prep) mở bài,
+#         xong cả hai mới mở khoá ----
+db = fresh_db()
+S3, Q3, RETAKE3, PLAN3 = (
+    "00000000-0000-0000-0000-000000000003", "00000000-0000-0000-0000-0000000000a3",
+    "00000000-0000-0000-0000-0000000000b3", "00000000-0000-0000-0000-0000000000c3",
+)
+db["topics"].append({"id": "t3", "exam_plan_id": "p1", "user_id": "u1", "is_active": True, "name": "Bài 3"})
+db["study_sessions"].append({"id": S3, "topic_id": "t3", "user_id": "u1", "status": "completed",
+                             "scheduled_start": f"{TODAY}T05:00:00+00:00"})
+db["quizzes"] += [
+    {"id": Q3, "user_id": "u1", "status": "active", "study_session_id": S3, "exam_plan_id": "p1",
+     "title": "Bài kiểm tra · Buổi 2", "time_limit_minutes": 15},
+    {"id": RETAKE3, "user_id": "u1", "status": "active", "study_session_id": None, "exam_plan_id": "p1",
+     "title": "Kiểm tra lại · Buổi 2", "time_limit_minutes": 15},
+]
+db["quiz_questions"] += questions(Q3, "o3") + questions(RETAKE3, "r3")
+db["quiz_attempts"].append({"id": "att-orig3", "quiz_id": Q3, "user_id": "u1", "status": "submitted",
+                            "score": 40, "submitted_at": "2026-11-20T02:00:00+00:00"})
+db["review_plans"].append({"id": PLAN3, "user_id": "u1", "retake_quiz_id": RETAKE3, "assessment_id": None,
+                           "status": "pending", "review_items": [
+                               {"origin_session_id": S3, "origin_quiz_id": Q3, "topic_name": "Bài 3",
+                                "review_date": str(TODAY + timedelta(days=1))}]})
+plan3 = lambda: next(row for row in db["review_plans"] if row["id"] == PLAN3)
+practice(S1)
+practice(S3)
+# Mở cả hai bài kiểm tra lại trước rồi mới nộp (như dữ liệu thật đã chuyển sang L4)
+attempt1 = main.start_quiz(UUID(RETAKE))["attempt_id"]
+attempt3 = main.start_quiz(UUID(RETAKE3))["attempt_id"]
+main.submit_quiz_attempt(UUID(attempt1))
+main.submit_quiz_attempt(UUID(attempt3))
+assert plan(db)["status"] == plan3()["status"] == "final_required"
+lock = main._final_lock_for_plan("p1")
+assert {item["review_plan_id"] for item in lock["pending"]} == {PLAN, PLAN3}
+assert "buổi 1, 2" in main.final_lock_reason(lock), main.final_lock_reason(lock)
+# Cả hai buổi đều vào được; buổi học khác vẫn khoá
+main._raise_if_plan_locked("p1", allow_session_id=S1)
+assert main._raise_if_plan_locked("p1", allow_session_id=S3)["review_plan_id"] == PLAN3
+raises(403, main.start_study_session, UUID(S2))
+# Trang ôn câu sai: trả về đúng lượt đầu quiz gốc + lượt mới nhất kiểm tra lại
+prep = main.get_final_prep(UUID(PLAN3))
+assert prep["original_attempt_id"] == "att-orig3" and prep["retake_attempt_id"] and prep["session_order"] == 2
+final3 = prep["final_quiz_id"]
+raises(403, main.start_quiz, UUID(final3))          # chưa ôn câu sai
+assert main.complete_final_prep(UUID(PLAN3))["final_quiz_id"] == final3
+assert take_quiz(db, final3, correct=16)["score"] == 80
+assert plan3()["status"] == "completed" and plan3()["needs_attention"] is False
+# Còn buổi 1 chờ → vẫn khoá; làm nốt thì mở
+assert main._final_lock_for_plan("p1")["review_plan_id"] == PLAN
+raises(403, main.complete_final_prep, UUID(PLAN3))   # bài tổng hợp chỉ làm 1 lần
+main.complete_final_prep(UUID(PLAN))
+take_quiz(db, plan(db)["final_quiz_id"], correct=10)
+assert plan(db)["needs_attention"] is True and main._final_lock_for_plan("p1") is None
+main.start_study_session(UUID(S2))
+print("H. hai bài tổng hợp cùng lúc + ôn câu sai: OK")
+
 print("OK: flow L4")

@@ -7,6 +7,7 @@ import {
   deriveLock,
   lessonCalendarResult,
   lessonLinksFor,
+  lessonStateText,
   type LessonQuiz,
 } from "./lesson-status.ts";
 
@@ -122,20 +123,40 @@ assert.equal(locked.s7.next.locked, true);
 assert.equal(locked.s1.next.locked, false);
 assert.equal(lessonCalendarResult(locked.s2), "final_required");
 assert.equal(buildTodayTasks(lockedStatuses, TODAY)[0].kind, "final");
-// Chưa ôn lại → nút đưa về trang ôn; đã ôn xong → mở thẳng bài tổng hợp
-assert.equal(locked.s2.next.href, links("s2").review);
-const reviewedFinal = buildLessonStatuses({
-  sessions,
-  quizzes: [
-    ...quizzes.map((q) => (q.review_plan_id === "p2" ? { ...q, review_status: "final_required" } : q)),
-    { id: "f2", study_session_id: "s2", is_retake: true, is_final: true, review_plan_id: "p2", review_status: "final_required", review_done: true },
-  ],
-  attempts,
-  todayKey: TODAY,
-  links,
-}).find((s) => s.sessionId === "s2")!;
-assert.equal(reviewedFinal.next.kind, "final");
-assert.equal(reviewedFinal.next.href, "/quizzes/f2");
+// Nút bài tổng hợp luôn dẫn tới trang ôn câu sai (có nút làm bài 20 câu)
+assert.equal(locked.s2.next.href, "/final-prep/p2");
+assert.equal(locked.s2.next.label, "Ôn câu sai");
+// Nhiều buổi cùng chờ bài tổng hợp: buổi nào trong danh sách cũng mở, buổi khác vẫn khoá
+const twoLocks = Object.fromEntries(
+  buildLessonStatuses({
+    sessions,
+    quizzes,
+    attempts,
+    todayKey: TODAY,
+    links,
+    lock: {
+      locked: true,
+      origin_session_id: "s2",
+      pending: [
+        { review_plan_id: "p2", origin_session_id: "s2" },
+        { review_plan_id: "p5", origin_session_id: "s5" },
+      ],
+    },
+  }).map((s) => [s.sessionId, s])
+);
+assert.equal(twoLocks.s2.next.locked, false);
+assert.equal(twoLocks.s5.next.locked, false);
+assert.equal(twoLocks.s7.next.locked, true);
+// Dải bài làm: mọi lượt đã nộp của quiz gốc và bài kiểm tra lại, kể cả khi khoá
+assert.ok(locked.s2.trail.original && locked.s2.trail.original.length >= 1);
+assert.ok(Array.isArray(locked.s2.trail.retake));
+assert.equal(locked.s7.trail.retake, null);
+
+// Trạng thái bằng lời, một bộ cho mọi trang
+assert.equal(lessonStateText(locked.s2).text, "Cần làm bài tổng hợp");
+assert.equal(lessonStateText(by.s4).text, "Cần chọn ngày ôn");
+assert.equal(lessonStateText(by.s7).text, "Chưa học");
+assert.equal(lessonStateText(by.s8).tone, "yellow");
 
 // Trang không gọi /lock: tự suy ra khoá từ bài đang chờ bài tổng hợp
 assert.equal(deriveLock([{ id: "q", study_session_id: "s1", review_status: "pending", is_retake: true }]).locked, false);
@@ -145,6 +166,13 @@ const derived = deriveLock([
 assert.equal(derived.locked, true);
 assert.equal(derived.origin_session_id, "s1");
 assert.equal(derived.final_quiz_id, "f");
+assert.deepEqual(
+  deriveLock([
+    { id: "r1", study_session_id: "s1", review_plan_id: "p1", review_status: "final_required", is_retake: true },
+    { id: "r3", study_session_id: "s3", review_plan_id: "p3", review_status: "final_required", is_retake: true },
+  ]).pending?.map((item) => item.origin_session_id),
+  ["s1", "s3"]
+);
 
 // Một đích chung cho mọi trang
 assert.equal(lessonLinksFor("sub").call(null, "s9").review, "/study-materials?subject=sub&session=s9&mode=review");

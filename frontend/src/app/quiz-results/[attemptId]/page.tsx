@@ -360,6 +360,7 @@ export default function QuizResultPage() {
     ? `/study-materials?subject=${encodeURIComponent(context.subject_id)}&session=${encodeURIComponent(context.study_session_id)}`
     : "/study-materials";
   const reviewModeHref = context?.subject_id ? `${materialsHref}&mode=review` : materialsHref;
+  const finalPrepHref = retake?.review_plan_id ? `/final-prep/${retake.review_plan_id}` : reviewModeHref;
   // Không gắn session: trang học tự mở ngày đầu tiên chưa xong (buổi kế tiếp)
   const nextLessonHref = context?.subject_id ? `/study-materials?subject=${encodeURIComponent(context.subject_id)}` : "/study-materials";
   const dayLabel = context?.day_number ? tx("ngày {0}", [context.day_number]) : tx("bài học");
@@ -437,10 +438,10 @@ export default function QuizResultPage() {
             {tx("Xem đánh giá điểm yếu")}
           </button>
           {finalRequired ? (
-            <Link href={reviewModeHref} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
+            <Link href={finalPrepHref} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
               <IconRepeat size={16} />
 
-              {tx("Ôn lại và làm bài tổng hợp 20 câu")}
+              {tx("Ôn câu sai và làm bài tổng hợp 20 câu")}
             </Link>
           ) : !isFinal && retake && retake.status === "in_progress" ? (
             <Link href={`/quizzes/${retake.quiz_id}`} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
@@ -475,10 +476,10 @@ export default function QuizResultPage() {
             {tx("Kế hoạch đang tạm khoá: bài kiểm tra lại chưa đạt 80%")}
           </p>
           <p className="mt-1 text-sm text-[var(--sp-text-2)]">
-            {tx("Hãy ôn lại bài này ngay (trả lời các câu hỏi nhanh), rồi làm bài tổng hợp 20 câu gồm câu của bài gốc và bài kiểm tra lại. Làm xong, kế hoạch mở khoá.")}
+            {tx("Ôn lại các câu sai của quiz gốc và bài kiểm tra lại, rồi làm bài tổng hợp 20 câu gồm đúng các câu đó. Làm xong, kế hoạch mở khoá.")}
           </p>
-          <Link href={reviewModeHref} className="sp-btn sp-btn-primary mt-3 px-4 py-2.5 text-sm">
-            {tx("Ôn lại ngay")}
+          <Link href={finalPrepHref} className="sp-btn sp-btn-primary mt-3 px-4 py-2.5 text-sm">
+            {tx("Ôn câu sai")}
             <IconArrowRight size={16} />
           </Link>
         </section>

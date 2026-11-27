@@ -899,8 +899,10 @@ function QuizCard({
   const typeLabel =
     overview && overview.fill_count > 0 ? tx("{0} trắc nghiệm · {1} điền", [overview.choice_count, overview.fill_count]) : tx("Trắc nghiệm");
   const mode = group === "done" ? "revisit" : group === "review" ? "review" : "learn";
-  const lessonHref =
-    context?.subject_id && context?.study_session_id
+  // Bài tổng hợp: ôn câu sai (quiz gốc + kiểm tra lại) ở trang riêng, có nút làm bài
+  const lessonHref = quiz.is_final && quiz.review_plan_id
+    ? `/final-prep/${quiz.review_plan_id}`
+    : context?.subject_id && context?.study_session_id
       ? `/materials?subject=${encodeURIComponent(context.subject_id)}&session=${encodeURIComponent(context.study_session_id)}&mode=${mode}`
       : "/study-materials";
 
@@ -1142,7 +1144,7 @@ function QuizCard({
           <Link href={lessonHref} className="sp-btn sp-btn-primary h-[42px] justify-center !bg-[var(--sp-pink)] text-[13.5px]">
             <IconRepeat size={16} />
 
-            {quiz.is_final ? tx("Ôn lại ngay") : tx("Vào ôn")}
+            {quiz.is_final ? tx("Ôn câu sai") : tx("Vào ôn")}
           </Link>
         ) : (
           <span className="sp-btn h-[42px] cursor-not-allowed justify-center border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] text-[13.5px] text-[var(--sp-soft)]">

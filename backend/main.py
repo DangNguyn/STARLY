@@ -2002,7 +2002,10 @@ def _exam_plan_id_for_review_plan(review_plan) -> str | None:
 
 
 def _final_lock_for_plan(exam_plan_id) -> dict | None:
-    """Review plan đang chờ bài tổng hợp (khoá kế hoạch), nếu có."""
+    """
+    Kế hoạch đang khoá chờ bài tổng hợp, nếu có. Trả về buổi chờ đầu tiên, kèm
+    "pending" là MỌI buổi đang chờ: buổi nào trong đó cũng vào ôn và làm được.
+    """
     if not exam_plan_id:
         return None
     try:
@@ -2018,25 +2021,56 @@ def _final_lock_for_plan(exam_plan_id) -> dict | None:
         # Chưa chạy SQL thêm cột final_quiz_id: coi như không khoá
         print("Chưa đọc được trạng thái khoá kế hoạch:", str(error)[:200])
         return None
+    pending = []
     for plan in plans:
         if _exam_plan_id_for_review_plan(plan) == str(exam_plan_id):
-            origin = _origin_session_id(plan)
-            return {
+            pending.append({
                 "review_plan_id": str(plan["id"]),
                 "final_quiz_id": str(plan["final_quiz_id"]) if plan.get("final_quiz_id") else None,
-                "origin_session_id": origin,
-                "session_order": _session_order_in_plan(origin) if origin else None,
+                "origin_session_id": _origin_session_id(plan),
+                "session_order": None,
                 "review_done": bool(plan.get("review_study_completed_at")),
-            }
+            })
+    if not pending:
+        return None
+    # Số buổi: tải danh sách buổi của kế hoạch MỘT lần (không truy vấn lại cho từng buổi chờ)
+    topic_ids = [
+        str(row["id"])
+        for row in (
+            supabase.table("topics").select("id").eq("exam_plan_id", str(exam_plan_id))
+            .eq("user_id", current_user_id()).execute()
+        ).data or []
+    ]
+    ordered = sorted(
+        (
+            supabase.table("study_sessions").select("id, scheduled_start").in_("topic_id", topic_ids)
+            .eq("user_id", current_user_id()).execute()
+        ).data or [] if topic_ids else [],
+        key=lambda item: (str(item.get("scheduled_start") or ""), str(item.get("id"))),
+    )
+    order_of = {str(item.get("id")): index for index, item in enumerate(ordered, start=1)}
+    for item in pending:
+        item["session_order"] = order_of.get(str(item["origin_session_id"]))
+    pending.sort(key=lambda item: item["session_order"] or 0)
+    return {**pending[0], "pending": pending}
+
+
+def _pending_final(lock: dict | None, session_id=None, review_plan_id=None) -> dict | None:
+    """Buổi đang chờ bài tổng hợp khớp session/review plan (None nếu không thuộc danh sách chờ)."""
+    for item in (lock or {}).get("pending") or ([lock] if lock else []):
+        if session_id and str(session_id) == str(item.get("origin_session_id")):
+            return item
+        if review_plan_id and str(review_plan_id) == item["review_plan_id"]:
+            return item
     return None
 
 
 def final_lock_reason(lock: dict) -> str:
-    order = lock.get("session_order")
-    where = f"của buổi {order}" if order else "đang chờ"
+    orders = [item.get("session_order") for item in lock.get("pending") or [lock] if item.get("session_order")]
+    where = ("buổi " + ", ".join(str(order) for order in orders)) if orders else "một buổi"
     return (
-        f"Kế hoạch đang tạm khoá: bài kiểm tra lại {where} chưa đạt 80%. "
-        "Hãy ôn lại buổi đó và làm bài tổng hợp 20 câu, xong sẽ mở khoá."
+        f"Kế hoạch đang tạm khoá: bài kiểm tra lại của {where} chưa đạt 80%. "
+        "Hãy ôn câu sai và làm bài tổng hợp 20 câu của các buổi đó, xong sẽ mở khoá."
     )
 
 
@@ -2044,10 +2078,9 @@ def _raise_if_plan_locked(exam_plan_id, allow_session_id=None, allow_review_plan
     lock = _final_lock_for_plan(exam_plan_id)
     if not lock:
         return None
-    if allow_session_id and str(allow_session_id) == str(lock.get("origin_session_id")):
-        return lock
-    if allow_review_plan_id and str(allow_review_plan_id) == lock["review_plan_id"]:
-        return lock
+    match = _pending_final(lock, allow_session_id, allow_review_plan_id)
+    if match:
+        return match
     raise HTTPException(status_code=403, detail=final_lock_reason(lock))
 
 
@@ -6219,6 +6252,84 @@ def get_plan_lock(exam_plan_id: UUID):
     return {"locked": True, "reason": final_lock_reason(lock), **lock}
 
 
+def _submitted_attempts(quiz_id) -> list[dict]:
+    if not quiz_id:
+        return []
+    return (
+        supabase.table("quiz_attempts")
+        .select("id, score, correct_count, total_questions, submitted_at")
+        .eq("user_id", current_user_id())
+        .eq("quiz_id", str(quiz_id))
+        .eq("status", "submitted")
+        .order("submitted_at")
+        .execute()
+    ).data or []
+
+
+def _final_prep_plan(review_plan_id):
+    rows = (
+        supabase.table("review_plans")
+        .select("id, status, retake_quiz_id, final_quiz_id, needs_attention, review_items, review_study_completed_at")
+        .eq("id", str(review_plan_id))
+        .eq("user_id", current_user_id())
+        .limit(1)
+        .execute()
+    ).data or []
+    if not rows or not rows[0].get("final_quiz_id"):
+        raise HTTPException(status_code=404, detail="Không tìm thấy bài tổng hợp của buổi ôn này.")
+    return rows[0]
+
+
+@app.get("/api/review-plans/{review_plan_id}/final-prep")
+def get_final_prep(review_plan_id: UUID):
+    """
+    Trang ôn câu sai trước bài tổng hợp 20 câu: lượt đầu quiz gốc + lượt mới nhất
+    bài kiểm tra lại (chính là 20 câu của bài tổng hợp) để frontend hiện câu sai.
+    """
+    plan = _final_prep_plan(review_plan_id)
+    original_quiz_id, _ = _resolve_original_quiz(plan["retake_quiz_id"])
+    original = _submitted_attempts(original_quiz_id)
+    retake = _submitted_attempts(plan["retake_quiz_id"])
+    final = _submitted_attempts(plan["final_quiz_id"])
+    origin = _origin_session_id(plan)
+    exam_plan_id = _exam_plan_id_for_review_plan(plan)
+    plan_rows = (
+        supabase.table("exam_plans").select("subject_id").eq("id", str(exam_plan_id)).limit(1).execute().data or []
+        if exam_plan_id else []
+    )
+    subject_id = str(plan_rows[0]["subject_id"]) if plan_rows and plan_rows[0].get("subject_id") else None
+    topic = next(
+        (item.get("topic_name") for item in plan.get("review_items") or [] if isinstance(item, dict) and item.get("topic_name")),
+        None,
+    )
+    return {
+        "review_plan_id": str(plan["id"]),
+        "status": plan["status"],
+        "needs_attention": bool(plan.get("needs_attention")),
+        "final_quiz_id": str(plan["final_quiz_id"]),
+        "final_attempt_id": str(final[-1]["id"]) if final else None,
+        "origin_session_id": origin,
+        "session_order": _session_order_in_plan(origin) if origin else None,
+        "exam_plan_id": exam_plan_id,
+        "subject_id": subject_id,
+        "topic_name": topic,
+        "original_attempt_id": str(original[0]["id"]) if original else None,
+        "retake_attempt_id": str(retake[-1]["id"]) if retake else None,
+        "review_done": bool(plan.get("review_study_completed_at")),
+    }
+
+
+@app.post("/api/review-plans/{review_plan_id}/final-prep")
+def complete_final_prep(review_plan_id: UUID):
+    """Đã ôn câu sai (thay cho câu hỏi lồng) → mở bài tổng hợp 20 câu."""
+    plan = _final_prep_plan(review_plan_id)
+    if plan["status"] != "final_required":
+        raise HTTPException(status_code=403, detail="Bài tổng hợp chỉ làm một lần và đã nộp.")
+    if not plan.get("review_study_completed_at"):
+        _update_review_plan(plan["id"], {"review_study_completed_at": datetime.now(timezone.utc).isoformat()})
+    return {"final_quiz_id": str(plan["final_quiz_id"])}
+
+
 @app.post("/api/study-sessions/{session_id}/ensure-quiz")
 def ensure_session_quiz(session_id: UUID):
     """
@@ -7784,7 +7895,7 @@ def get_quizzes(exam_plan_id: UUID | None = None):
                     if quiz.get("review_done"):
                         is_unlocked = True
                     else:
-                        lock_reason = "Ôn lại bài (trả lời câu hỏi nhanh) để mở bài tổng hợp 20 câu."
+                        lock_reason = "Ôn câu sai của buổi này để mở bài tổng hợp 20 câu."
                 else:
                     lock_reason = "Bài tổng hợp chỉ làm một lần và đã nộp."
 
@@ -7830,7 +7941,7 @@ def get_quizzes(exam_plan_id: UUID | None = None):
             plan_locked = False
             if not quiz.get("is_final") and quiz.get("review_status") != "completed":
                 lock = plan_lock_of(quiz.get("exam_plan_id"))
-                if lock and str(lock.get("origin_session_id") or "") != str(quiz.get("study_session_id") or ""):
+                if lock and not _pending_final(lock, session_id=quiz.get("study_session_id")):
                     plan_locked = True
                     is_unlocked = False
                     lock_reason = final_lock_reason(lock)
