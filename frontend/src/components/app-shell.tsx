@@ -25,7 +25,6 @@ import {
   IconChevronDown,
   IconLogout,
   IconMoon,
-  IconSettings,
   IconUser,
   IconPen,
   Sparkle,
@@ -412,13 +411,8 @@ function SignedInShell({
 
         <div className="min-h-6 flex-1" />
 
+        {/* Cài đặt mở từ menu tài khoản ở góc trên */}
         <HouseCard onOpen={openHouse} />
-
-        <div className="mt-3 border-t border-dashed border-[var(--sp-line)] pt-2.5">
-          <SideLink href="/settings" active={pathname.startsWith("/settings")} icon={IconSettings}>
-            {tx("Cài đặt")}
-          </SideLink>
-        </div>
       </aside>
 
       <div className="min-h-screen lg:ml-[272px]">
