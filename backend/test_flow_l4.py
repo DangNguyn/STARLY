@@ -323,4 +323,16 @@ texts = [item for item in assessment["recommendations"] if isinstance(item, str)
 assert texts and "Bài 2" in texts[0], texts
 print("F. Groq dự phòng + gợi ý buổi kế tiếp: OK")
 
+# ---- G. Tạo bài tổng hợp lỗi → buổi ôn KHÔNG quay về "pending" (vòng lặp cũ); nộp lại thì tạo được ----
+db = fresh_db()
+practice(S1)
+real_create = main._create_final_quiz
+main._create_final_quiz = lambda *args: (_ for _ in ()).throw(Exception("thiếu cột final_quiz_id"))
+take_quiz(db, RETAKE, correct=2)
+main._create_final_quiz = real_create
+assert plan(db)["status"] == "in_progress" and not plan(db).get("final_quiz_id"), plan(db)
+take_quiz(db, RETAKE, correct=3)
+assert plan(db)["status"] == "final_required" and plan(db)["final_quiz_id"]
+print("G. tạo bài tổng hợp lỗi → giữ buổi ôn, thử lại được: OK")
+
 print("OK: flow L4")

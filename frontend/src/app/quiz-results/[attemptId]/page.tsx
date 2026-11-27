@@ -360,6 +360,8 @@ export default function QuizResultPage() {
     ? `/study-materials?subject=${encodeURIComponent(context.subject_id)}&session=${encodeURIComponent(context.study_session_id)}`
     : "/study-materials";
   const reviewModeHref = context?.subject_id ? `${materialsHref}&mode=review` : materialsHref;
+  // Không gắn session: trang học tự mở ngày đầu tiên chưa xong (buổi kế tiếp)
+  const nextLessonHref = context?.subject_id ? `/study-materials?subject=${encodeURIComponent(context.subject_id)}` : "/study-materials";
   const dayLabel = context?.day_number ? tx("ngày {0}", [context.day_number]) : tx("bài học");
   const mistakes: Mistake[] =
     (assessment?.recommendations || [])
@@ -447,7 +449,7 @@ export default function QuizResultPage() {
               {tx("Làm lại câu sai")}
             </Link>
           ) : !isFinal && retake && retake.status !== "completed" ? (
-            <Link href={materialsHref} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm" title={tx("Trả lời Tự kiểm tra nhanh để mở bài kiểm tra lại")}>
+            <Link href={reviewModeHref} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm" title={tx("Trả lời Tự kiểm tra nhanh để mở bài kiểm tra lại")}>
               <IconRepeat size={16} />
 
               {tx("Ôn để làm lại câu sai")}
@@ -763,7 +765,7 @@ export default function QuizResultPage() {
               ? tx("Bạn đã nắm lại được phần này. Kế hoạch đã mở khoá, học tiếp bài theo lịch nhé.")
               : tx("Phần này vẫn chưa vững nên được đánh dấu cần chú ý trong Đánh giá năng lực. Kế hoạch đã mở khoá; hãy xem lại các câu sai và ôn thêm trước ngày thi.")}
           </p>
-          <Link href={materialsHref} className="sp-btn sp-btn-primary mt-4 px-5 py-2.5 text-sm">
+          <Link href={nextLessonHref} className="sp-btn sp-btn-primary mt-4 px-5 py-2.5 text-sm">
             {tx("Học bài tiếp theo")}
             <IconArrowRight size={16} />
           </Link>
@@ -777,7 +779,7 @@ export default function QuizResultPage() {
           context={context}
           weakAreas={weakAreas}
           retake={retake}
-          materialsHref={materialsHref}
+          materialsHref={reviewModeHref}
           dayLabel={dayLabel}
           reviewDate={reviewDate}
           onPickDate={() => setPickerOpen(true)}
@@ -791,7 +793,7 @@ export default function QuizResultPage() {
           <Sparkle size={24} className="sp-twinkle text-[var(--sp-yellow)]" />
           <p className="mt-2 text-lg font-bold">{tx("Không cần ôn lại bài này")}</p>
           <p className="mt-1 text-sm text-white/75">{tx("Giữ phong độ và tiếp tục với bài học tiếp theo trong kế hoạch.")}</p>
-          <Link href={materialsHref} className="sp-btn mt-4 border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-5 py-2.5 text-sm text-[var(--sp-purple-deep)]">
+          <Link href={nextLessonHref} className="sp-btn mt-4 border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-5 py-2.5 text-sm text-[var(--sp-purple-deep)]">
 
             {tx("Học bài tiếp theo")}
             <IconArrowRight size={16} />

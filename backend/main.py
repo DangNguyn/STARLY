@@ -610,6 +610,19 @@ def start_email_notifications():
     start_scheduler()
 
 
+@app.on_event("startup")
+def check_flow_l4_columns():
+    try:
+        supabase.table("review_plans").select("final_quiz_id, needs_attention").limit(1).execute()
+    except Exception as error:
+        print(
+            "CẢNH BÁO: Supabase thiếu cột review_plans.final_quiz_id/needs_attention."
+            " Bài ôn trượt sẽ không tạo được bài tổng hợp 20 câu."
+            " Hãy chạy backend/supabase_flow_l4.sql.",
+            str(error)[:200],
+        )
+
+
 
 
 def analyze_chunk_batch(chunks, language: str = "vi"):
@@ -1998,6 +2011,7 @@ def _final_lock_for_plan(exam_plan_id) -> dict | None:
             .select("id, status, final_quiz_id, retake_quiz_id, review_items, review_study_completed_at")
             .eq("user_id", current_user_id())
             .eq("status", "final_required")
+            .order("created_at")  # nhiều bài tổng hợp chờ: làm lần lượt, cũ trước
             .execute()
         ).data or []
     except Exception as error:
@@ -9308,9 +9322,13 @@ CẤU TRÚC:
                     review_plan["status"] = "final_required"
                     review_plan["final_quiz_id"] = final_quiz_id
                 except Exception as final_error:
-                    # Chưa tạo được bài tổng hợp (ví dụ chưa chạy SQL): giữ cách cũ,
-                    # khoá bài kiểm tra lại tới khi ôn xong.
-                    print("Chưa tạo được bài tổng hợp 20 câu:", str(final_error)[:300])
+                    # Không quay về "pending" (vòng lặp làm lại bài ôn cũ): giữ nguyên buổi ôn,
+                    # lần nộp bài kiểm tra lại kế tiếp sẽ thử tạo lại bài tổng hợp.
+                    print(
+                        "LỖI: chưa tạo được bài tổng hợp 20 câu, buổi ôn giữ nguyên trạng thái"
+                        " (kiểm tra đã chạy backend/supabase_flow_l4.sql chưa):",
+                        str(final_error)[:300],
+                    )
                     orphan_quiz_id = locals().get("final_quiz_id")
                     if orphan_quiz_id:
                         try:
@@ -9318,20 +9336,6 @@ CẤU TRÚC:
                             supabase.table("quizzes").delete().eq("id", str(orphan_quiz_id)).eq("user_id", current_user_id()).execute()
                         except Exception as cleanup_error:
                             print("Không dọn được bài tổng hợp lỗi:", str(cleanup_error)[:200])
-                    (
-                        supabase.table("review_plans")
-                        .update({
-                            "status": "pending",
-                            "review_study_started_at": None,
-                            "review_study_last_activity_at": None,
-                            "review_study_seconds": 0,
-                            "review_study_completed_at": None,
-                        })
-                        .eq("id", existing_retake_plan["id"])
-                        .eq("user_id", current_user_id())
-                        .execute()
-                    )
-                    review_plan["status"] = "pending"
 
         elif not is_pass(score) and _find_retake_plan_for_quiz(attempt["quiz_id"]):
             # 14.2a. Quiz gốc đã có bài kiểm tra lại (quiz gốc chỉ tính lượt nộp đầu,
