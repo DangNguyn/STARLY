@@ -386,6 +386,103 @@ export function lessonStateText(status: LessonStatus): { text: string; tone: Les
   }
 }
 
+/*
+ * Sơ đồ đường đi của một buổi: Học → Quiz gốc → Ôn câu sai → Kiểm tra lại → Bài tổng hợp.
+ * ok = đã qua, mid/bad = đã làm nhưng chưa đạt, now = bước đang phải làm, todo = chưa tới.
+ */
+export type PathState = "ok" | "mid" | "bad" | "now" | "todo";
+export type PathNode = { key: string; state: PathState; label: string; caption: string; attempts?: TrailAttempt[]; here?: boolean };
+
+const dayMonthKey = (key: string | null | undefined) => (key ? `${key.slice(8, 10)}/${key.slice(5, 7)}` : "");
+const scoreState = (score: number): PathState => (isPass(score) ? "ok" : scoreLevel(score) === "mid" ? "mid" : "bad");
+
+export function lessonPath(status: LessonStatus, todayKey: string): PathNode[] {
+  const nodes: PathNode[] = [];
+  const kind = status.next.kind;
+  const started = status.sessionStatus === "in_progress" || status.sessionStatus === "completed";
+  nodes.push({
+    key: "learn",
+    state: started ? "ok" : kind === "learn" ? "now" : "todo",
+    label: tx("Học"),
+    caption: dayMonthKey(status.dateKey),
+  });
+  const original = status.trail.original;
+  if (!original || !original.length || status.firstScore === null) {
+    nodes.push({
+      key: "original",
+      state: started ? "now" : "todo",
+      label: tx("Quiz gốc"),
+      caption: original ? tx("Chưa làm · 10 câu") : tx("Chưa có bài · tạo khi mở"),
+    });
+    return markHere(nodes);
+  }
+  nodes.push({
+    key: "original",
+    state: scoreState(status.firstScore),
+    label: tx("Quiz gốc"),
+    caption: isPass(status.firstScore) ? tx("Đạt") : tx("Chưa đạt 80%"),
+    attempts: original,
+  });
+  if (isPass(status.firstScore)) {
+    nodes.push({ key: "done", state: "ok", label: tx("Xong"), caption: tx("Không cần ôn") });
+    return markHere(nodes);
+  }
+  const review = status.review;
+  const retake = status.trail.retake || [];
+  const reviewDate = review?.reviewDate || null;
+  // Bài kiểm tra lại đã mở = đã ôn xong câu sai
+  const reviewed = retake.length > 0 || kind === "retake";
+  nodes.push({
+    key: "review",
+    state: reviewed ? "ok" : "now",
+    label: tx("Ôn câu sai"),
+    caption: reviewDate
+      ? tx("Ngày ôn {0}{1}", [dayMonthKey(reviewDate), !reviewed && reviewDate < todayKey ? tx(" · trễ") : ""])
+      : tx("Chưa chọn ngày ôn"),
+  });
+  if (!retake.length) {
+    nodes.push({
+      key: "retake",
+      state: kind === "retake" ? "now" : "todo",
+      label: tx("Kiểm tra lại"),
+      caption: kind === "retake" ? tx("Đã mở · 10 câu") : tx("Mở sau khi ôn câu sai"),
+    });
+    return markHere(nodes);
+  }
+  const lastRetake = retake[retake.length - 1].score;
+  nodes.push({
+    key: "retake",
+    state: scoreState(lastRetake),
+    label: tx("Kiểm tra lại"),
+    caption: isPass(lastRetake) ? tx("Đạt") : tx("Chưa đạt 80%"),
+    attempts: retake,
+  });
+  if (isPass(lastRetake)) {
+    nodes.push({ key: "done", state: "ok", label: tx("Xong"), caption: tx("Buổi ôn đạt") });
+    return markHere(nodes);
+  }
+  const final = status.trail.final || [];
+  nodes.push(
+    final.length
+      ? {
+          key: "final",
+          state: isPass(final[0].score) ? "ok" : "mid",
+          label: tx("Bài tổng hợp 20 câu"),
+          caption: isPass(final[0].score) ? tx("Đạt") : tx("Xong · cần chú ý"),
+          attempts: final,
+        }
+      : { key: "final", state: "now", label: tx("Bài tổng hợp 20 câu"), caption: tx("Ôn câu sai rồi làm 1 lần") }
+  );
+  return markHere(nodes);
+}
+
+/* "Bạn đang ở đây" ở bước đầu tiên đang phải làm; buổi đã xong ở nút "Xong" */
+function markHere(nodes: PathNode[]) {
+  const index = nodes.findIndex((node) => node.state === "now");
+  if (index >= 0) nodes[index].here = true;
+  return nodes;
+}
+
 /* Kết quả của một ngày trên lịch (dấu X): xanh / hồng (còn buổi ôn) / vàng (cần chú ý) */
 export type DayResult = "passed" | "pending_review" | "needs_attention" | "final_required";
 
