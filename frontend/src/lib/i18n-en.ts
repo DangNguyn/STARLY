@@ -1947,4 +1947,7 @@ export const EN: Record<string, string> = {
   "thi {0}": "exam {0}",
   "Xem đường đi đầy đủ": "See full path",
   "Mở sau": "Opens later",
+  "Bắt buộc: làm bài tổng hợp 20 câu": "Required: take the 20-question final quiz",
+  "Quá hạn từ {0} · mở sau bài tổng hợp": "Overdue since {0} · opens after final quizzes",
+  "{0} (mở sau bài tổng hợp)": "{0} (opens after final quizzes)",
 };

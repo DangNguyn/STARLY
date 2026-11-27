@@ -643,7 +643,16 @@ function WeakAreasPageContent() {
       return { text: tx("Chưa có bài ôn cho bài này"), tone: "muted", rank: 3, primary: { label: tx("Xem lại"), href } };
     }
     if (next.kind === "final") {
-      return { text: tx("Cần làm bài tổng hợp 20 câu"), tone: "red", rank: 0, primary: { label: next.label, href } };
+      return { text: tx("Bắt buộc: làm bài tổng hợp 20 câu"), tone: "red", rank: -1, primary: { label: next.label, href } };
+    }
+    // Kế hoạch đang khoá chờ bài tổng hợp: việc này chưa làm được, xếp sau các việc làm được
+    if (next.locked) {
+      return {
+        text: key && key < todayKey ? tx("Quá hạn từ {0} · mở sau bài tổng hợp", [formatDayMonth(key)]) : tx("Mở sau bài tổng hợp"),
+        tone: "muted",
+        rank: 2.5,
+        primary: { label: tx("Mở sau bài tổng hợp"), href, locked: true },
+      };
     }
     if (next.kind === "pick_date") {
       return { text: tx("Chưa chọn ngày ôn"), tone: "pink", rank: 1, primary: { label: next.label, href } };
@@ -728,7 +737,11 @@ function WeakAreasPageContent() {
   const nextChapter = analysis.nextLessonChapter || analysis.nextChapter;
   const learnStep = byChapter
     ? nextChapter && { label: nextChapter.code, text: nextChapter.shortTitle }
-    : nextLesson && { label: tx("Buổi {0}", [nextLesson.order]), text: lessonName(nextLesson) };
+    : nextLesson && {
+        label: tx("Buổi {0}", [nextLesson.order]),
+        // Kế hoạch đang khoá thì buổi kế tiếp chỉ mở sau các bài tổng hợp
+        text: nextLesson.status?.next.locked ? tx("{0} (mở sau bài tổng hợp)", [lessonName(nextLesson)]) : lessonName(nextLesson),
+      };
   const reviewStep = shownWeak[0] && { label: shownWeak[0].stepLabel, text: shownWeak[0].stepText };
   const shortStep = (label?: string) => label || "—";
 
@@ -1445,17 +1458,23 @@ function WeakCard({ item, rank }: { item: WeakItem; rank: number }) {
       </ul>
 
       {(item.review || item.resultsHref) && (
-        <div className="mt-auto grid grid-cols-2 gap-2.5 pt-3.5">
-          {item.review && (
-            <Link href={item.review.primary.href} className="sp-btn sp-btn-primary h-10 !bg-[var(--sp-pink)] text-[13px]">
-              <IconPlay size={14} />
-              {item.review.primary.label}
-            </Link>
-          )}
+        <div className="mt-auto grid grid-cols-1 gap-2 pt-3.5">
+          {item.review &&
+            (item.review.primary.locked ? (
+              <span className="sp-btn h-10 cursor-not-allowed justify-center border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] text-[13px] text-[var(--sp-soft)]">
+                <IconLock size={14} />
+                {item.review.primary.label}
+              </span>
+            ) : (
+              <Link href={item.review.primary.href} className="sp-btn sp-btn-primary h-10 justify-center whitespace-nowrap !bg-[var(--sp-pink)] text-[13px]">
+                <IconPlay size={14} />
+                {item.review.primary.label}
+              </Link>
+            ))}
           {item.resultsHref && (
             <Link
               href={item.resultsHref}
-              className={`sp-btn sp-btn-secondary h-10 text-[13px] !text-[var(--sp-peri-dark)] ${item.review ? "" : "col-span-2"}`}
+              className="sp-btn sp-btn-secondary h-10 justify-center whitespace-nowrap text-[13px] !text-[var(--sp-peri-dark)]"
             >
               <IconCheck size={14} />
 
@@ -1496,9 +1515,9 @@ function NextStep({
 type ReviewInfo = {
   text: string;
   tone: "red" | "amber" | "pink" | "muted";
-  /* thứ tự ưu tiên: đến hạn/quá hạn → chưa chọn ngày → đã hẹn → chưa có bài ôn */
+  /* thứ tự ưu tiên: bài tổng hợp bắt buộc → đến hạn/quá hạn → chưa chọn ngày → đã hẹn → đang khoá → chưa có bài ôn */
   rank: number;
-  primary: { label: string; href: string };
+  primary: { label: string; href: string; locked?: boolean };
 };
 
 type WeakItem = {

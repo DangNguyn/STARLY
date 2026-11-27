@@ -63,7 +63,7 @@ export default function LessonPath({
           className={`relative grid content-start justify-items-center gap-1 px-1 text-center ${node.state === "skip" ? "opacity-60" : ""}`}
         >
           {!compact && (
-            <span className="h-[18px]">
+            <span className="flex h-8 items-start">
               {node.here && (
                 <span className="whitespace-nowrap rounded-full bg-[var(--sp-pink)] px-2 py-[1px] text-[10.5px] font-extrabold text-white">
                   {tx("Bạn đang ở đây")}
@@ -74,7 +74,7 @@ export default function LessonPath({
           {index > 0 && (
             <span
               aria-hidden
-              className={`absolute ${compact ? lineTop : "top-[37px]"} h-0.5 ${LINE[node.state]}`}
+              className={`absolute ${compact ? lineTop : "top-[51px]"} h-0.5 ${LINE[node.state]}`}
               style={{ left: `calc(-50% + ${compact ? 14 : 18}px)`, right: `calc(50% + ${compact ? 14 : 18}px)` }}
             />
           )}
