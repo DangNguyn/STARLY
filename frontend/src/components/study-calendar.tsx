@@ -11,7 +11,7 @@ import { tx } from "@/lib/i18n";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { IconLock } from "@/components/icons";
+import { IconChevronDown, IconLock } from "@/components/icons";
 import { lessonPath, type LessonStatus, type PathNode } from "@/lib/lesson-status";
 import { scoreLevel } from "@/lib/score-rules";
 import {
@@ -319,6 +319,10 @@ function LessonPath({
   fallbackHref?: string;
 }) {
   const nodes = lessonPath(lesson, todayKey);
+  // Mặc định chỉ hiện bước hiện tại; bấm để xem đủ đường đi
+  const [open, setOpen] = useState(false);
+  const current = nodes.find((node) => node.here) || [...nodes].reverse().find((node) => node.state !== "skip") || nodes[0];
+  const shown = open ? nodes : [current];
   const next = lesson.next;
   const href = next.href || fallbackHref || null;
   return (
@@ -329,17 +333,17 @@ function LessonPath({
           {title}
         </p>
       </div>
-      <ol className="grid">
-        {nodes.map((node, index) => (
+      <ol id={`path-${lesson.sessionId}`} className="grid">
+        {shown.map((node, index) => (
           <li key={node.key} className="relative grid grid-cols-[28px_minmax(0,1fr)] gap-2.5 pb-3 last:pb-0">
-            {index < nodes.length - 1 && (
+            {index < shown.length - 1 && (
               <span
                 aria-hidden
                 className={`absolute bottom-0 left-[13px] top-7 w-0.5 ${node.state === "ok" ? "bg-[var(--sp-peri)]" : "bg-[var(--sp-line)]"}`}
               />
             )}
             <span className={`relative z-10 grid h-7 w-7 place-items-center rounded-full border-2 text-[12px] font-bold ${NODE_TONE[node.state]}`}>
-              {NODE_ICON[node.state] || index + 1}
+              {NODE_ICON[node.state] || nodes.indexOf(node) + 1}
             </span>
             <span className="grid min-w-0 gap-1 pt-0.5">
               {node.here && (
@@ -370,6 +374,16 @@ function LessonPath({
           </li>
         ))}
       </ol>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`path-${lesson.sessionId}`}
+        onClick={() => setOpen(!open)}
+        className="flex w-fit items-center gap-1 text-[12.5px] font-bold text-[var(--sp-peri-dark)] hover:underline"
+      >
+        {open ? tx("Thu gọn") : tx("Xem cả đường đi · bước {0}/{1}", [nodes.indexOf(current) + 1, nodes.length])}
+        <IconChevronDown size={14} className={open ? "rotate-180" : ""} />
+      </button>
       {next.locked ? (
         <span
           title={next.lockReason || undefined}

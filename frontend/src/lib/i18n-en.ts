@@ -781,6 +781,7 @@ export const EN: Record<string, string> = {
   "Tuần": "Week",
   "· tăng từ {0}% sau kiểm tra lại": "· up from {0}% after the retake",
   "Thu gọn": "Collapse",
+  "Xem cả đường đi · bước {0}/{1}": "See the whole path · step {0}/{1}",
   "Xem chi tiết": "View details",
   "Ngày học {0} · {1}": "Study day {0} · {1}",
   "Lần đầu {0}%": "First try {0}%",
