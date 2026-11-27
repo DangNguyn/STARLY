@@ -2,7 +2,8 @@
 
 import { tx } from "@/lib/i18n";
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { PilotGlasses, PilotHat, PilotHeld, PilotScarf, coverColors, usePilotOutfit } from "@/components/pilot-wear";
+import { usePilotOutfit } from "@/components/pilot-wear";
+import { PilotFigure, type FigureFace, type FigurePose } from "@/components/pilot-figure";
 
 /*
  * Pilot ở trang chủ: đậu ở các ô có data-pilot-perch, tự bay sang chỗ khác,
@@ -14,6 +15,9 @@ type Mood = "idle" | "shy" | "pout" | "happy" | "tease" | "dizzy" | "sleep" | "w
 type Pose = "sign" | "sit" | "point" | "read" | "fly";
 
 const POSE: Record<PilotPerch, Pose> = { sign: "sign", hero: "sit", today: "point", read: "read" };
+/* Chỗ đậu → tư thế của hình vẽ; biểu cảm → mặt (hoặc tư thế riêng) */
+const FIGURE_POSE: Record<Pose, FigurePose> = { sign: "sign", sit: "idle", point: "point", read: "read", fly: "fly" };
+const MOOD_FACE: Partial<Record<Mood, FigureFace>> = { shy: "shy", pout: "pout", tease: "wink", dizzy: "dizzy", worried: "worried" };
 const W = 110;
 const H = 121;
 const SLEEP_AFTER_MS = 60_000;
@@ -76,12 +80,11 @@ export function HomePilot({
   hidden: boolean;
 }) {
   const outfit = usePilotOutfit();
-  const cover = coverColors(outfit);
   const uid = useId().replace(/:/g, "");
   const rootRef = useRef<HTMLDivElement>(null);
   const moveRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const pupilRefs = useRef<(SVGCircleElement | null)[]>([]);
+  const pupilRefs = useRef<(SVGGElement | null)[]>([]);
   const [mood, setMoodState] = useState<Mood>("idle");
   const [pose, setPose] = useState<Pose>("sign");
   const [bubble, setBubble] = useState({ text: "", on: false });
@@ -374,14 +377,14 @@ export function HomePilot({
     setMood(roll < 0.55 ? options[0] : roll < 0.85 ? options[1] : "happy", 2800);
   };
 
-  const stroke = { stroke: "#33094a", strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  const figurePose: FigurePose = mood === "sleep" ? "sleep" : mood === "happy" ? "cheer" : FIGURE_POSE[pose];
 
   return (
     <div ref={rootRef} className={`sp-buddy ${hidden ? "is-gone" : ""}`} data-mood={mood} data-pose={pose} aria-hidden={hidden}>
       <div ref={moveRef} className="sp-buddy-move">
         <svg
           ref={svgRef}
-          viewBox="0 0 200 220"
+          viewBox="0 -12 220 242"
           role="button"
           tabIndex={hidden ? -1 : 0}
           aria-label={tx("Pilot, linh vật StudyPilot. Chạm để xem biểu cảm")}
@@ -393,82 +396,16 @@ export function HomePilot({
             }
           }}
         >
-          <ellipse cx="100" cy="212" rx="50" ry="7" fill="#33094a" opacity=".12" />
-          <path className="b-wing-l" d="M52 92 C18 66 6 96 22 112 C10 124 30 136 52 120 Z" fill="#fff" strokeWidth="4" {...stroke} />
-          <path className="b-wing-r" d="M148 92 C182 66 194 96 178 112 C190 124 170 136 148 120 Z" fill="#fff" strokeWidth="4" {...stroke} />
-          <g className="b-legs" fill="none" strokeWidth="6" {...stroke}>
-            <path className="b-leg" d="M84 172 v24 h-8" />
-            <path className="b-leg" d="M116 172 v24 h8" />
-          </g>
-          <g className="b-body">
-            <rect x="48" y="48" width="104" height="126" rx="22" fill={cover.main} stroke="#33094a" strokeWidth="4" />
-            <rect x="48" y="48" width="18" height="126" rx="9" fill={cover.spine} stroke="#33094a" strokeWidth="4" />
-            {[72, 100, 128, 156].map((y) => (
-              <circle key={y} cx="57" cy={y} r="3.5" fill="#f6c343" />
-            ))}
-            <PilotHat outfit={outfit} />
-
-            {/* Mắt */}
-            <g className="mv m-idle m-shy m-pout m-worried">
-              <ellipse cx="88" cy="86" rx="11" ry="13" fill="#fff" stroke="#33094a" strokeWidth="3" />
-              <circle ref={(el) => { pupilRefs.current[0] = el; }} cx="90" cy="89" r="5.5" fill="#24123a" />
-            </g>
-            <g className="mv m-idle m-shy m-pout m-worried m-tease">
-              <ellipse cx="122" cy="86" rx="11" ry="13" fill="#fff" stroke="#33094a" strokeWidth="3" />
-              <circle ref={(el) => { pupilRefs.current[1] = el; }} cx="124" cy="89" r="5.5" fill="#24123a" />
-            </g>
-            <path className="mv m-happy m-tease" d="M78 90 Q88 76 98 90" fill="none" strokeWidth="4" {...stroke} />
-            <path className="mv m-happy" d="M112 90 Q122 76 132 90" fill="none" strokeWidth="4" {...stroke} />
-            <path className="mv m-sleep" d="M78 88 Q88 95 98 88 M112 88 Q122 95 132 88" fill="none" strokeWidth="4" {...stroke} />
-            <g className="mv m-dizzy" fill="none" strokeWidth="3" {...stroke}>
-              <path className="b-spiral" d="M88 86 a3 3 0 1 1 3 3 a6 6 0 1 1 -6 -6 a9 9 0 1 1 9 9" />
-              <path className="b-spiral" d="M122 86 a3 3 0 1 1 3 3 a6 6 0 1 1 -6 -6 a9 9 0 1 1 9 9" />
-            </g>
-            <path className="mv m-worried" d="M76 70 l20 6 M134 70 l-20 6" strokeWidth="4" {...stroke} />
-            <path className="mv m-worried" d="M146 66 q6 10 0 14 q-6 -4 0 -14z" fill="#bfe3ff" stroke="#33094a" strokeWidth="2" />
-
-            {/* Má */}
-            <ellipse className="b-cheek" cx="78" cy="106" rx="7" ry="4" fill="#ff8fb6" opacity=".7" />
-            <ellipse className="b-cheek" cx="132" cy="106" rx="7" ry="4" fill="#ff8fb6" opacity=".7" />
-
-            {/* Miệng */}
-            <path className="mv m-idle" d="M96 104 Q105 112 114 104" fill="none" strokeWidth="3.5" {...stroke} />
-            <path className="mv m-happy" d="M93 101 Q105 120 117 101 Z" fill="#33094a" />
-            <path className="mv m-shy m-worried m-dizzy" d="M95 108 q5 -5 10 0 q5 5 10 0" fill="none" strokeWidth="3.5" {...stroke} />
-            <path className="mv m-pout" d="M102 100 q6 3 0 6 q6 3 0 6" fill="none" strokeWidth="3.5" {...stroke} />
-            <ellipse className="mv m-sleep" cx="105" cy="107" rx="4" ry="5" fill="#33094a" />
-            <g className="mv m-tease">
-              <path d="M95 103 Q105 110 115 103" fill="none" strokeWidth="3.5" {...stroke} />
-              <path d="M101 106 q4 12 9 0" fill="#ff8fb6" stroke="#33094a" strokeWidth="2.5" />
-            </g>
-
-            <PilotGlasses outfit={outfit} />
-            <PilotScarf outfit={outfit} uid={uid} />
-
-            <g className="b-page">
-              <PilotHeld outfit={outfit} pageClassName="b-page-flip" />
-            </g>
-            <g className="b-arm">
-              <path d="M150 120 q22 8 26 30" fill="none" strokeWidth="6" {...stroke} />
-              <circle cx="176" cy="152" r="6" fill="#fff" stroke="#33094a" strokeWidth="3" />
-            </g>
-            <g className="b-sign">
-              <path d="M78 150 v-14 M122 150 v-14" strokeWidth="5" {...stroke} />
-              <rect x="46" y="146" width="108" height="42" rx="9" fill="#f6c343" stroke="#33094a" strokeWidth="3.5" />
-              <text x="100" y="174" textAnchor="middle" fontWeight="800" fontSize="21" fill="#33094a" style={{ fontFamily: "inherit" }}>
-                {sign}
-              </text>
-            </g>
-          </g>
-          <g className="mv m-sleep b-zz" fontWeight="800" fill="#4566d1">
-            <text x="150" y="50" fontSize="18">z</text>
-            <text x="156" y="40" fontSize="14">z</text>
-            <text x="162" y="32" fontSize="11">z</text>
-          </g>
-          <g className="mv m-pout">
-            <path className="b-heart" d="M160 60 c-6 -8 -16 0 -8 8 l8 7 l8 -7 c8 -8 -2 -16 -8 -8z" fill="#e0457b" stroke="#33094a" strokeWidth="2" />
-            <path className="b-heart" d="M30 52 c-4 -6 -12 0 -6 6 l6 5 l6 -5 c6 -6 -2 -12 -6 -6z" fill="#ff8fb6" stroke="#33094a" strokeWidth="2" />
-          </g>
+          <PilotFigure
+            outfit={outfit}
+            uid={uid}
+            pose={figurePose}
+            face={MOOD_FACE[mood]}
+            sign={sign}
+            pupilRef={(index, el) => {
+              pupilRefs.current[index] = el;
+            }}
+          />
         </svg>
       </div>
       <p className={`sp-buddy-bubble ${bubble.on && !hidden ? "is-on" : ""}`} role="status">

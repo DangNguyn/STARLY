@@ -545,16 +545,106 @@ main button[class*="bg-[#5B7FE3]"]:disabled {
 }
 
 /* Linh vật Pilot và màn chờ có game (components/loading-play.tsx) */
-.sp-pilot .sp-pilot-body { transform-origin: 100px 170px; animation: sp-pilot-breathe 2.4s ease-in-out infinite; }
-.sp-pilot.sp-pilot-jump .sp-pilot-body { animation: sp-pilot-hop 0.6s cubic-bezier(0.3, 1.6, 0.5, 1); }
-.sp-pilot .sp-pilot-page { transform-origin: 100px 128px; animation: sp-pilot-flip 2.2s ease-in-out infinite; }
-.sp-pilot .sp-pilot-blink { transform-origin: 105px 86px; animation: sp-pilot-blink 4s infinite; }
+/* Hình vẽ Pilot dùng chung (components/pilot-figure.tsx): toạ độ viewBox 0 0 220 220 */
+.spf * { transform-box: view-box; }
+.spf .spf-whole { transform-origin: 110px 200px; }
+.spf .spf-body { transform-origin: 110px 190px; animation: spf-breathe 2.6s ease-in-out infinite; }
+.spf .spf-lids { transform-origin: 120px 96px; animation: spf-blink 4.2s infinite; }
+.spf .spf-arm-l { transform-origin: 64px 128px; transition: transform 0.3s; }
+.spf .spf-arm-r { transform-origin: 156px 128px; transition: transform 0.3s; }
+.spf .spf-leg-l { transform-origin: 97px 166px; }
+.spf .spf-leg-r { transform-origin: 123px 166px; }
+.spf .spf-tail { transform-origin: 150px 136px; animation: spf-sway 3s ease-in-out infinite; }
+.spf .spf-pom { transform-origin: 72px 52px; animation: spf-sway 3s ease-in-out infinite; }
+.spf .spf-flip { transform-origin: 191px 147px; animation: spf-flip 2.4s ease-in-out infinite; }
+.spf .spf-page { transform-origin: 120px 146px; animation: spf-flip 2.4s ease-in-out infinite; }
+.spf .spf-steam { animation: spf-steam 2s ease-in-out infinite; }
+.spf .spf-wing-l, .spf .spf-wing-r { transform-origin: 66px 100px; animation: spf-flap 2.4s ease-in-out infinite; }
+.spf .spf-cheek { transform-box: fill-box; transform-origin: center; transition: transform 0.3s; }
+.spf .spf-spiral { transform-box: fill-box; transform-origin: center; animation: sp-buddy-spin 1s linear infinite; }
+.spf .spf-fx-blink, .spf .spf-fx-trail > * { animation: spf-blinkfx 1.4s infinite; }
+.spf .spf-fx-trail > :nth-child(2) { animation-delay: 0.5s; }
+.spf .spf-fx-confetti > * { transform-origin: 110px 110px; animation: spf-confetti 1.4s ease-out infinite; }
+.spf .spf-fx-speed line { animation: spf-speed 0.5s linear infinite; }
+.spf .spf-fx-z text { opacity: 0; animation: sp-buddy-zz 3s ease-in-out infinite; }
+.spf .spf-fx-z text:nth-child(2) { animation-delay: 1s; }
+.spf .spf-fx-z text:nth-child(3) { animation-delay: 2s; }
+.spf .spf-heart { transform-box: fill-box; transform-origin: center; animation: sp-buddy-heart 1.6s ease-out infinite; }
+.spf .spf-heart + .spf-heart { animation-delay: 0.6s; }
+.spf[data-face="shy"] .spf-cheek, .spf[data-face="pout"] .spf-cheek { transform: scale(1.6); }
+/* vẫy tay / tặng quà */
+.spf[data-pose="wave"] .spf-arm-l, .spf[data-pose="gift"] .spf-arm-l { animation: spf-wave 1s ease-in-out infinite; }
+.spf[data-pose="wave"] .spf-whole { animation: spf-tilt 2s ease-in-out infinite; }
+.spf[data-pose="gift"] .spf-arm-r { transform: rotate(-38deg); }
+.spf[data-pose="gift"] .spf-held { transform-origin: 186px 150px; animation: spf-offer 1.6s ease-in-out infinite; }
+/* chỉ tay */
+.spf[data-pose="point"] .spf-arm-r { animation: spf-point 1s ease-in-out infinite; }
+/* nhảy / mừng rỡ */
+.spf[data-pose="jump"] .spf-whole { animation: spf-hop 0.9s cubic-bezier(0.3, 1.5, 0.5, 1) infinite; }
+.spf[data-pose="jump"] .spf-arm-l, .spf[data-pose="cheer"] .spf-arm-l { transform: rotate(100deg); }
+.spf[data-pose="jump"] .spf-arm-r, .spf[data-pose="cheer"] .spf-arm-r { transform: rotate(-100deg); }
+.spf[data-pose="jump"] .spf-leg-l { transform: rotate(18deg); }
+.spf[data-pose="jump"] .spf-leg-r { transform: rotate(-14deg); }
+.spf[data-pose="jump"] .spf-shadow { transform-origin: 110px 206px; animation: spf-shadow 0.9s infinite; }
+.spf[data-pose="cheer"] .spf-arm-l { animation: spf-cheer-l 0.5s ease-in-out infinite alternate; }
+.spf[data-pose="cheer"] .spf-arm-r { animation: spf-cheer-r 0.5s ease-in-out infinite alternate; }
+.spf[data-pose="cheer"] .spf-whole { animation: spf-bounce 0.5s ease-in-out infinite alternate; }
+/* chạy */
+.spf[data-pose="run"] .spf-whole { animation: spf-run 0.36s ease-in-out infinite alternate; }
+.spf[data-pose="run"] .spf-leg-l { animation: spf-leg-a 0.36s ease-in-out infinite alternate; }
+.spf[data-pose="run"] .spf-leg-r { animation: spf-leg-b 0.36s ease-in-out infinite alternate; }
+.spf[data-pose="run"] .spf-arm-l { animation: spf-arm-a 0.36s ease-in-out infinite alternate; }
+.spf[data-pose="run"] .spf-arm-r { animation: spf-arm-b 0.36s ease-in-out infinite alternate; }
+.spf[data-pose="run"] .spf-tail { transform-origin: 150px 134px; animation: spf-flutter 0.25s ease-in-out infinite alternate; }
+.spf[data-pose="run"] .spf-wing-l, .spf[data-pose="run"] .spf-wing-r { animation-duration: 0.5s; }
+/* giật mình */
+.spf[data-pose="surprised"] .spf-whole { animation: spf-startle 1.8s ease-in-out infinite; }
+.spf[data-pose="surprised"] .spf-arm-l { transform: rotate(60deg); }
+.spf[data-pose="surprised"] .spf-arm-r { transform: rotate(-60deg); }
+/* đọc sách / cầm biển: hai tay đưa ra trước */
+.spf[data-pose="read"] .spf-pupil { transform: translateY(4px); }
+.spf[data-pose="read"] .spf-arm-l, .spf[data-pose="sign"] .spf-arm-l { transform: rotate(-28deg); }
+.spf[data-pose="read"] .spf-arm-r, .spf[data-pose="sign"] .spf-arm-r { transform: rotate(28deg); }
+/* ngủ */
+.spf[data-pose="sleep"] .spf-whole { animation: spf-doze 3.4s ease-in-out infinite; }
+.spf[data-pose="sleep"] .spf-body { animation-duration: 4s; }
+.spf[data-pose="sleep"] .spf-wing-l, .spf[data-pose="sleep"] .spf-wing-r { animation: none; transform: rotate(14deg); }
+/* bay */
+.spf[data-pose="fly"] .spf-wing-l, .spf[data-pose="fly"] .spf-wing-r { animation: spf-flap-fast 0.22s ease-in-out infinite alternate; }
+.spf[data-pose="fly"] .spf-leg-l { transform: rotate(14deg); }
+.spf[data-pose="fly"] .spf-leg-r { transform: rotate(-10deg); }
+.spf[data-pose="fly"] .spf-arm-l { transform: rotate(55deg); }
+.spf[data-pose="fly"] .spf-arm-r { transform: rotate(-55deg); }
+.spf[data-pose="fly"] .spf-shadow { transform-origin: 110px 206px; transform: scale(0.55); opacity: 0.08; }
+@keyframes spf-breathe { 50% { transform: scaleY(1.025) translateY(-2px); } }
+@keyframes spf-blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.08); } }
+@keyframes spf-sway { 50% { transform: rotate(-5deg); } }
+@keyframes spf-flip { 0%, 45% { transform: scaleX(1); } 60%, 100% { transform: scaleX(-1); } }
+@keyframes spf-steam { 0% { opacity: 0; transform: translateY(4px); } 50% { opacity: 1; } 100% { opacity: 0; transform: translateY(-6px); } }
+@keyframes spf-flap { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-14deg); } }
+@keyframes spf-flap-fast { from { transform: rotate(12deg); } to { transform: rotate(-30deg); } }
+@keyframes spf-blinkfx { 0%, 100% { opacity: 0; } 10%, 50% { opacity: 1; } }
+@keyframes spf-confetti { 0% { opacity: 0; transform: scale(0.4); } 20% { opacity: 1; } 100% { opacity: 0; transform: scale(1.25) translateY(14px); } }
+@keyframes spf-speed { from { transform: translateX(10px); opacity: 1; } to { transform: translateX(-22px); opacity: 0; } }
+@keyframes spf-wave { 0%, 100% { transform: rotate(92deg); } 50% { transform: rotate(118deg); } }
+@keyframes spf-tilt { 50% { transform: rotate(-3deg); } }
+@keyframes spf-offer { 50% { transform: translate(4px, -6px) rotate(-4deg); } }
+@keyframes spf-point { 0%, 100% { transform: rotate(-70deg); } 50% { transform: rotate(-80deg) translateY(-2px); } }
+@keyframes spf-hop { 0%, 100% { transform: translateY(0) scale(1.04, 0.94); } 15% { transform: none; } 45% { transform: translateY(-34px) rotate(-4deg); } 75% { transform: translateY(0) scale(1.05, 0.93); } }
+@keyframes spf-shadow { 45% { transform: scaleX(0.6); opacity: 0.5; } }
+@keyframes spf-cheer-l { from { transform: rotate(88deg); } to { transform: rotate(108deg); } }
+@keyframes spf-cheer-r { from { transform: rotate(-88deg); } to { transform: rotate(-108deg); } }
+@keyframes spf-bounce { to { transform: translateY(-6px); } }
+@keyframes spf-run { from { transform: rotate(7deg) translateY(0); } to { transform: rotate(7deg) translateY(-6px); } }
+@keyframes spf-leg-a { from { transform: rotate(-32deg); } to { transform: rotate(28deg); } }
+@keyframes spf-leg-b { from { transform: rotate(28deg); } to { transform: rotate(-32deg); } }
+@keyframes spf-arm-a { from { transform: rotate(40deg); } to { transform: rotate(-30deg); } }
+@keyframes spf-arm-b { from { transform: rotate(-40deg); } to { transform: rotate(30deg); } }
+@keyframes spf-flutter { from { transform: rotate(62deg) scaleY(1.05); } to { transform: rotate(72deg); } }
+@keyframes spf-startle { 0%, 60%, 100% { transform: none; } 8% { transform: translateY(-10px) scale(1.03); } 16% { transform: none; } }
+@keyframes spf-doze { 50% { transform: rotate(-4deg) translateY(2px); } }
 .sp-pilot[role="button"] { transition: transform 0.2s; }
 .sp-pilot[role="button"]:hover { transform: scale(1.04) rotate(-2deg); }
-@keyframes sp-pilot-breathe { 50% { transform: scaleY(1.03) translateY(-2px); } }
-@keyframes sp-pilot-hop { 40% { transform: translateY(-34px) rotate(-6deg); } 70% { transform: translateY(0) scaleY(0.92); } }
-@keyframes sp-pilot-flip { 0%, 40% { transform: scaleX(1); } 55%, 100% { transform: scaleX(-1); } }
-@keyframes sp-pilot-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.1); } }
 .sp-loading-stripes {
   background: repeating-linear-gradient(135deg, var(--sp-peri) 0 10px, #7b98ec 10px 20px);
   background-size: 28px 28px;
@@ -579,7 +669,7 @@ main button[class*="bg-[#5B7FE3]"]:disabled {
 .sp-spark { animation: sp-spark 0.9s ease-out forwards; }
 @keyframes sp-spark { to { transform: translate(var(--dx), var(--dy)) rotate(90deg) scale(0.4); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .sp-pilot .sp-pilot-body, .sp-pilot .sp-pilot-page, .sp-pilot .sp-pilot-blink, .sp-loading-stripes { animation: none; }
+  .spf *, .sp-loading-stripes { animation: none !important; }
 }
 
 /* ===== Pilot ở trang chủ: bay giữa các chỗ đậu, đổi biểu cảm khi chạm ===== */
@@ -588,52 +678,20 @@ main button[class*="bg-[#5B7FE3]"]:disabled {
 .sp-buddy .sp-buddy-move { width: 100%; height: 100%; transition: transform 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
 .sp-buddy svg { width: 100%; height: 100%; overflow: visible; pointer-events: auto; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .sp-buddy.is-gone svg { pointer-events: none; }
-.sp-buddy .mv { display: none; }
-.sp-buddy[data-mood="idle"] .m-idle, .sp-buddy[data-mood="shy"] .m-shy, .sp-buddy[data-mood="pout"] .m-pout,
-.sp-buddy[data-mood="happy"] .m-happy, .sp-buddy[data-mood="tease"] .m-tease, .sp-buddy[data-mood="dizzy"] .m-dizzy,
-.sp-buddy[data-mood="sleep"] .m-sleep, .sp-buddy[data-mood="worried"] .m-worried { display: inline; }
-.sp-buddy .b-legs, .sp-buddy .b-sign, .sp-buddy .b-arm { display: none; }
-.sp-buddy:not([data-pose="fly"]) .b-legs { display: inline; }
-.sp-buddy[data-pose="sign"] .b-sign, .sp-buddy[data-pose="point"] .b-arm { display: inline; }
-.sp-buddy[data-pose="sign"] .b-page { display: none; }
-.sp-buddy .b-leg { transform-origin: top center; animation: sp-buddy-swing 1.6s ease-in-out infinite; }
-.sp-buddy .b-leg + .b-leg { animation-delay: -0.8s; }
-.sp-buddy .b-wing-l { transform-origin: 52px 92px; animation: sp-buddy-flap-l 1.8s ease-in-out infinite; }
-.sp-buddy .b-wing-r { transform-origin: 148px 92px; animation: sp-buddy-flap-r 1.8s ease-in-out infinite; }
-.sp-buddy[data-pose="fly"] .b-wing-l, .sp-buddy[data-pose="fly"] .b-wing-r { animation-duration: 0.22s; }
-.sp-buddy[data-mood="sleep"] .b-wing-l, .sp-buddy[data-mood="sleep"] .b-wing-r { animation: none; }
-.sp-buddy .b-body { transform-origin: 100px 175px; animation: sp-pilot-breathe 2.4s ease-in-out infinite; }
-.sp-buddy[data-mood="sleep"] .b-body { animation-duration: 4s; }
-.sp-buddy[data-mood="pout"] .b-body { animation: sp-buddy-wiggle 0.5s ease-in-out 4; }
-.sp-buddy[data-mood="happy"] .b-body { animation: sp-buddy-hop 0.7s cubic-bezier(0.3, 1.6, 0.5, 1) 2; }
-.sp-buddy[data-mood="dizzy"] .b-body { animation: sp-buddy-wobble 0.9s ease-in-out infinite; }
-.sp-buddy[data-mood="shy"] .b-body { animation: sp-buddy-shy 1.4s ease-in-out infinite; }
-.sp-buddy .b-page { transform-origin: 100px 150px; transition: transform 0.35s cubic-bezier(0.3, 1.4, 0.5, 1); }
-.sp-buddy[data-mood="shy"] .b-page { transform: translateY(-58px) scale(1.55); }
-.sp-buddy[data-pose="read"] .b-page-flip { transform-origin: 100px 149px; animation: sp-pilot-flip 2.2s ease-in-out infinite; }
-.sp-buddy .b-cheek { transform-box: fill-box; transform-origin: center; transition: transform 0.3s, opacity 0.3s; }
-.sp-buddy[data-mood="shy"] .b-cheek, .sp-buddy[data-mood="pout"] .b-cheek { transform: scale(1.7); opacity: 1; }
-.sp-buddy .b-spiral { transform-box: fill-box; transform-origin: center; animation: sp-buddy-spin 1s linear infinite; }
-.sp-buddy .b-zz text { opacity: 0; animation: sp-buddy-zz 2.4s ease-in-out infinite; }
-.sp-buddy .b-zz text:nth-child(2) { animation-delay: 0.8s; }
-.sp-buddy .b-zz text:nth-child(3) { animation-delay: 1.6s; }
-.sp-buddy .b-heart { transform-box: fill-box; transform-origin: center; animation: sp-buddy-heart 1.6s ease-out infinite; }
-.sp-buddy .b-heart + .b-heart { animation-delay: 0.6s; }
-.sp-buddy .b-arm { transform-origin: 150px 120px; animation: sp-buddy-point 1s ease-in-out infinite; }
+/* Biểu cảm khi chạm: lắc người theo tâm trạng (hình vẽ ở pilot-figure.tsx) */
+.sp-buddy[data-mood="pout"] .spf-whole { animation: sp-buddy-wiggle 0.5s ease-in-out 4; }
+.sp-buddy[data-mood="dizzy"] .spf-whole { animation: sp-buddy-wobble 0.9s ease-in-out infinite; }
+.sp-buddy[data-mood="shy"] .spf-whole { animation: sp-buddy-shy 1.4s ease-in-out infinite; }
+.sp-buddy[data-mood="tease"] .spf-whole { animation: sp-buddy-wiggle 0.6s ease-in-out 2; }
 .sp-buddy-bubble { position: absolute; right: 92%; bottom: 84%; width: max-content; max-width: 230px; border: 2px solid var(--sp-purple-deep); border-radius: 16px 16px 4px 16px; background: #fff; box-shadow: 3px 3px 0 var(--sp-pink); padding: 8px 12px; font-size: 13.5px; font-weight: 700; line-height: 1.35; color: var(--sp-ink); opacity: 0; transform: translateY(6px) scale(0.9); transform-origin: bottom right; transition: 0.25s; pointer-events: none; }
 .sp-buddy-bubble.is-on { opacity: 1; transform: none; }
 .sp-buddy-trail { position: absolute; z-index: 8; pointer-events: none; color: var(--sp-yellow); font-size: 14px; animation: sp-buddy-trail 0.9s ease-out forwards; }
-@keyframes sp-buddy-swing { 50% { transform: rotate(18deg); } }
-@keyframes sp-buddy-flap-l { 50% { transform: rotate(-26deg); } }
-@keyframes sp-buddy-flap-r { 50% { transform: rotate(26deg); } }
 @keyframes sp-buddy-wiggle { 25% { transform: rotate(-7deg); } 75% { transform: rotate(7deg); } }
-@keyframes sp-buddy-hop { 40% { transform: translateY(-30px) rotate(-8deg); } 70% { transform: translateY(0) scaleY(0.92); } }
 @keyframes sp-buddy-wobble { 25% { transform: rotate(-9deg) translateX(-4px); } 75% { transform: rotate(9deg) translateX(4px); } }
 @keyframes sp-buddy-shy { 50% { transform: rotate(-4deg) translateX(-3px) scale(0.97); } }
 @keyframes sp-buddy-spin { to { transform: rotate(360deg); } }
 @keyframes sp-buddy-zz { 0% { opacity: 0; transform: translate(0, 0); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(14px, -26px); } }
 @keyframes sp-buddy-heart { 0% { opacity: 0; transform: translateY(8px) scale(0.5); } 30% { opacity: 1; } 100% { opacity: 0; transform: translateY(-34px) scale(1.1); } }
-@keyframes sp-buddy-point { 50% { transform: rotate(-8deg) translateY(3px); } }
 @keyframes sp-buddy-trail { to { opacity: 0; transform: translateY(10px) scale(0.3) rotate(90deg); } }
 @media (prefers-reduced-motion: reduce) {
   .sp-buddy, .sp-buddy * { animation: none !important; transition: none !important; }

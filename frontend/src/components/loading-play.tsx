@@ -2,7 +2,8 @@
 
 import { tx } from "@/lib/i18n";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { PilotGlasses, PilotHat, PilotHeld, PilotScarf, coverColors, usePilotOutfit, type PilotOutfit } from "@/components/pilot-wear";
+import { usePilotOutfit, type PilotOutfit } from "@/components/pilot-wear";
+import { PILOT_VIEWBOX, PilotFigure, type FigurePose } from "@/components/pilot-figure";
 import { IconBook, IconCheck, IconPlay } from "@/components/icons";
 
 /*
@@ -41,6 +42,7 @@ export function PilotMascot({
   onPoke,
   outfit: outfitOverride,
   happy = false,
+  pose,
   className = "",
 }: {
   size?: number;
@@ -48,12 +50,14 @@ export function PilotMascot({
   onPoke?: (event: React.MouseEvent<SVGSVGElement>) => void;
   /* Bộ đồ để mặc thử (Nhà của Pilot); bỏ trống thì mặc bộ đã lưu của tài khoản */
   outfit?: PilotOutfit;
+  /* happy: mừng rỡ (vd. bài đạt) */
   happy?: boolean;
+  /* tư thế cố định (vd. "read" ở màn chờ, "run" trong game) */
+  pose?: FigurePose;
   className?: string;
 }) {
   const savedOutfit = usePilotOutfit();
   const outfit = outfitOverride ?? savedOutfit;
-  const cover = coverColors(outfit);
   const uid = useId().replace(/:/g, "");
   const ref = useRef<SVGSVGElement>(null);
   const [eye, setEye] = useState({ x: 0, y: 0 });
@@ -68,7 +72,7 @@ export function PilotMascot({
       const clamp = (value: number) => Math.max(-3, Math.min(3, value));
       setEye({
         x: clamp((event.clientX - (box.left + box.width / 2)) / 60),
-        y: clamp((event.clientY - (box.top + box.height * 0.43)) / 60),
+        y: clamp((event.clientY - (box.top + box.height * 0.45)) / 60),
       });
     };
     document.addEventListener("mousemove", move);
@@ -78,45 +82,22 @@ export function PilotMascot({
   return (
     <svg
       ref={ref}
-      viewBox="0 0 200 200"
+      viewBox={PILOT_VIEWBOX}
       width={size}
       height={size}
+      overflow="visible"
       role={interactive ? "button" : "img"}
       aria-label={interactive ? tx("Pilot, linh vật StudyPilot. Bấm để Pilot nhảy") : tx("Pilot, linh vật StudyPilot")}
-      className={`sp-pilot ${interactive ? "cursor-pointer" : ""} ${jumping ? "sp-pilot-jump" : ""} ${className}`}
+      className={`sp-pilot ${interactive ? "cursor-pointer" : ""} ${className}`}
       onClick={(event) => {
         if (!interactive) return;
         setJumping(false);
         requestAnimationFrame(() => setJumping(true));
-        window.setTimeout(() => setJumping(false), 700);
+        window.setTimeout(() => setJumping(false), 900);
         onPoke?.(event);
       }}
     >
-      <ellipse cx="100" cy="186" rx="56" ry="8" fill="#33094a" opacity=".12" />
-      <g className="sp-pilot-body">
-        <rect x="48" y="48" width="104" height="126" rx="22" fill={cover.main} stroke="#33094a" strokeWidth="4" />
-        <rect x="48" y="48" width="18" height="126" rx="9" fill={cover.spine} stroke="#33094a" strokeWidth="4" />
-        {[72, 100, 128, 156].map((y) => (
-          <circle key={y} cx="57" cy={y} r="3.5" fill="#f6c343" />
-        ))}
-        <PilotHat outfit={outfit} />
-        <g className="sp-pilot-blink">
-          <ellipse cx="88" cy="86" rx="11" ry="13" fill="#fff" stroke="#33094a" strokeWidth="3" />
-          <ellipse cx="122" cy="86" rx="11" ry="13" fill="#fff" stroke="#33094a" strokeWidth="3" />
-          <circle cx={90 + eye.x} cy={89 + eye.y} r="5.5" fill="#24123a" />
-          <circle cx={124 + eye.x} cy={89 + eye.y} r="5.5" fill="#24123a" />
-        </g>
-        <ellipse cx="78" cy="106" rx="7" ry="4" fill="#ff8fb6" opacity=".7" />
-        <ellipse cx="132" cy="106" rx="7" ry="4" fill="#ff8fb6" opacity=".7" />
-        {jumping || happy ? (
-          <path d="M94 102 Q105 118 116 102 Z" fill="#33094a" />
-        ) : (
-          <path d="M96 104 Q105 112 114 104" fill="none" stroke="#33094a" strokeWidth="3.5" strokeLinecap="round" />
-        )}
-        <PilotGlasses outfit={outfit} />
-        <PilotScarf outfit={outfit} uid={uid} />
-        <PilotHeld outfit={outfit} pageClassName="sp-pilot-page" />
-      </g>
+      <PilotFigure outfit={outfit} uid={uid} pose={jumping ? "jump" : happy ? "cheer" : pose ?? "idle"} look={interactive ? eye : undefined} />
     </svg>
   );
 }
@@ -143,7 +124,7 @@ export function LoadingMascot({
       } ${className}`}
       role="status"
     >
-      <PilotMascot size={96} />
+      <PilotMascot size={96} pose="read" />
       <div>
         <p className="text-base font-extrabold text-[var(--sp-ink)]">{text}</p>
         <p className="mt-0.5 text-sm text-[var(--sp-muted)]">{sub}</p>
@@ -288,7 +269,7 @@ export function SmartLoading({
           role="status"
         >
           <div ref={miniRef}>
-            <PilotMascot size={96} />
+            <PilotMascot size={96} pose="read" />
           </div>
           <div className="min-w-0">
             <p className="text-base font-extrabold text-[var(--sp-ink)]">
@@ -827,7 +808,7 @@ function RunnerGame({
         aria-label={tx("Game Pilot chạy deadline: bấm hoặc nhấn phím cách để nhảy")}
       />
       <div ref={runnerRef} className="pointer-events-none absolute left-0 top-0 origin-[50%_85%] will-change-transform" aria-hidden="true">
-        <PilotMascot size={PILOT_RUN_SIZE} className="sp-pilot-still" />
+        <PilotMascot size={PILOT_RUN_SIZE} pose="run" />
       </div>
       <div className="absolute right-3.5 top-3 flex gap-2">
         <span className="rounded-full border-2 border-[var(--sp-purple-deep)] bg-white px-3 py-0.5 text-[13px] font-extrabold shadow-[2px_2px_0_var(--sp-purple-deep)]">

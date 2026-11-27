@@ -99,6 +99,7 @@ export function CreatePlanHero({ steps, ready = false }: { steps: CreateStep[]; 
         <PilotMascot
           key={current}
           size={110}
+          pose="wave"
           interactive
           onPoke={() => setPoke({ text: HERO_POKE[pokeCount.current++ % HERO_POKE.length], at: Date.now() })}
         />
@@ -462,7 +463,7 @@ export function PlanPreviewDialog({
         className="sp-dialog-pop max-h-[92vh] w-full max-w-[760px] overflow-y-auto rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white p-5 shadow-[6px_6px_0_var(--sp-pink)] sm:px-7 sm:py-6"
       >
         <div className="grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-3.5 sm:grid-cols-[76px_minmax(0,1fr)_auto]">
-          <PilotMascot size={76} />
+          <PilotMascot size={76} pose="read" />
           <div className="min-w-0">
             <p className="sp-accent text-[16px] text-[var(--sp-pink)]">{tx("Pilot đã xếp thử cho bạn")}</p>
             <h3 id="plan-preview-title" className="truncate text-[21px] font-extrabold text-[var(--sp-ink)]">

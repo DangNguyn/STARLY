@@ -593,7 +593,7 @@ export default function QuizResultPage() {
           aria-expanded={showWeak}
           className={`grid w-full grid-cols-[56px_minmax(0,1fr)_40px] items-center gap-4 px-5 py-4 text-left sm:px-7 ${showWeak ? "border-b-2 border-dashed border-[var(--sp-line)]" : ""}`}
         >
-          <PilotMascot size={56} happy={levelKey === "none"} />
+          <PilotMascot size={56} happy={levelKey === "none"} pose={levelKey === "intensive" ? "surprised" : undefined} />
           <span className="min-w-0">
             <span className="sp-accent block text-[16px] text-[var(--sp-pink)]">{tx("AI phân tích bài làm")}</span>
             <span className="block font-display text-[28px] leading-tight text-[var(--sp-purple)]">
