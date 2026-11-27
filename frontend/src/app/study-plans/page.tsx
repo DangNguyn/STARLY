@@ -26,7 +26,7 @@ import {
   type OutlineState,
   type PlanMode,
 } from "@/components/plan-create-panels";
-import { IconCheck, Sparkle } from "@/components/icons";
+import { IconCheck, IconChevronDown, Sparkle } from "@/components/icons";
 import { LoadingPlay } from "@/components/loading-play";
 
 /* "2026-11-23" → "T2 23/11" */
@@ -1380,17 +1380,25 @@ export default function StudyPlansPage() {
 
                     {tx("Học mỗi ngày")}
                   </label>
-                  <select
-                    id="daily-hours"
-                    value={dailyHours}
-                    onChange={(e) => setDailyHours(e.target.value)}
-                    className="h-[46px] w-full rounded-xl border-2 border-[var(--sp-line)] bg-white px-3 text-sm text-[var(--sp-ink)] outline-none focus:border-[var(--sp-peri)]"
-                  >
-                    {["1", "2", "3", "4", "5", "6"].map((hours) => (
-                      <option key={hours} value={hours}>
-                        {tx("{0} giờ / ngày", [hours])}</option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      id="daily-hours"
+                      value={dailyHours}
+                      onChange={(e) => setDailyHours(e.target.value)}
+                      className="h-[46px] w-full appearance-none rounded-xl border-2 border-[var(--sp-line)] bg-white pl-3 pr-10 text-sm text-[var(--sp-ink)] outline-none focus:border-[var(--sp-peri)]"
+                    >
+                      {["1", "2", "3", "4", "5", "6"].map((hours) => (
+                        <option key={hours} value={hours}>
+                          {tx("{0} giờ / ngày", [hours])}
+                        </option>
+                      ))}
+                    </select>
+                    <IconChevronDown
+                      size={16}
+                      aria-hidden
+                      className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--sp-muted)]"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
