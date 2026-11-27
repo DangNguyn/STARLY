@@ -37,6 +37,32 @@ def is_claude_configured() -> bool:
     return bool(ANTHROPIC_API_KEY)
 
 
+_health = {"ok": None, "message": "", "at": 0.0}
+
+
+def claude_health() -> tuple[bool, str]:
+    """
+    Khoá Claude còn dùng được không (gọi models.retrieve: không tốn token).
+    Kết quả tốt giữ 10 phút, kết quả lỗi giữ 1 phút để sửa khoá xong là nhận ngay.
+    """
+    import time
+
+    if not ANTHROPIC_API_KEY:
+        return False, "Thiếu ANTHROPIC_API_KEY trong backend/.env"
+    age = time.time() - _health["at"]
+    if _health["ok"] is not None and age < (600 if _health["ok"] else 60):
+        return _health["ok"], _health["message"]
+    try:
+        _get_client().models.retrieve(CLAUDE_MODEL_HEAVY, timeout=10)
+        ok, message = True, ""
+    except Exception as error:
+        status = getattr(error, "status_code", None)
+        reason = {401: "khoá Claude không hợp lệ", 403: "khoá Claude không có quyền", 404: f"không có model {CLAUDE_MODEL_HEAVY}"}.get(status)
+        ok, message = False, reason or f"không kết nối được Claude ({str(error)[:120]})"
+    _health.update(ok=ok, message=message, at=time.time())
+    return ok, message
+
+
 def _get_client():
     global _client
 

@@ -781,6 +781,8 @@ export const EN: Record<string, string> = {
   "Tuần": "Week",
   "· tăng từ {0}% sau kiểm tra lại": "· up from {0}% after the retake",
   "Thu gọn": "Collapse",
+  "Kiểm tra AI": "Checking AI",
+  "AI chính (Claude) đang lỗi: {0}. Chưa tạo kế hoạch, hãy thử lại sau khi sửa.": "The main AI (Claude) is down: {0}. No plan was created, please try again after it is fixed.",
   "Đúng · gần đúng": "Correct · close enough",
   "Câu {0}: bạn ghi “{1}” · cách viết chuẩn “{2}”": "Question {0}: you wrote “{1}” · standard answer “{2}”",
   "Xem cả đường đi · bước {0}/{1}": "See the whole path · step {0}/{1}",

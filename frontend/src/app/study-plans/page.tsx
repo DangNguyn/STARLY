@@ -796,10 +796,21 @@ export default function StudyPlansPage() {
     setFeedback("");
     setSubmissionStep(tx("Đang tạo môn học và kế hoạch..."));
 
-    let currentStep = tx("Tạo môn học");
+    let currentStep = tx("Kiểm tra AI");
 
     try {
+      // 0. Claude lỗi thì dừng trước khi tạo môn/kế hoạch (backend cũng chặn tải tài liệu)
+      const aiStatus = (await fetch(`${API_URL}/api/ai-status`)
+        .then((response) => response.json())
+        .catch(() => null)) as { claude_ok?: boolean; reason?: string } | null;
+      if (aiStatus && aiStatus.claude_ok === false) {
+        throw new Error(
+          tx("AI chính (Claude) đang lỗi: {0}. Chưa tạo kế hoạch, hãy thử lại sau khi sửa.", [aiStatus.reason || ""])
+        );
+      }
+
       // 1. Tạo môn học.
+      currentStep = tx("Tạo môn học");
       const subjectResponse = await fetch(
         `${API_URL}/api/subjects`,
         {
@@ -1262,6 +1273,9 @@ export default function StudyPlansPage() {
 
         {tx("AI đang nhận diện chương…")}
       </span>
+    ) : outline.status === "error" && outline.message.startsWith("AI chính (Claude)") ? (
+      // Claude lỗi: tạo kế hoạch cũng sẽ bị chặn, nói rõ thay vì hứa "AI sẽ chia sau"
+      <span className="break-words font-semibold text-[var(--sp-red-dark)]">{outline.message}</span>
     ) : outline.status === "error" ? (
       <span className="font-semibold text-[var(--sp-amber-dark)]">
 

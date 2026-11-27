@@ -18,7 +18,7 @@ from groq_client import generate_text
 from ai_text import generate_light_text
 from claude_client import generate_claude_text
 from flashcard_quality import cards_look_ok, parse_cards_json
-from claude_client import is_claude_configured
+from claude_client import claude_health, is_claude_configured
 from document_analyzer import (
     analyze_document_with_claude,
     build_outline,
@@ -608,6 +608,33 @@ app.include_router(flashcard_decks_router)
 @app.on_event("startup")
 def start_email_notifications():
     start_scheduler()
+
+
+def _require_claude():
+    """Tài liệu mới cần Claude chia chương + viết tóm tắt; Claude lỗi thì chặn, không âm thầm tạo bài kém bằng dự phòng."""
+    ok, reason = claude_health()
+    if not ok:
+        raise HTTPException(
+            status_code=503,
+            detail=f"AI chính (Claude) đang lỗi: {reason}. Tài liệu chưa được tải lên, hãy thử lại sau khi sửa.",
+        )
+
+
+@app.get("/api/ai-status")
+def get_ai_status():
+    """Trang tạo kế hoạch hỏi trước khi tạo môn/kế hoạch, để không tạo kế hoạch rỗng khi Claude lỗi."""
+    ok, reason = claude_health()
+    return {"claude_ok": ok, "reason": reason}
+
+
+@app.on_event("startup")
+def warn_if_claude_down():
+    def check():
+        ok, reason = claude_health()
+        if not ok:
+            print("\n" + "!" * 70 + f"\nCẢNH BÁO: Claude không dùng được ({reason}).\n"
+                  "Tải tài liệu mới sẽ bị chặn; quiz, đánh giá... đang chạy bằng Groq.\n" + "!" * 70 + "\n")
+    threading.Thread(target=check, daemon=True).start()
 
 
 @app.on_event("startup")
@@ -4275,11 +4302,7 @@ def preview_material_outline(file: UploadFile = File(...)):
     if extension not in [".pdf", ".doc", ".docx", ".ppt", ".pptx"]:
         raise HTTPException(status_code=400, detail="Chỉ hỗ trợ PDF, DOC, DOCX, PPT và PPTX.")
 
-    if not is_claude_configured():
-        raise HTTPException(
-            status_code=503,
-            detail="Chưa cấu hình ANTHROPIC_API_KEY nên chưa nhận diện chương trước được."
-        )
+    _require_claude()
 
     content = file.file.read()
 
@@ -4350,6 +4373,7 @@ async def upload_study_material(
     file: UploadFile = File(...)
 ):
     storage_path = None
+    _require_claude()
 
     try:
         # 1. Kiểm tra kế hoạch ôn thi
@@ -11284,6 +11308,7 @@ def get_weak_areas():
 
 @app.post("/api/study-materials/{material_id}/analyze")
 def analyze_study_material(material_id: UUID):
+    _require_claude()
     try:
         # 1. Kiểm tra tài liệu
         material_response = (
