@@ -94,3 +94,7 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 - Mọi lượt nộp có nhận xét AI (Claude, lỗi thì Groq).
 - SQL cần chạy: `backend/supabase_flow_l4.sql`. Dọn dữ liệu mồ côi: `backend/cleanup_orphans.py` (mặc định chỉ liệt kê; `--apply` chỉ khi chủ dự án đồng ý).
 - Kiểm thử: `python test_flow_l4.py`, `python test_score_rules.py`, `node src/lib/lesson-status.test.ts`, `node src/lib/study-calendar.test.ts`.
+
+## Linh vật Pilot (27/11/2026)
+- Mọi chỗ có Pilot vẽ bằng một hình dùng chung `frontend/src/components/pilot-figure.tsx` (viewBox 220x220, tư thế `pose`: idle/wave/fly/read/gift/jump/cheer/run/surprised/sleep/sign/point, mặt `face`). Chuyển động ở `globals.css` (`.spf[data-pose]`). `PilotMascot` (loading-play.tsx) và `HomePilot` chỉ bọc hình này.
+- Tủ đồ `pilot-wear.tsx`: đồ cũ giữ nguyên, đồ Noel có `noel: true`; thêm ngăn `gloves`, `shoes`. Bộ đồ đã lưu thiếu ngăn thì `normalizeOutfit` lấy đồ gốc.
