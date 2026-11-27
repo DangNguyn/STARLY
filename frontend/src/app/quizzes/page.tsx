@@ -593,6 +593,38 @@ const GROUPS: Record<QuizGroup, { name: string; desc: string; icon: React.ReactN
 };
 const GROUP_ORDER: QuizGroup[] = ["done", "todo", "review"];
 
+/* Loại bài: mỗi loại một màu cố định ở mọi nơi trên trang */
+type QuizKindKey = "quiz" | "retake" | "final";
+function kindOf(quiz: Quiz): QuizKindKey {
+  return quiz.is_final ? "final" : quiz.is_retake ? "retake" : "quiz";
+}
+const KINDS: Record<QuizKindKey, { name: string; desc: string; chip: string; dot: string }> = {
+  quiz: {
+    name: tx("Quiz gốc"),
+    desc: tx("Bài cuối mỗi buổi học"),
+    chip: "border-[var(--sp-lav-line)] bg-[var(--sp-lav)] text-[var(--sp-peri-dark)]",
+    dot: "bg-[var(--sp-peri)]",
+  },
+  retake: {
+    name: tx("Kiểm tra lại"),
+    desc: tx("Làm lại sau khi ôn câu sai"),
+    chip: "border-[var(--sp-pink-line)] bg-[var(--sp-pink-bg)] text-[var(--sp-pink-dark)]",
+    dot: "bg-[var(--sp-pink)]",
+  },
+  final: {
+    name: tx("Bài tổng hợp"),
+    desc: tx("20 câu, làm 1 lần"),
+    chip: "border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] text-[var(--sp-amber-dark)]",
+    dot: "bg-[#d99a1c]",
+  },
+};
+/* Hàng con trong nhóm: Ôn tập đưa bài tổng hợp (bắt buộc) lên trước; Chưa làm chỉ có quiz gốc nên không chia */
+const KIND_ORDER: Record<QuizGroup, QuizKindKey[] | null> = {
+  done: ["quiz", "retake", "final"],
+  todo: null,
+  review: ["final", "retake"],
+};
+
 function scoreTone(percent: number, attention = false) {
   if (attention) return { box: "border-[#fbbf77] bg-[#fff4e5]", text: "text-[#b45309]", fill: "bg-[#f59e0b]", label: levelLabel("attention") };
   const level = scoreLevel(percent);
@@ -742,11 +774,20 @@ function SubjectQuizzes({
         </p>
       ) : (
         GROUP_ORDER.filter((key) => filter === "all" || filter === key).map((key) => (
-          <GroupSection key={key} group={key} count={grouped[key].length} horizontal={filter === "all"}>
-            {grouped[key].map(({ quiz, latest, state }) => (
-              <QuizCard key={quiz.id} quiz={quiz} latest={latest} state={state} group={key} today={today} />
-            ))}
-          </GroupSection>
+          <GroupSection
+            key={key}
+            group={key}
+            count={grouped[key].length}
+            horizontal={filter === "all"}
+            parts={(KIND_ORDER[key] || [null]).map((kind) => ({
+              kind,
+              cards: grouped[key]
+                .filter(({ quiz }) => !kind || kindOf(quiz) === kind)
+                .map(({ quiz, latest, state }) => (
+                  <QuizCard key={quiz.id} quiz={quiz} latest={latest} state={state} group={key} today={today} />
+                )),
+            }))}
+          />
         ))
       )}
 
@@ -770,32 +811,68 @@ function SubjectQuizzes({
   );
 }
 
-/* Một nhóm bài: tab Tất cả xếp một hàng ngang vuốt được, tab riêng xếp lưới dọc 2 cột */
+/* Một nhóm bài, chia hàng con theo loại bài: tab Tất cả mỗi hàng vuốt ngang được, tab riêng xếp lưới dọc 2 cột */
 function GroupSection({
   group,
   count,
   horizontal,
-  children,
+  parts,
 }: {
   group: QuizGroup;
   count: number;
   horizontal: boolean;
-  children: React.ReactNode;
+  parts: { kind: QuizKindKey | null; cards: React.ReactNode[] }[];
+}) {
+  const shown = parts.filter((part) => part.cards.length > 0);
+  return (
+    <section className="space-y-4 pt-2">
+      <div className="grid grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-3.5">
+        <span className={`flex h-[52px] w-[52px] items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] text-white shadow-[3px_3px_0_var(--sp-purple-deep)] ${GROUPS[group].tone}`}>
+          {GROUPS[group].icon}
+        </span>
+        <div className="min-w-0">
+          <h2 className="text-[24px] text-[var(--sp-ink)]">{GROUPS[group].name}</h2>
+          <p className="text-sm text-[var(--sp-muted)]">{GROUPS[group].desc}</p>
+        </div>
+        <span className="sp-chip border-2 border-[var(--sp-line)] bg-white text-[var(--sp-muted)]">{tx("{0} bài", [count])}</span>
+      </div>
+      {count === 0 ? (
+        <p className="rounded-2xl border-2 border-dashed border-[var(--sp-line)] px-5 py-4 text-sm text-[var(--sp-muted)]">
+          {group === "review" ? tx("Chưa có bài ôn tập. Bài dưới 80% sẽ có bài ôn ở đây.") : tx("Chưa có bài nào.")}
+        </p>
+      ) : (
+        shown.map((part) => <KindRow key={part.kind || "all"} group={group} kind={part.kind} horizontal={horizontal} cards={part.cards} />)
+      )}
+    </section>
+  );
+}
+
+/* Hàng con của một loại bài: nhãn màu + số bài + mũi tên vuốt (tab Tất cả) hoặc lưới 2 cột */
+function KindRow({
+  group,
+  kind,
+  horizontal,
+  cards,
+}: {
+  group: QuizGroup;
+  kind: QuizKindKey | null;
+  horizontal: boolean;
+  cards: React.ReactNode[];
 }) {
   const track = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: true, end: true });
-  const showArrows = horizontal && count > 0;
+  const count = cards.length;
 
   const updateEdges = () => {
     const el = track.current;
     if (el) setEdges({ start: el.scrollLeft < 4, end: el.scrollLeft + el.clientWidth > el.scrollWidth - 4 });
   };
   useEffect(() => {
-    if (!showArrows) return;
+    if (!horizontal) return;
     updateEdges();
     window.addEventListener("resize", updateEdges);
     return () => window.removeEventListener("resize", updateEdges);
-  }, [showArrows, count]);
+  }, [horizontal, count]);
 
   const arrow = (dir: 1 | -1) => {
     const disabled = dir < 0 ? edges.start : edges.end;
@@ -805,56 +882,56 @@ function GroupSection({
         aria-label={dir < 0 ? tx("Xem bài phía trước") : tx("Xem thêm bài")}
         disabled={disabled}
         onClick={() => track.current?.scrollBy({ left: dir * 490, behavior: "smooth" })}
-        className={`flex h-10 w-10 items-center justify-center rounded-xl border-2 bg-white ${
+        className={`flex h-9 w-9 items-center justify-center rounded-xl border-2 bg-white ${
           disabled
             ? "cursor-default border-[var(--sp-line)] text-[var(--sp-soft)]"
             : "border-[var(--sp-purple-deep)] text-[var(--sp-purple-deep)] shadow-[2px_2px_0_var(--sp-purple-deep)]"
         }`}
       >
-        {dir < 0 ? <IconChevronLeft size={18} /> : <IconChevronRight size={18} />}
+        {dir < 0 ? <IconChevronLeft size={17} /> : <IconChevronRight size={17} />}
       </button>
     );
   };
 
+  const hint = kind
+    ? KINDS[kind].desc
+    : horizontal
+      ? group === "done"
+        ? tx("Mới nhất bên trái · vuốt sang phải để xem bài cũ hơn")
+        : tx("Bài cần làm trước ở bên trái · vuốt sang phải để xem thêm")
+      : null;
+
   return (
-    <section className="space-y-4 pt-2">
-      <div className={`grid items-center gap-3.5 ${showArrows ? "grid-cols-[52px_minmax(0,1fr)_auto_auto]" : "grid-cols-[52px_minmax(0,1fr)_auto]"}`}>
-        <span className={`flex h-[52px] w-[52px] items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] text-white shadow-[3px_3px_0_var(--sp-purple-deep)] ${GROUPS[group].tone}`}>
-          {GROUPS[group].icon}
-        </span>
-        <div className="min-w-0">
-          <h2 className="text-[24px] text-[var(--sp-ink)]">{GROUPS[group].name}</h2>
-          <p className="text-sm text-[var(--sp-muted)]">{GROUPS[group].desc}</p>
+    <div className={`space-y-3 ${kind ? "border-l-[3px] border-[var(--sp-line)] pl-3.5 sm:ml-[66px]" : ""}`}>
+      {(kind || hint || horizontal) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {kind && (
+            <span className={`inline-flex items-center gap-1.5 rounded-full border-2 px-3 py-0.5 text-[13px] font-extrabold ${KINDS[kind].chip}`}>
+              <span aria-hidden className={`h-2 w-2 rounded-full ${KINDS[kind].dot}`} />
+              {KINDS[kind].name} · {count}
+            </span>
+          )}
+          {hint && <span className="text-[12.5px] text-[var(--sp-muted)]">{hint}</span>}
+          {horizontal && (
+            <div className="ml-auto flex gap-2">
+              {arrow(-1)}
+              {arrow(1)}
+            </div>
+          )}
         </div>
-        <span className="sp-chip border-2 border-[var(--sp-line)] bg-white text-[var(--sp-muted)]">{tx("{0} bài", [count])}</span>
-        {showArrows && (
-          <div className="flex gap-2">
-            {arrow(-1)}
-            {arrow(1)}
-          </div>
-        )}
-      </div>
-      {count === 0 ? (
-        <p className="rounded-2xl border-2 border-dashed border-[var(--sp-line)] px-5 py-4 text-sm text-[var(--sp-muted)]">
-          {group === "review" ? tx("Chưa có bài ôn tập. Bài dưới 80% sẽ có bài ôn ở đây.") : tx("Chưa có bài nào.")}
-        </p>
-      ) : horizontal ? (
-        <>
-          <p className="-mt-2 pl-[66px] text-[12.5px] text-[var(--sp-muted)]">
-            {group === "done" ? tx("Mới nhất bên trái · vuốt sang phải để xem bài cũ hơn") : tx("Bài cần làm trước ở bên trái · vuốt sang phải để xem thêm")}
-          </p>
-          <div
-            ref={track}
-            onScroll={updateEdges}
-            className="flex snap-x snap-mandatory gap-5 overflow-x-auto pb-4 pl-0.5 pr-2.5 pt-1 [&>*]:w-[86vw] [&>*]:shrink-0 [&>*]:snap-start sm:[&>*]:w-[470px]"
-          >
-            {children}
-          </div>
-        </>
-      ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">{children}</div>
       )}
-    </section>
+      {horizontal ? (
+        <div
+          ref={track}
+          onScroll={updateEdges}
+          className="flex snap-x snap-mandatory gap-5 overflow-x-auto pb-4 pl-0.5 pr-2.5 pt-1 [&>*]:w-[86vw] [&>*]:shrink-0 [&>*]:snap-start sm:[&>*]:w-[470px]"
+        >
+          {cards}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">{cards}</div>
+      )}
+    </div>
   );
 }
 
@@ -931,7 +1008,8 @@ function QuizCard({
   const chips: { text: string; style: string; icon: React.ReactNode }[] = [];
   if (group === "done") {
     chips.push({ text: tx("Đã nộp {0}", [shortDate(latest?.submitted_at || studyKey)]), style: "bg-emerald-50 text-emerald-700", icon: <IconCheck size={13} /> });
-    if (quiz.is_retake || quiz.is_final) chips.push({ text: quiz.is_final ? tx("Bài tổng hợp") : tx("Bài ôn tập"), style: "bg-[var(--sp-pink-bg)] text-[var(--sp-pink-dark)]", icon: <IconRepeat size={13} /> });
+    const kind = KINDS[kindOf(quiz)];
+    chips.push({ text: kind.name, style: kind.chip, icon: <span aria-hidden className={`h-2 w-2 rounded-full ${kind.dot}`} /> });
   } else if (group === "todo") {
     chips.push(
       locked
