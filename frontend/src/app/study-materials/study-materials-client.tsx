@@ -34,6 +34,7 @@ import StudyTimer from "@/components/study-timer";
 import WrongRetryPanel from "@/components/wrong-retry-panel";
 import LessonPeek, { type LessonPeekRequest } from "@/components/lesson-peek";
 import { wrongItems } from "@/components/wrong-answer-cards";
+import { matchLesson, type LessonSection } from "@/lib/lesson-match";
 import ChapterMindmap from "@/components/chapter-mindmap";
 import { LoadingPlay } from "@/components/loading-play";
 
@@ -1180,6 +1181,33 @@ function MaterialReader({
     }, 80);
   };
 
+  /* Câu sai ở bảng bên phải: trỏ thẳng vào đoạn tóm tắt khớp nhất của ngày đang mở.
+     Ngày này không có đoạn nào khớp thì mới mở popup xem nhanh như trang kết quả. */
+  const peekInLesson = (request: LessonPeekRequest) => {
+    const entries = numbered.flat();
+    const match = matchLesson(entries.map((entry) => entry.section as LessonSection), request.query);
+    const owner = match
+      ? entries.find((entry) => {
+          const section = entry.section as LessonSection;
+          return section === match.section || section === match.parent || (section.subsections || []).includes(match.section);
+        })
+      : undefined;
+    if (!match || !owner || !match.bestLine) {
+      setPeek(request);
+      return;
+    }
+    const evidence = match.bestLine || "";
+    setPeek(null);
+    setMode("summary");
+    setReviewingKey("");
+    setHighlight({ sectionId: owner.id, evidence });
+    window.setTimeout(() => {
+      const section = document.getElementById(owner.id);
+      const target = section?.querySelector<HTMLElement>(".sp-evidence") || section;
+      target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+  };
+
   return (
     <div className="mx-auto max-w-[1240px] space-y-6">
       {/* Tiêu đề */}
@@ -1514,7 +1542,7 @@ function MaterialReader({
             resultHref={quizReview.result ? `/quiz-results/${quizReview.result.attempt_id}` : null}
             unlock={unlock}
             onFinish={() => completeDay(0, 0)}
-            onPeekLesson={setPeek}
+            onPeekLesson={peekInLesson}
           />
           ) : (
           <PracticeQuizPanel
