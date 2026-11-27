@@ -345,6 +345,27 @@ export default function QuizResultPage() {
   const weakAreas = (assessment?.weak_areas || [])
     .map((item) => (typeof item === "string" ? { topic_name: item } : item))
     .filter((item) => item.topic_name || item.description);
+  const shownWeak = levelKey !== "none" ? weakAreas.slice(0, 4) : [];
+  // Số thẻ phần yếu lẻ, không có thời gian học đề xuất → Lời khuyên lấp ô trống cạnh thẻ cuối
+  const adviceInGrid = advices.length > 0 && !studyPlan && shownWeak.length % 2 === 1;
+  const adviceCard = (
+      <div className="rounded-[20px] border-2 border-[var(--sp-purple-deep)] bg-white px-5 py-[18px] shadow-[4px_4px_0_var(--sp-pink-line)]">
+        <p className="flex items-center gap-2 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--sp-pink-dark)]">
+          <Sparkle size={13} />
+          {levelKey === "none" ? tx("Để giữ phong độ") : tx("Lời khuyên")}
+        </p>
+        <ol className="mt-2.5 grid gap-2">
+          {advices.map((advice, index) => (
+            <li key={advice} className="grid grid-cols-[26px_minmax(0,1fr)] gap-2.5 text-sm leading-relaxed text-[var(--sp-text-2)]">
+              <span className="flex h-[26px] w-[26px] items-center justify-center rounded-full border-2 border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] text-[12px] font-extrabold text-[var(--sp-amber-dark)]">
+                {index + 1}
+              </span>
+              {advice}
+            </li>
+          ))}
+        </ol>
+      </div>
+  );
   const retake = context?.retake || null;
   const reviewDatePassed = Boolean(reviewDate && context?.today && reviewDate < context.today);
   /* Chưa đạt 80% thì bắt buộc có ngày ôn sắp tới (quyết định 20/11/2026) */
@@ -591,14 +612,14 @@ export default function QuizResultPage() {
                 )}
 
                 {/* Phần sai nhiều nhất */}
-                {levelKey !== "none" && weakAreas.length > 0 && (
+                {shownWeak.length > 0 && (
                   <div>
                     <h3 className="mb-3 flex items-center gap-2.5 text-[17px] text-[var(--sp-ink)]">
                       {tx("Bạn cần tập trung vào")}
                       <span aria-hidden className="h-0.5 flex-1 bg-[var(--sp-line)]" />
                     </h3>
                     <div className="grid gap-4 md:grid-cols-2">
-                      {weakAreas.slice(0, 4).map((area, index) => {
+                      {shownWeak.map((area, index) => {
                         const pages = area.pages?.length ? area.pages : area.source_page ? [area.source_page] : [];
                         const top = index === 0;
                         const numbers = area.question_numbers || [];
@@ -679,12 +700,13 @@ export default function QuizResultPage() {
                           </article>
                         );
                       })}
+                      {adviceInGrid && adviceCard}
                     </div>
                   </div>
                 )}
 
-                {(studyPlan || advices.length > 0) && (
-                  <div className="grid gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+                {(studyPlan || (advices.length > 0 && !adviceInGrid)) && (
+                  <div className={`grid gap-4 ${studyPlan && advices.length > 0 && !adviceInGrid ? "lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]" : ""}`}>
                     {/* Thời gian học đề xuất */}
                     {studyPlan && (
                       <div className="rounded-[20px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-lav)] px-5 py-[18px] shadow-[4px_4px_0_var(--sp-lav-line)]">
@@ -708,25 +730,7 @@ export default function QuizResultPage() {
                       </div>
                     )}
 
-                    {/* Lời khuyên */}
-                    {advices.length > 0 && (
-                      <div className="rounded-[20px] border-2 border-[var(--sp-purple-deep)] bg-white px-5 py-[18px] shadow-[4px_4px_0_var(--sp-pink-line)]">
-                        <p className="flex items-center gap-2 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--sp-pink-dark)]">
-                          <Sparkle size={13} />
-                          {levelKey === "none" ? tx("Để giữ phong độ") : tx("Lời khuyên")}
-                        </p>
-                        <ol className="mt-2.5 grid gap-2">
-                          {advices.map((advice, index) => (
-                            <li key={advice} className="grid grid-cols-[26px_minmax(0,1fr)] gap-2.5 text-sm leading-relaxed text-[var(--sp-text-2)]">
-                              <span className="flex h-[26px] w-[26px] items-center justify-center rounded-full border-2 border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] text-[12px] font-extrabold text-[var(--sp-amber-dark)]">
-                                {index + 1}
-                              </span>
-                              {advice}
-                            </li>
-                          ))}
-                        </ol>
-                      </div>
-                    )}
+                    {advices.length > 0 && !adviceInGrid && adviceCard}
                   </div>
                 )}
 
