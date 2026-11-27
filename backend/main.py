@@ -7203,6 +7203,20 @@ def get_quiz_overview(quiz_id: UUID):
                 .execute()
             ).data or []
             session_id = original_rows[0].get("study_session_id") if original_rows else None
+        if not session_id:
+            # Bài tổng hợp / bài kiểm tra lại không gắn buổi: lấy buổi gốc từ review plan
+            try:
+                plan_rows = (
+                    supabase.table("review_plans")
+                    .select("review_items")
+                    .eq("user_id", current_user_id())
+                    .or_(f"retake_quiz_id.eq.{quiz_id},final_quiz_id.eq.{quiz_id}")
+                    .limit(1)
+                    .execute()
+                ).data or []
+                session_id = _origin_session_id(plan_rows[0]) if plan_rows else None
+            except Exception as error:
+                print("Không tìm được buổi gốc của bài:", str(error)[:200])
 
         context = _session_day_context(session_id) if session_id else None
 

@@ -977,11 +977,14 @@ function QuizCard({
     overview && overview.fill_count > 0 ? tx("{0} trắc nghiệm · {1} điền", [overview.choice_count, overview.fill_count]) : tx("Trắc nghiệm");
   const mode = group === "done" ? "revisit" : group === "review" ? "review" : "learn";
   // Bài tổng hợp: ôn câu sai (quiz gốc + kiểm tra lại) ở trang riêng, có nút làm bài
-  const lessonHref = quiz.is_final && quiz.review_plan_id
-    ? `/final-prep/${quiz.review_plan_id}`
-    : context?.subject_id && context?.study_session_id
-      ? `/materials?subject=${encodeURIComponent(context.subject_id)}&session=${encodeURIComponent(context.study_session_id)}&mode=${mode}`
+  const prepHref = quiz.is_final && quiz.review_plan_id ? `/final-prep/${quiz.review_plan_id}` : null;
+  const materialsHref =
+    context?.subject_id && context?.study_session_id
+      ? `/materials?subject=${encodeURIComponent(context.subject_id)}&session=${encodeURIComponent(context.study_session_id)}&mode=${
+          quiz.is_final ? "revisit" : mode
+        }`
       : "/study-materials";
+  const lessonHref = prepHref || materialsHref;
 
   /* Điểm: bài đã làm → lần làm gần nhất; ôn tập → lần trước */
   const scoreSource =
@@ -1209,6 +1212,12 @@ function QuizCard({
 
             {tx("Xem câu sai")}
           </Link>
+        ) : !locked && prepHref ? (
+          // Bài tổng hợp luôn qua trang ôn câu sai trước, nút làm bài 20 câu nằm ở đó (giống mọi trang)
+          <Link href={prepHref} className="sp-btn sp-btn-primary h-[42px] justify-center !bg-[var(--sp-pink)] text-[13.5px]">
+            <IconRepeat size={16} />
+            {tx("Ôn câu sai")}
+          </Link>
         ) : !locked ? (
           <Link
             href={`/quizzes/${quiz.id}`}
@@ -1231,7 +1240,7 @@ function QuizCard({
             {quiz.plan_locked ? tx("Đang khoá") : tx("Chưa mở")}
           </span>
         )}
-        <Link href={lessonHref} className="sp-btn sp-btn-secondary h-[42px] justify-center text-[13.5px]">
+        <Link href={materialsHref} className="sp-btn sp-btn-secondary h-[42px] justify-center text-[13.5px]">
           {locked && group === "todo" ? <IconBook size={16} /> : <IconFile size={16} />}
           {locked && group === "todo" ? tx("Vào học") : tx("Xem lại bài học")}
         </Link>
