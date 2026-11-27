@@ -6322,7 +6322,16 @@ def get_final_prep(review_plan_id: UUID):
         if exam_plan_id else []
     )
     subject_id = str(plan_rows[0]["subject_id"]) if plan_rows and plan_rows[0].get("subject_id") else None
-    topic = next(
+    # Tên bài lấy từ buổi gốc; topic_name trong review_items là phần yếu AI đặt tên, có thể lệch bài
+    topic = None
+    if origin:
+        session_rows = (
+            supabase.table("study_sessions").select("topic_id").eq("id", origin).eq("user_id", current_user_id()).limit(1).execute()
+        ).data or []
+        if session_rows and session_rows[0].get("topic_id"):
+            topic_rows = supabase.table("topics").select("name").eq("id", str(session_rows[0]["topic_id"])).limit(1).execute().data or []
+            topic = topic_rows[0]["name"] if topic_rows else None
+    topic = topic or next(
         (item.get("topic_name") for item in plan.get("review_items") or [] if isinstance(item, dict) and item.get("topic_name")),
         None,
     )
