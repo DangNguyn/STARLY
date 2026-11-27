@@ -920,10 +920,6 @@ class SettingsUpdateRequest(BaseModel):
     weak_enabled: bool | None = None
 
 
-class TestSendRequest(BaseModel):
-    kind: str = "schedule"  # "schedule" | "weak"
-
-
 @router.get("/settings")
 def get_notification_settings():
     return {"data": public_settings(load_settings())}
@@ -1028,27 +1024,6 @@ def confirm_email_verification(request: VerifyConfirmRequest):
     })
     save_settings(settings)
     return {"message": "Xác minh thành công! Thông báo học tập đã được bật.", "data": public_settings(settings)}
-
-
-@router.post("/test")
-def send_test_notification(request: TestSendRequest):
-    settings = load_settings()
-    if not settings.get("verified") or not settings.get("email"):
-        raise HTTPException(status_code=400, detail="Chưa có Gmail nhận thư. Hãy đăng nhập lại rồi thử lại.")
-
-    try:
-        content = (
-            build_weak_review(_user_id(), force=True)
-            if request.kind == "weak"
-            else build_daily_digest(_user_id(), force=True)
-        )
-        send_email(settings["email"], *content)
-    except RuntimeError as error:
-        raise HTTPException(status_code=503, detail=str(error))
-    except Exception as error:
-        raise HTTPException(status_code=502, detail=f"Không gửi được thư thử: {error}")
-
-    return {"message": f"Đã gửi thư thử tới {settings['email']}."}
 
 
 @router.delete("/email")
