@@ -545,6 +545,12 @@ main button[class*="bg-[#5B7FE3]"]:disabled {
 }
 
 /* Linh vật Pilot và màn chờ có game (components/loading-play.tsx) */
+/* Mindmap (components/chapter-mindmap.tsx): vệt sáng chạy trên nhánh, nét đứt ý liên quan */
+.sp-mm-flow { stroke-dasharray: 2 14; animation: sp-mm-flow 1.6s linear infinite; }
+.sp-mm-xflow { animation: sp-mm-flow 1.2s linear infinite; }
+@keyframes sp-mm-flow { to { stroke-dashoffset: -32; } }
+@media (prefers-reduced-motion: reduce) { .sp-mm-flow, .sp-mm-xflow { animation: none; } }
+
 /* Hình vẽ Pilot dùng chung (components/pilot-figure.tsx): toạ độ viewBox 0 0 220 220 */
 .spf * { transform-box: view-box; }
 .spf .spf-whole { transform-origin: 110px 200px; }

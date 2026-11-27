@@ -31,7 +31,6 @@ router = APIRouter()
 BASE_DIR = Path(__file__).resolve().parent
 ACCOUNT_FILE = BASE_DIR / "account_settings.json"
 CACHE_DIR = BASE_DIR / ".mindmap_cache"
-MAX_BRANCHES = 7
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
 
@@ -182,22 +181,52 @@ def _lesson_text(index: int, topic: dict) -> str:
 # TẠO MINDMAP BẰNG CLAUDE
 # ==============================
 
+# Bản 2 (28/11/2026): cây nhiều tầng đề mục → mục → ý chính, bỏ số đề mục, đánh dấu ý trọng tâm.
+MINDMAP_VERSION = 2
+MAX_SECTIONS = 5
+NUMBERING = re.compile(r"^\s*(?:\d+(?:\.\d+)+\.?|\d+\.|[IVXLC]+\.|[a-z]\))\s+", re.IGNORECASE)
+
+
+def _clean_title(text: str, limit: int = 60) -> str:
+    """Bỏ số đề mục (1.1, 1.2.1, II., a)) — vị trí trong cây đã cho biết cấp."""
+    text = NUMBERING.sub("", " ".join(str(text or "").split())).strip(" -–:")
+    if len(text) <= limit:
+        return text
+    return (text[:limit].rsplit(" ", 1)[0] or text[:limit]).rstrip(" ,;:-–") + "…"
+
+
 MINDMAP_SCHEMA = {
     "type": "object",
     "properties": {
         "central": {"type": "string"},
         "summary": {"type": "string"},
-        "branches": {
+        "sections": {
             "type": "array",
             "items": {
                 "type": "object",
                 "properties": {
-                    "lesson_indices": {"type": "array", "items": {"type": "integer"}},
                     "title": {"type": "string"},
-                    "summary": {"type": "string"},
-                    "points": {"type": "array", "items": {"type": "string"}},
+                    "subsections": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string"},
+                                "lesson_indices": {"type": "array", "items": {"type": "integer"}},
+                                "points": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {"text": {"type": "string"}, "key": {"type": "boolean"}},
+                                        "required": ["text", "key"],
+                                    },
+                                },
+                            },
+                            "required": ["title", "lesson_indices", "points"],
+                        },
+                    },
                 },
-                "required": ["lesson_indices", "title", "summary", "points"],
+                "required": ["title", "subsections"],
             },
         },
         "links": {
@@ -205,32 +234,63 @@ MINDMAP_SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "from_branch": {"type": "integer"},
+                    "from_section": {"type": "integer"},
+                    "from_sub": {"type": "integer"},
                     "from_point": {"type": "integer"},
-                    "to_branch": {"type": "integer"},
+                    "to_section": {"type": "integer"},
+                    "to_sub": {"type": "integer"},
                     "to_point": {"type": "integer"},
                     "label": {"type": "string"},
                 },
-                "required": ["from_branch", "from_point", "to_branch", "to_point", "label"],
+                "required": ["from_section", "from_sub", "from_point", "to_section", "to_sub", "to_point", "label"],
             },
         },
     },
-    "required": ["central", "summary", "branches", "links"],
+    "required": ["central", "summary", "sections", "links"],
 }
 
 MINDMAP_SYSTEM = f"""Bạn tạo mindmap tổng hợp KIẾN THỨC của một chương giáo trình cho sinh viên Việt Nam ôn thi.
 Chỉ dùng nội dung được cung cấp, không thêm kiến thức ngoài, không nhắc tới điểm số hay bài làm.
 
-YÊU CẦU:
-- central: tên ngắn của chương (tối đa 40 ký tự, bỏ số chương và số mục).
+CẤU TRÚC CÂY (theo đúng cấu trúc đề mục của tài liệu):
+- central: tên ngắn của chương (tối đa 40 ký tự, KHÔNG có số chương, số mục).
 - summary: 1-2 câu nói chương này giải quyết vấn đề gì.
-- branches: mỗi nhánh là một bài (hoặc gộp vài bài ngắn cùng chủ đề), tối đa {MAX_BRANCHES} nhánh,
-  giữ đúng thứ tự trong tài liệu. lesson_indices là số [Bài N] thuộc nhánh, mỗi bài nằm trong đúng một nhánh.
-  title tối đa 32 ký tự, không đánh số. summary 1-2 câu ngắn.
-  points: 2-4 ý chính, mỗi ý tối đa 55 ký tự, viết cô đọng như ghi chú (công thức, quy tắc,
-  định nghĩa, phân loại). Công thức viết dạng chữ thường, chỉ số dùng dấu gạch dưới (E_D).
-- links: 0-3 liên kết giữa các ý thuộc HAI NHÁNH KHÁC NHAU có quan hệ thật sự (nguyên nhân,
-  hệ quả, trường hợp đặc biệt). Chỉ số nhánh và ý đếm từ 0. label tối đa 40 ký tự."""
+- sections: 2-{MAX_SECTIONS} đề mục lớn của chương (ví dụ phần 1.1, 1.2 trong tài liệu), giữ đúng thứ tự.
+  title tối đa 34 ký tự, KHÔNG ghi số đề mục (không "1.1", "1.2.1", "I.", "a)").
+- subsections: 1-4 mục nhỏ trong mỗi đề mục lớn (ví dụ 1.1.1, 1.1.2), title tối đa 34 ký tự, không số.
+  lesson_indices: số [Bài N] thuộc mục này; mỗi bài nằm trong đúng một mục.
+- points: 2-4 ý chính của mục, mỗi ý tối đa 55 ký tự, cô đọng như ghi chú (định nghĩa, phân loại, công thức,
+  quy tắc). key=true cho ý trọng tâm hay ra đề nhất (khoảng 1 ý mỗi mục, không quá 1/3 tổng số ý).
+  Công thức viết dạng chữ thường, chỉ số dùng dấu gạch dưới (E_D).
+- links: 0-3 liên kết giữa hai ý thuộc HAI MỤC KHÁC NHAU có quan hệ thật sự (nguyên nhân, hệ quả,
+  cùng mô hình). Chỉ số đếm từ 0. label tối đa 32 ký tự."""
+
+
+def _fallback_tree(topics: list[dict]) -> list[dict]:
+    """Cây dựng thẳng từ phân cấp tài liệu (không gọi AI): đề mục = mục cấp 2 của hierarchy, mục = bài, ý = ý chính."""
+    sections: dict[str, dict] = {}
+    for topic in topics:
+        parts = [part.strip() for part in str(topic.get("hierarchy") or "").split(">") if part.strip()]
+        heading = _clean_title(parts[1] if len(parts) > 1 else topic.get("name") or "", 40) or "Nội dung chính"
+        section = sections.setdefault(_norm(heading), {"title": heading, "kids": []})
+        points = []
+        for content in topic.get("content_sections") or []:
+            if not isinstance(content, dict):
+                continue
+            points += [str(item) for item in (content.get("key_points") or [])]
+        if not points:
+            points = [
+                _clean_title(content.get("heading"), 55)
+                for content in (topic.get("content_sections") or [])
+                if isinstance(content, dict) and content.get("heading")
+            ]
+        section["kids"].append({
+            "title": _clean_title(topic.get("name"), 40),
+            "topic_ids": [str(topic["id"])],
+            "pages": topic.get("_pages") or [],
+            "kids": [{"title": " ".join(point.split())[:70]} for point in points[:3] if point.strip()] or [{"title": "Xem phần tóm tắt của bài"}],
+        })
+    return list(sections.values())
 
 
 def _generate(chapter: str, topics: list[dict], language: str = "vi") -> dict:
@@ -242,72 +302,67 @@ def _generate(chapter: str, topics: list[dict], language: str = "vi") -> dict:
         system=MINDMAP_SYSTEM,
         prompt=prompt[:60000],
         input_schema=MINDMAP_SCHEMA,
-        max_tokens=3500,
+        max_tokens=4500,
     )
 
-    used = set()
-    branches = []
-    for branch in data.get("branches") or []:
-        indices = [
-            index for index in branch.get("lesson_indices") or []
-            if isinstance(index, int) and 1 <= index <= len(topics) and index not in used
-        ]
-        points = [str(point).strip()[:70] for point in branch.get("points") or [] if str(point).strip()][:4]
-        if not indices or not points:
-            continue
-        used.update(indices)
-        lesson_topics = [topics[index - 1] for index in indices]
-        pages = sorted({page for topic in lesson_topics for page in topic["_pages"]})
-        branches.append({
-            "title": str(branch.get("title") or lesson_topics[0].get("name") or "").strip()[:40],
-            "summary": str(branch.get("summary") or "").strip()[:300],
-            "points": points,
-            "topic_ids": [str(topic["id"]) for topic in lesson_topics],
-            "pages": [pages[0], pages[-1]] if pages else [],
-        })
-        if len(branches) >= MAX_BRANCHES:
-            break
+    used: set[int] = set()
+    tree = []
+    for section in (data.get("sections") or [])[:MAX_SECTIONS]:
+        kids = []
+        for sub in (section.get("subsections") or [])[:5]:
+            indices = [
+                index for index in sub.get("lesson_indices") or []
+                if isinstance(index, int) and 1 <= index <= len(topics) and index not in used
+            ]
+            points = [
+                {"title": " ".join(str(point.get("text") or "").split())[:70], **({"star": True} if point.get("key") else {})}
+                for point in (sub.get("points") or [])
+                if isinstance(point, dict) and str(point.get("text") or "").strip()
+            ][:4]
+            if not points:
+                continue
+            used.update(indices)
+            lesson_topics = [topics[index - 1] for index in indices]
+            pages = sorted({page for topic in lesson_topics for page in topic["_pages"]})
+            kids.append({
+                "title": _clean_title(sub.get("title") or (lesson_topics[0].get("name") if lesson_topics else ""), 40),
+                "topic_ids": [str(topic["id"]) for topic in lesson_topics],
+                "pages": [pages[0], pages[-1]] if pages else [],
+                "kids": points,
+            })
+        if kids:
+            tree.append({"title": _clean_title(section.get("title"), 40), "kids": kids})
 
-    # Bài bị Claude bỏ sót vẫn có nhánh riêng (dùng các mục của bài làm ý chính)
-    for index, topic in enumerate(topics, start=1):
-        if index in used or len(branches) >= MAX_BRANCHES + 2:
-            continue
-        headings = [
-            str(section.get("heading") or "").strip()[:55]
-            for section in (topic.get("content_sections") or [])
-            if isinstance(section, dict) and section.get("heading")
-        ][:3]
-        branches.append({
-            "title": str(topic.get("name") or "Bài học")[:40],
-            "summary": str(topic.get("description") or "")[:300],
-            "points": headings or ["Xem phần tóm tắt của bài"],
-            "topic_ids": [str(topic["id"])],
-            "pages": topic["_pages"],
-        })
+    # Bài AI bỏ sót: thêm vào cây theo cây dự phòng (đúng đề mục của tài liệu)
+    missing = [topic for index, topic in enumerate(topics, start=1) if index not in used]
+    if missing:
+        for extra in _fallback_tree(missing):
+            target = next((section for section in tree if _norm(section["title"]) == _norm(extra["title"])), None)
+            if target:
+                target["kids"] += extra["kids"]
+            else:
+                tree.append(extra)
 
     links = []
     for link in data.get("links") or []:
         try:
-            a, ap, b, bp = (int(link[key]) for key in ("from_branch", "from_point", "to_branch", "to_point"))
+            a = (int(link["from_section"]), int(link["from_sub"]), int(link["from_point"]))
+            b = (int(link["to_section"]), int(link["to_sub"]), int(link["to_point"]))
         except (KeyError, TypeError, ValueError):
             continue
-        if (
-            a != b
-            and 0 <= a < len(branches) and 0 <= b < len(branches)
-            and 0 <= ap < len(branches[a]["points"]) and 0 <= bp < len(branches[b]["points"])
-        ):
-            links.append({
-                "from": [a, ap],
-                "to": [b, bp],
-                "label": str(link.get("label") or "").strip()[:60],
-            })
+        def exists(ref):
+            s, u, q = ref
+            return 0 <= s < len(tree) and 0 <= u < len(tree[s]["kids"]) and 0 <= q < len(tree[s]["kids"][u]["kids"])
+        if a[:2] != b[:2] and exists(a) and exists(b):
+            links.append({"from": list(a), "to": list(b), "label": _clean_title(link.get("label"), 40)})
         if len(links) >= 3:
             break
 
     return {
-        "central": str(data.get("central") or chapter).strip()[:60],
+        "version": MINDMAP_VERSION,
+        "central": _clean_title(data.get("central") or chapter, 60),
         "summary": str(data.get("summary") or "").strip()[:300],
-        "branches": branches,
+        "tree": tree,
         "links": links,
     }
 
@@ -367,49 +422,118 @@ def _save(exam_plan_id: str, chapter: str, data: dict):
 # ==============================
 
 class MindmapRequest(BaseModel):
-    chapter: str = Field(min_length=1, max_length=300)
+    # scope="subject": cả môn (mọi chương), bỏ qua chapter
+    chapter: str = Field(default="", max_length=300)
+    scope: str = Field(default="chapter", pattern="^(chapter|subject)$")
+
+
+def _plan_topics(exam_plan_id: str) -> list[dict]:
+    return (
+        supabase.table("topics")
+        .select("id, name, hierarchy")
+        .eq("exam_plan_id", exam_plan_id)
+        .eq("user_id", current_user_id())
+        .execute()
+    ).data or []
+
+
+def _chapter_list(exam_plan_id: str) -> list[str]:
+    chapters: list[str] = []
+    for topic in _plan_topics(exam_plan_id):
+        chapter = _chapter_of(topic)
+        if chapter and _norm(chapter) not in {_norm(item) for item in chapters}:
+            chapters.append(chapter)
+    return chapters
+
+
+def _subject_name(exam_plan_id: str) -> str:
+    try:
+        plan = (
+            supabase.table("exam_plans").select("title, subject_id").eq("id", exam_plan_id).eq("user_id", current_user_id()).limit(1).execute()
+        ).data or []
+        if plan and plan[0].get("subject_id"):
+            subject = supabase.table("subjects").select("name").eq("id", plan[0]["subject_id"]).limit(1).execute().data or []
+            if subject:
+                return str(subject[0]["name"])
+        return str(plan[0].get("title") or "Môn học") if plan else "Môn học"
+    except Exception:
+        return "Môn học"
+
+
+def _chapter_data(exam_plan_id: str, chapter: str, topics: list[dict]) -> dict:
+    """Mindmap một chương: đọc bản đã lưu (đúng phiên bản), chưa có thì nhờ AI tạo một lần rồi lưu."""
+    digest = _content_digest(topics)
+    saved = _load_saved(exam_plan_id, chapter)
+    if saved and saved.get("digest") == digest and saved.get("version") == MINDMAP_VERSION:
+        return saved
+    lock_key = _cache_key(exam_plan_id, chapter)
+    with _locks_guard:
+        lock = _locks.setdefault(lock_key, threading.Lock())
+    with lock:
+        saved = _load_saved(exam_plan_id, chapter)
+        if saved and saved.get("digest") == digest and saved.get("version") == MINDMAP_VERSION:
+            return saved
+        if is_claude_configured():
+            try:
+                data = _generate(chapter, topics, plan_language(supabase, exam_plan_id))
+            except Exception as error:
+                print("AI chưa tạo được mindmap, dùng cây theo đề mục tài liệu:", str(error)[:200])
+                data = None
+        else:
+            data = None
+        if not data or not data.get("tree"):
+            data = {"version": MINDMAP_VERSION, "central": _clean_title(chapter, 60), "summary": "", "tree": _fallback_tree(topics), "links": []}
+        data["digest"] = digest
+        _save(exam_plan_id, chapter, data)
+    return data
+
+
+def _chapter_label(chapter: str) -> tuple[str | None, str]:
+    match = re.match(r"^\s*(?:chương|chapter|unit|phần|part)\s*([0-9]+|[ivxlc]+)\s*[:.\-–—]?\s*(.*)$", chapter, re.IGNORECASE)
+    return (f"Chương {match.group(1).upper()}", match.group(2).strip() or chapter) if match else (None, chapter)
 
 
 @router.post("/api/exam-plans/{exam_plan_id}/chapter-mindmap")
 def chapter_mindmap(exam_plan_id: str, payload: MindmapRequest):
-    topics = _load_chapter(exam_plan_id, payload.chapter)
+    chapters = _chapter_list(exam_plan_id)
+    if payload.scope == "subject":
+        targets = chapters
+        if not targets:
+            raise HTTPException(status_code=404, detail="Kế hoạch chưa có bài học nào.")
+    else:
+        if not payload.chapter:
+            raise HTTPException(status_code=400, detail="Thiếu tên chương.")
+        targets = [payload.chapter]
+
+    loaded = [(chapter, _load_chapter(exam_plan_id, chapter)) for chapter in targets]
     lessons = [
         {"id": str(topic["id"]), "name": topic.get("name"), "pages": topic["_pages"]}
-        for topic in topics
+        for _, topics in loaded for topic in topics
     ]
-
     plan = get_user_plan()
+    base = {"plan": plan, "scope": payload.scope, "chapter": payload.chapter, "chapters": chapters, "lessons": lessons}
+
     if plan != "pro":
-        # Gói miễn phí: chỉ trả khung để làm mờ, không gọi Claude
-        return {
-            "locked": True,
-            "plan": plan,
-            "can_switch": _can_switch_plan(),
-            "chapter": payload.chapter,
-            "lessons": lessons,
-        }
+        # Gói miễn phí: khung cây dựng từ đề mục tài liệu để làm mờ, không gọi AI
+        skeleton = [
+            {"title": _chapter_label(chapter)[1], "tag": _chapter_label(chapter)[0], "kids": _fallback_tree(topics)}
+            for chapter, topics in loaded
+        ] if payload.scope == "subject" else _fallback_tree(loaded[0][1])
+        central = _subject_name(exam_plan_id) if payload.scope == "subject" else _chapter_label(payload.chapter)[1]
+        return {**base, "locked": True, "can_switch": _can_switch_plan(), "skeleton": {"central": central, "tree": skeleton}}
 
-    digest = _content_digest(topics)
-    saved = _load_saved(exam_plan_id, payload.chapter)
-    if saved and saved.get("digest") == digest:
-        return {"locked": False, "plan": plan, "chapter": payload.chapter, "lessons": lessons, "data": saved}
+    if payload.scope == "chapter":
+        return {**base, "locked": False, "data": _chapter_data(exam_plan_id, payload.chapter, loaded[0][1])}
 
-    if not is_claude_configured():
-        raise HTTPException(status_code=503, detail="Chưa cấu hình ANTHROPIC_API_KEY để tạo mindmap.")
-
-    # Mỗi chương chỉ tạo một lần dù người dùng mở nhiều tab cùng lúc
-    lock_key = _cache_key(exam_plan_id, payload.chapter)
-    with _locks_guard:
-        lock = _locks.setdefault(lock_key, threading.Lock())
-    with lock:
-        saved = _load_saved(exam_plan_id, payload.chapter)
-        if saved and saved.get("digest") == digest:
-            return {"locked": False, "plan": plan, "chapter": payload.chapter, "lessons": lessons, "data": saved}
-        try:
-            data = _generate(payload.chapter, topics, plan_language(supabase, exam_plan_id))
-        except Exception as error:
-            raise HTTPException(status_code=500, detail=f"Chưa tạo được mindmap: {error}") from error
-        data["digest"] = digest
-        _save(exam_plan_id, payload.chapter, data)
-
-    return {"locked": False, "plan": plan, "chapter": payload.chapter, "lessons": lessons, "data": data}
+    # Cả môn: môn ở giữa → từng chương (mindmap đã lưu của chương) → đề mục → mục → ý
+    tree, links = [], []
+    for index, (chapter, topics) in enumerate(loaded):
+        data = _chapter_data(exam_plan_id, chapter, topics)
+        tag, title = _chapter_label(chapter)
+        tree.append({"title": data.get("central") or title, "tag": tag or f"Chương {index + 1}", "kids": data.get("tree") or []})
+        links += [{"from": [index, *link["from"]], "to": [index, *link["to"]], "label": link["label"]} for link in data.get("links") or []]
+    return {
+        **base,
+        "locked": False,
+        "data": {"version": MINDMAP_VERSION, "central": _subject_name(exam_plan_id), "summary": "", "tree": tree, "links": links},
+    }

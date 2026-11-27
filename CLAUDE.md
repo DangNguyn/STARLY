@@ -106,3 +106,7 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 ## Bộ nhớ đệm API chỉ đọc (28/11/2026)
 - `backend/read_cache.py`: `@cached_read` (đặt ngay dưới `@app.get`) nhớ kết quả theo người dùng + ngày; mọi lệnh ghi Supabase (insert/update/upsert/delete) xoá sạch bộ nhớ (`install_write_hooks`). Đang dùng cho kết quả bài làm, overview, khoá kế hoạch, final-prep, danh sách bài/lượt làm/buổi học/kế hoạch/môn/tài liệu/chunks, weak-areas, câu hỏi quiz. API GET nào có ghi dữ liệu (vd. `/api/topics`) thì KHÔNG gắn. Supabase giả trong test tự bỏ qua bộ nhớ. Test: `test_read_cache.py`.
 - Lần mở đầu của API kết quả chạy song song các nhóm truy vấn độc lập (`_run_parallel`).
+
+## Mindmap kiến thức (28/11/2026)
+- `backend/mindmaps.py` bản 2 (`MINDMAP_VERSION`): cây `tree` nhiều tầng đề mục → mục → ý (`star` = trọng tâm), `links` trỏ theo chỉ số đường dẫn trong cây; bỏ số đề mục bằng `_clean_title`. AI lỗi thì `_fallback_tree` dựng từ `topics.hierarchy` + `content_sections`. `scope="subject"` ghép mindmap đã lưu của từng chương (môn → chương → …). Gói miễn phí nhận `skeleton` (không gọi AI). Bản lưu cũ (không có version 2) tự tạo lại một lần.
+- `frontend/src/components/chapter-mindmap.tsx`: vẽ SVG (dải thon, ý liên quan đi vòng ngoài), zoom chụm 2 ngón/Ctrl+cuộn, kéo, toàn màn hình, thu gọn mục; >10 ý thì mở đầu ở dạng gọn.
