@@ -8556,7 +8556,7 @@ Chỉ trả về JSON hợp lệ, không thêm Markdown.
                 actual_fill_blank_count += 1
                 question["options"] = {}
 
-                # Đáp án điền khuyết là danh sách 2-4 cách viết được chấp nhận
+                # Đáp án điền khuyết là danh sách 3-6 cách viết được chấp nhận
                 answers = question.get("correct_answer")
                 if isinstance(answers, str):
                     answers = [answers]
@@ -8573,7 +8573,7 @@ Chỉ trả về JSON hợp lệ, không thêm Markdown.
                 # Thêm bản đã bỏ chữ lặp quanh chỗ trống, rồi bỏ đáp án trùng (không phân biệt hoa/thường)
                 answers += [trim_blank_overlap(question.get("question_text", ""), answer) for answer in answers]
                 answers = [answer for answer in answers if answer]
-                question["correct_answer"] = list({answer.casefold(): answer for answer in reversed(answers)}.values())[::-1][:6]
+                question["correct_answer"] = list({answer.casefold(): answer for answer in reversed(answers)}.values())[::-1][:8]
 
             else:
                 raise HTTPException(
@@ -8782,6 +8782,9 @@ def submit_quiz_attempt(attempt_id: UUID):
             for answer in (answers_response.data or [])
         }
 
+        # 3.1. Câu điền khuyết quy tắc chấm sai → AI xem có đúng ý không (đồng nghĩa, cách nói khác)
+        ai_accepted = _fill_blanks_accepted_by_ai(questions, answers)
+
         # 4. Chấm điểm
         correct_count = 0
         earned_points = 0
@@ -8817,8 +8820,9 @@ def submit_quiz_attempt(attempt_id: UUID):
 
                 is_correct = is_fill_blank_correct(
                     selected_answer,
-                    expected_answers
-                )
+                    expected_answers,
+                    question.get("question_text") or "",
+                ) or question_id_str in ai_accepted
 
             # 4.2. Chấm câu hỏi trắc nghiệm
             elif question["question_type"] == "multiple_choice":
@@ -10016,39 +10020,64 @@ def _loose_answer(text: str, keep_marks: bool = False) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _edit_distance_at_most_one(a: str, b: str) -> bool:
-    if a == b:
-        return True
-    if abs(len(a) - len(b)) > 1:
+def _within_edits(a: str, b: str, limit: int) -> bool:
+    """Khoảng cách Levenshtein giữa a và b không quá limit (gõ nhầm/thiếu/thừa ký tự)."""
+    if abs(len(a) - len(b)) > limit:
         return False
-    if len(a) > len(b):
-        a, b = b, a
-    i = j = 0
-    edits = 0
-    while i < len(a) and j < len(b):
-        if a[i] == b[j]:
-            i += 1
-            j += 1
-            continue
-        edits += 1
-        if edits > 1:
+    previous = list(range(len(b) + 1))
+    for i, char_a in enumerate(a, 1):
+        current = [i]
+        for j, char_b in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (char_a != char_b)))
+        if min(current) > limit:
             return False
-        if len(a) == len(b):
-            i += 1
-        j += 1
-    return edits + (len(b) - j) <= 1
+        previous = current
+    return previous[-1] <= limit
 
 
-def is_fill_blank_correct(selected, expected_answers) -> bool:
+# Chữ phụ không mang nghĩa chính: thêm hoặc bớt vẫn đúng ý ("con người" = "người", "gây gián đoạn" = "gián đoạn").
+# Viết không dấu vì so ở dạng đã bỏ dấu.
+_FILLER_WORDS = {
+    # tiếng Việt
+    "con", "su", "viec", "cai", "cac", "nhung", "mot", "cua", "duoc", "la", "thi", "va", "gay", "bi",
+    "cho", "ve", "voi", "trong", "nhu", "rat", "hon", "nhat", "da", "dang", "se",
+    # tiếng Anh
+    "the", "a", "an", "of", "to", "for", "and", "in", "on", "at", "by", "is", "are", "be", "its", "their",
+    "very", "more", "most",
+}
+
+
+def _blank_context_words(question_text: str, keep_marks: bool) -> set[str]:
+    """Các chữ ngay trước/sau chỗ trống (3 chữ mỗi bên): người học hay gõ lặp lại chúng."""
+    match = re.search(r"_{2,}", question_text or "")
+    if not match:
+        return set()
+    before = _loose_answer(normalize_answer(question_text[:match.start()]), keep_marks).split()[-3:]
+    after = _loose_answer(normalize_answer(question_text[match.end():]), keep_marks).split()[:3]
+    return set(before + after)
+
+
+def _find_run(words: list[str], run: list[str]) -> int:
+    for start in range(len(words) - len(run) + 1):
+        if words[start:start + len(run)] == run:
+            return start
+    return -1
+
+
+def _only_filler(words: list[str], context: set[str]) -> bool:
+    return all(_strip_vietnamese_marks(word) in _FILLER_WORDS or word in context for word in words)
+
+
+def fill_blank_match(selected, expected_answers, question_text: str = "") -> str | None:
     """
-    Đúng khi khớp một trong các đáp án được chấp nhận (danh sách, hoặc chuỗi "A / B", "A; B").
-    Không phân biệt hoa/thường, khoảng trắng, dấu câu và gạch nối.
-    Gõ không dấu thì bỏ qua dấu; gõ có dấu thì phải đúng dấu ("vi mô" khác "vĩ mô").
-    Đáp án từ 6 chữ cái trở lên được sai 1 ký tự (gõ nhầm); đáp án ngắn phải khớp.
+    So câu trả lời điền khuyết với các đáp án được chấp nhận (danh sách, hoặc chuỗi "A / B", "A; B").
+    Trả "exact" (khớp, bỏ qua hoa/thường, khoảng trắng, dấu câu, gạch nối; gõ không dấu thì bỏ qua dấu),
+    "close" (gần đúng: gõ nhầm vài ký tự, thêm/bớt chữ phụ hoặc chữ lặp lại quanh chỗ trống), None (sai).
+    Gõ có dấu thì phải đúng dấu ("vi mô" khác "vĩ mô"). Dùng chung cho mọi tài liệu, không theo môn học.
     """
     chosen = normalize_answer(selected)
     if not chosen:
-        return False
+        return None
 
     candidates = []
     for expected in expected_answers:
@@ -10065,23 +10094,87 @@ def is_fill_blank_correct(selected, expected_answers) -> bool:
     # Người học gõ có dấu thì so cả dấu; gõ không dấu thì bỏ dấu đáp án khi so
     keep_marks = chosen != _strip_vietnamese_marks(chosen)
     chosen_loose = _loose_answer(chosen, keep_marks)
+    chosen_words = chosen_loose.split()
+    context = _blank_context_words(question_text, keep_marks)
+    close = False
     for candidate in candidates:
         candidate_loose = _loose_answer(candidate, keep_marks)
         if not candidate_loose:
             continue
         if chosen == candidate or chosen_loose == candidate_loose:
-            return True
+            return "exact"
         if chosen_loose.replace(" ", "") == candidate_loose.replace(" ", ""):
-            return True
+            return "exact"
+        if close:
+            continue
         # Chỉ khác dấu thanh ("vi mô" / "vĩ mô") là khác từ, không coi là gõ nhầm
         only_marks_differ = keep_marks and _loose_answer(chosen) == _loose_answer(candidate)
-        if (
-            not only_marks_differ
-            and len(candidate_loose.replace(" ", "")) >= 6
-            and _edit_distance_at_most_one(chosen_loose, candidate_loose)
-        ):
-            return True
-    return False
+        length = len(candidate_loose.replace(" ", ""))
+        typo_limit = 2 if length >= 12 else 1 if length >= 6 else 0
+        if not only_marks_differ and typo_limit and _within_edits(chosen_loose, candidate_loose, typo_limit):
+            close = True
+            continue
+        candidate_words = candidate_loose.split()
+        # Thừa chữ: trả lời chứa trọn đáp án, phần thừa chỉ là chữ phụ hoặc chữ lặp quanh chỗ trống
+        start = _find_run(chosen_words, candidate_words)
+        if start >= 0 and _only_filler(chosen_words[:start] + chosen_words[start + len(candidate_words):], context):
+            close = True
+            continue
+        # Thiếu chữ: trả lời là một đoạn liền của đáp án, chỉ bỏ chữ phụ
+        start = _find_run(candidate_words, chosen_words)
+        if start >= 0 and _only_filler(candidate_words[:start] + candidate_words[start + len(chosen_words):], set()):
+            close = True
+    return "close" if close else None
+
+
+def is_fill_blank_correct(selected, expected_answers, question_text: str = "") -> bool:
+    return fill_blank_match(selected, expected_answers, question_text) is not None
+
+
+def _fill_blanks_accepted_by_ai(questions: list[dict], answers: dict) -> set[str]:
+    """Id câu điền khuyết mà quy tắc chấm sai nhưng AI thấy đúng ý (kèm đoạn tài liệu gốc để so)."""
+    from fill_blank_ai import accepted_by_ai, worth_asking
+
+    pending = []
+    for question in questions:
+        if question.get("question_type") != "fill_blank":
+            continue
+        answer = answers.get(str(question["id"]))
+        selected = answer.get("selected_answer") if answer else None
+        expected = question.get("correct_answer")
+        expected = expected if isinstance(expected, list) else [expected]
+        if not selected or not worth_asking(selected):
+            continue
+        if is_fill_blank_correct(selected, expected, question.get("question_text") or ""):
+            continue
+        pending.append({"question": question, "answers": expected, "student": normalize_answer(selected)})
+    if not pending:
+        return set()
+
+    chunk_ids = list({str(item["question"]["source_chunk_id"]) for item in pending if item["question"].get("source_chunk_id")})
+    sources = {}
+    if chunk_ids:
+        try:
+            rows = (
+                supabase.table("material_chunks")
+                .select("id, content")
+                .eq("user_id", current_user_id())
+                .in_("id", chunk_ids)
+                .execute()
+            ).data or []
+            sources = {str(row["id"]): row.get("content") or "" for row in rows}
+        except Exception as error:
+            print("Không đọc được tài liệu gốc cho AI chấm điền khuyết:", str(error)[:200])
+    return accepted_by_ai([
+        {
+            "id": str(item["question"]["id"]),
+            "question": item["question"].get("question_text") or "",
+            "answers": [answer for answer in item["answers"] if answer],
+            "student": item["student"],
+            "source": sources.get(str(item["question"].get("source_chunk_id"))),
+        }
+        for item in pending
+    ])
 
 
 def _normalize_result_options(raw_options):
@@ -10259,6 +10352,17 @@ def get_quiz_attempt_result(attempt_id: UUID):
                     answer.get("is_correct", False)
                     if answer
                     else False
+                ),
+                # Đúng nhưng không khớp nguyên văn (gõ nhầm, thêm/bớt chữ, đồng nghĩa AI chấp nhận)
+                "close_match": bool(
+                    answer
+                    and answer.get("is_correct")
+                    and question.get("question_type") == "fill_blank"
+                    and fill_blank_match(
+                        answer.get("selected_answer"),
+                        question["correct_answer"] if isinstance(question["correct_answer"], list) else [question["correct_answer"]],
+                        question.get("question_text") or "",
+                    ) != "exact"
                 ),
                 "points": question["points"],
                 "earned_points": (
