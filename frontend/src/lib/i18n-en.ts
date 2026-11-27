@@ -781,6 +781,8 @@ export const EN: Record<string, string> = {
   "Tuần": "Week",
   "· tăng từ {0}% sau kiểm tra lại": "· up from {0}% after the retake",
   "Thu gọn": "Collapse",
+  "Ngày ôn đã qua. Buổi này mở sau bài tổng hợp, chọn lại ngày ôn sau cũng được.": "The review date has passed. This session opens after the final quizzes; you can pick a new date later.",
+  "Buổi này mở sau bài tổng hợp, chọn ngày ôn sau cũng được.": "This session opens after the final quizzes; you can pick a review date later.",
   "Bài cuối mỗi buổi học": "End-of-session quiz",
   "Làm lại sau khi ôn câu sai": "Retaken after reviewing mistakes",
   "20 câu, làm 1 lần": "20 questions, one attempt",

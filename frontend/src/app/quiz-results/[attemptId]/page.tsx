@@ -193,6 +193,8 @@ export default function QuizResultPage() {
   const [showWeak, setShowWeak] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [reviewDate, setReviewDate] = useState<string | null>(null);
+  /* Kế hoạch đang khoá chờ bài tổng hợp của buổi khác: null = chưa biết */
+  const [planLocked, setPlanLocked] = useState<boolean | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [peek, setPeek] = useState<LessonPeekRequest | null>(null);
   const [jump, setJump] = useState<{ number: number; at: number } | null>(null);
@@ -302,6 +304,24 @@ export default function QuizResultPage() {
       : Math.round(Number(result.score || 0));
   }, [result]);
 
+  const lockPlanId = result?.review_context?.exam_plan_id;
+  const lockSessionId = result?.review_context?.study_session_id;
+  useEffect(() => {
+    if (!lockPlanId) return;
+    let cancelled = false;
+    fetch(`${API_URL}/api/exam-plans/${lockPlanId}/lock`)
+      .then((response) => (response.ok ? response.json() : { locked: false }))
+      .then((lock: { locked?: boolean; pending?: { origin_session_id?: string }[] }) => {
+        if (cancelled) return;
+        const waitingHere = (lock.pending || []).some((item) => String(item.origin_session_id) === String(lockSessionId));
+        setPlanLocked(Boolean(lock.locked) && !waitingHere);
+      })
+      .catch(() => !cancelled && setPlanLocked(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [lockPlanId, lockSessionId]);
+
   if ((loading && !result) || holdLoading) {
     return (
       <SmartLoading
@@ -371,12 +391,15 @@ export default function QuizResultPage() {
   /* Chưa đạt 80% thì bắt buộc có ngày ôn sắp tới (quyết định 20/11/2026) */
   /* Bài ôn đã trượt → kế hoạch khoá, phải ôn lại + làm bài tổng hợp 20 câu (không chọn ngày) */
   const finalRequired = retake?.status === "final_required";
-  const needsReviewDate =
+  const dateMissing =
     !isFinal &&
     levelKey !== "none" &&
     Boolean(retake) &&
     !["completed", "final_required"].includes(String(retake?.status)) &&
     (!reviewDate || reviewDatePassed);
+  // Kế hoạch đang khoá chờ bài tổng hợp: chưa làm được bài kiểm tra lại, nên không bắt chọn ngày (chỉ nhắc)
+  const needsReviewDate = dateMissing && planLocked === false;
+  const dateWaitsForFinal = dateMissing && planLocked === true;
   const materialsHref = context?.subject_id
     ? `/study-materials?subject=${encodeURIComponent(context.subject_id)}&session=${encodeURIComponent(context.study_session_id)}`
     : "/study-materials";
@@ -503,6 +526,20 @@ export default function QuizResultPage() {
             {tx("Ôn câu sai")}
             <IconArrowRight size={16} />
           </Link>
+        </section>
+      )}
+
+      {dateWaitsForFinal && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] px-5 py-3.5">
+          <p className="flex items-center gap-2 text-sm font-bold text-[var(--sp-text-2)]">
+            <IconLock size={16} className="shrink-0" />
+            {reviewDatePassed
+              ? tx("Ngày ôn đã qua. Buổi này mở sau bài tổng hợp, chọn lại ngày ôn sau cũng được.")
+              : tx("Buổi này mở sau bài tổng hợp, chọn ngày ôn sau cũng được.")}
+          </p>
+          <button type="button" onClick={() => setPickerOpen(true)} className="sp-btn sp-btn-secondary px-4 py-2 text-sm">
+            {tx("Chọn ngày ôn lại")}
+          </button>
         </section>
       )}
 
