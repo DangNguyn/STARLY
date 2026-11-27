@@ -98,3 +98,7 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 ## Linh vật Pilot (27/11/2026)
 - Mọi chỗ có Pilot vẽ bằng một hình dùng chung `frontend/src/components/pilot-figure.tsx` (viewBox 220x220, tư thế `pose`: idle/wave/fly/read/gift/jump/cheer/run/surprised/sleep/sign/point, mặt `face`). Chuyển động ở `globals.css` (`.spf[data-pose]`). `PilotMascot` (loading-play.tsx) và `HomePilot` chỉ bọc hình này.
 - Tủ đồ `pilot-wear.tsx`: đồ cũ giữ nguyên, đồ Noel có `noel: true`; thêm ngăn `gloves`, `shoes`. Bộ đồ đã lưu thiếu ngăn thì `normalizeOutfit` lấy đồ gốc.
+
+## Quy chuẩn nút (27/11/2026)
+- Nút chính của một buổi ở MỌI trang (Tổng quan, Kế hoạch, lịch, Đánh giá năng lực, Kiểm tra kiến thức, Kết quả bài làm) lấy từ `LessonStatus.next` (lesson-status.ts): Vào học / Làm bài kiểm tra / Chọn ngày ôn / Vào ôn / Làm bài kiểm tra lại / Ôn câu sai (→ /final-prep) / Xem lại; kế hoạch khoá thì "Mở sau bài tổng hợp" không bấm được.
+- Link trang học chỉ ghép bằng `lessonHref(subject, session, mode, attemptId?)` (đường `/study-materials`). Nút phụ của một lượt làm: "Xem kết quả" (/quiz-results) và "Xem lại bài học" (`mode=revisit&attempt=<lượt>` → trang học hiện câu sai của đúng lượt đó).
