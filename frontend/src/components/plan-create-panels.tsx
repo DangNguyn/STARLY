@@ -20,7 +20,89 @@ export type OutlineChapter = {
   start_page?: number | null;
   end_page?: number | null;
   suggested_focus: boolean;
+  /* tổng phút học ước tính của chương (cùng nguồn với lịch) */
+  estimated_minutes?: number;
 };
+
+/* Thời gian cần học so với thời gian đã chọn (P5, 28/11/2026) */
+export type CapacityCheck = {
+  needMinutes: number;
+  capacityMinutes: number;
+  studyDays: number;
+  hours: number;
+  /* số giờ mỗi ngày đủ để học hết (làm tròn lên) */
+  suggestedHours: number;
+};
+
+const MAX_DAILY_HOURS = 6;
+/* 100 → "1 giờ 40 phút", 120 → "2 giờ", 45 → "45 phút" (làm tròn 5 phút) */
+const hoursText = (minutes: number) => {
+  const rounded = Math.max(5, Math.round(minutes / 5) * 5);
+  const hours = Math.floor(rounded / 60);
+  const rest = rounded % 60;
+  if (!hours) return tx("{0} phút", [rest]);
+  return rest ? tx("{0} giờ {1} phút", [hours, rest]) : tx("{0} giờ", [hours]);
+};
+
+/* Cảnh báo thiếu thời gian: vẫn cho tạo, nhưng nói rõ thiếu bao nhiêu và gợi ý cách sửa */
+export function CapacityWarning({
+  check,
+  compact = false,
+  onRaiseHours,
+  onPickDays,
+  onFocusMode,
+}: {
+  check: CapacityCheck;
+  compact?: boolean;
+  onRaiseHours?: (hours: number) => void;
+  onPickDays?: () => void;
+  onFocusMode?: () => void;
+}) {
+  const missing = check.needMinutes - check.capacityMinutes;
+  const extraPerDay = Math.ceil(missing / Math.max(1, check.studyDays));
+  const canRaise = check.suggestedHours <= MAX_DAILY_HOURS && check.suggestedHours > check.hours;
+  return (
+    <div role="alert" className="rounded-2xl border-2 border-[#f2b45a] bg-[#fff6e6] px-4 py-3 text-[13.5px] text-[#7a4a00]">
+      <p className="font-extrabold">
+        {tx("Không đủ thời gian: cần khoảng {0}, bạn có {1} (thiếu {2}).", [
+          hoursText(check.needMinutes),
+          hoursText(check.capacityMinutes),
+          hoursText(missing),
+        ])}
+      </p>
+      {!compact && (
+        <>
+          <p className="mt-1 leading-relaxed">
+            {tx("Nếu vẫn tạo, mỗi ngày sẽ học thêm khoảng {0} so với {1} giờ bạn chọn (phần dư được chia đều, không dồn vào ngày cuối).", [
+              hoursText(extraPerDay),
+              check.hours,
+            ])}
+          </p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {canRaise && onRaiseHours && (
+              <button type="button" onClick={() => onRaiseHours(check.suggestedHours)} className="sp-btn sp-btn-secondary px-3 py-1.5 text-[12.5px]">
+                {tx("Tăng lên {0} giờ/ngày", [check.suggestedHours])}
+              </button>
+            )}
+            {onPickDays && (
+              <button type="button" onClick={onPickDays} className="sp-btn sp-btn-secondary px-3 py-1.5 text-[12.5px]">
+                {tx("Chọn thêm ngày học")}
+              </button>
+            )}
+            {onFocusMode && (
+              <button type="button" onClick={onFocusMode} className="sp-btn sp-btn-secondary px-3 py-1.5 text-[12.5px]">
+                {tx("Chia theo trọng tâm")}
+              </button>
+            )}
+          </div>
+          {!canRaise && check.suggestedHours > MAX_DAILY_HOURS && (
+            <p className="mt-2 text-[12.5px]">{tx("Dù học {0} giờ/ngày vẫn chưa đủ: nên chọn thêm ngày hoặc chia theo trọng tâm.", [MAX_DAILY_HOURS])}</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 export type OutlineState =
   | { status: "idle" }
@@ -395,7 +477,15 @@ export function PlanPreviewDialog({
   dailyHours,
   outline,
   focus,
+  capacity,
+  onRaiseHours,
+  onPickDays,
+  onFocusMode,
 }: {
+  capacity?: CapacityCheck | null;
+  onRaiseHours?: (hours: number) => void;
+  onPickDays?: () => void;
+  onFocusMode?: () => void;
   open: boolean;
   onClose: () => void;
   onConfirm: () => void;
@@ -493,6 +583,12 @@ export function PlanPreviewDialog({
           ))}
         </div>
 
+        {capacity && (
+          <div className="mt-4">
+            <CapacityWarning check={capacity} onRaiseHours={onRaiseHours} onPickDays={onPickDays} onFocusMode={mode === "focus" ? undefined : onFocusMode} />
+          </div>
+        )}
+
         <div className="mt-5">
           <p className="text-[14.5px] font-bold text-[var(--sp-ink)]">
 
@@ -578,8 +674,7 @@ export function PlanPreviewDialog({
             className="sp-btn sp-btn-primary h-[46px] text-sm !bg-[var(--sp-pink)] disabled:opacity-60"
           >
             <Sparkle size={15} />
-
-            {tx("Tạo kế hoạch theo dự kiến")}
+            {capacity ? tx("Vẫn tạo kế hoạch") : tx("Tạo kế hoạch theo dự kiến")}
           </button>
         </div>
       </div>

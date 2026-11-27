@@ -22,6 +22,8 @@ import {
   ContentLanguagePicker,
   type ContentLanguage,
   PlanPreviewDialog,
+  type CapacityCheck,
+  CapacityWarning,
   type OutlineChapter,
   type OutlineState,
   type PlanMode,
@@ -1260,6 +1262,25 @@ export default function StudyPlansPage() {
       ? Math.max(1, Math.round(estimatedStudyDays * 0.04))
       : 0;
 
+  /* P5: thời gian cần học (phút ước tính của từng chương, trọng tâm ×1,25 / đọc lướt ×0,6 như backend)
+     so với thời gian có (ngày học × giờ mỗi ngày). Thiếu thì cảnh báo trước khi tạo. */
+  const capacityCheck = useMemo<CapacityCheck | null>(() => {
+    if (outline.status !== "done" || !outline.chapters.some((chapter) => chapter.estimated_minutes)) return null;
+    const studyDaysLeft = Math.max(0, estimatedStudyDays - reviewDayCount);
+    if (!studyDaysLeft) return null;
+    const focusing = planMode === "focus" && focusChapters.size > 0 && focusChapters.size < outline.chapters.length;
+    const needMinutes = Math.round(
+      outline.chapters.reduce(
+        (sum, chapter, index) => sum + (chapter.estimated_minutes || 0) * (focusing ? (focusChapters.has(index) ? 1.25 : 0.6) : 1),
+        0
+      )
+    );
+    const hours = Number(dailyHours) || 0;
+    const capacityMinutes = studyDaysLeft * hours * 60;
+    if (needMinutes <= capacityMinutes) return null;
+    return { needMinutes, capacityMinutes, studyDays: studyDaysLeft, hours, suggestedHours: Math.ceil(needMinutes / (studyDaysLeft * 60)) };
+  }, [outline, estimatedStudyDays, reviewDayCount, planMode, focusChapters, dailyHours]);
+
   const outlineStatus =
     outline.status === "done" ? (
       <span className="flex items-center gap-1 font-semibold text-emerald-700">
@@ -1539,6 +1560,11 @@ export default function StudyPlansPage() {
                 </li>
               ))}
             </ul>
+            {allReady && capacityCheck && (
+              <div className="mb-3">
+                <CapacityWarning check={capacityCheck} compact />
+              </div>
+            )}
             <button
               type="button"
               disabled={!allReady || isSubmitting}
@@ -1606,6 +1632,13 @@ export default function StudyPlansPage() {
         dailyHours={Number(dailyHours)}
         outline={outline}
         focus={focusChapters}
+        capacity={capacityCheck}
+        onRaiseHours={(hours) => setDailyHours(String(hours))}
+        onPickDays={() => {
+          setIsPreviewOpen(false);
+          setIsScheduleDialogOpen(true);
+        }}
+        onFocusMode={() => setPlanMode("focus")}
       />
 
       {/* Môn học đang ôn → bấm "Xem chi tiết" để mở lộ trình */}

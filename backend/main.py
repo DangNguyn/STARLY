@@ -3085,6 +3085,17 @@ def generate_exam_schedule(
             else:
                 focus_mode = focus_total > 0 and skim_total > 0
 
+        # P5 (28/11/2026): thiếu thời gian thì KHÔNG dồn phần dư vào ngày cuối.
+        # Nâng giới hạn mỗi ngày vừa đủ để chia đều nội dung qua mọi ngày đã chọn
+        # (cộng thêm một phần lớn nhất làm khoảng đệm), rồi trả cảnh báo để giao diện báo người học.
+        need_minutes = sum(item["minutes"] for item in ordered_assignments)
+        capacity_minutes = len(study_dates) * daily_minutes
+        tight = need_minutes > capacity_minutes
+        day_limit = daily_minutes
+        if tight and ordered_assignments:
+            largest_part = max(item["minutes"] for item in ordered_assignments)
+            day_limit = max(daily_minutes, -(-need_minutes // len(study_dates)) + largest_part)
+
         day_weights = [0.0 for _ in study_dates]
 
         session_lookup = {}
@@ -3107,8 +3118,10 @@ def generate_exam_schedule(
             if chunk_id in assigned_chunk_ids:
                 continue
 
+            # Sang chương mới thì sang ngày mới (khi thiếu thời gian thì không, để khỏi phí chỗ trống)
             if (
-                last_chapter_key is not None
+                not tight
+                and last_chapter_key is not None
                 and chapter_key != last_chapter_key
                 and day_assignment_counts[current_day_index] > 0
                 and current_day_index + 1 < len(study_dates)
@@ -3136,11 +3149,12 @@ def generate_exam_schedule(
                 ):
                     current_day_index += 1
             else:
+                # Chia đều: tính cả các phần đã xếp vào ngày đang xét
+                # (trước đây bỏ sót nên ngày đầu ít, ngày cuối dồn nhiều)
+                parts_left = remaining_assignments + day_assignment_counts[current_day_index]
                 target_assignments = max(
                     1,
-                    (
-                        remaining_assignments + remaining_days - 1
-                    ) // remaining_days
+                    (parts_left + remaining_days - 1) // remaining_days
                 )
 
                 if (
@@ -3154,22 +3168,21 @@ def generate_exam_schedule(
             # Chuyển ngày khi ngày hiện tại không còn đủ thời lượng.
             while (
                 current_day_index < len(study_dates)
-                and day_loads[current_day_index] + chunk_minutes > daily_minutes
+                and day_loads[current_day_index] + chunk_minutes > day_limit
             ):
                 if current_day_index + 1 < len(study_dates):
                     current_day_index += 1
                     continue
 
-                # Không bỏ toàn bộ kế hoạch khi tài liệu dài hơn
-                # tổng sức chứa trước ngày thi. Tạo thêm một slot học
-                # trong ngày cuối để vẫn lưu đủ nội dung tài liệu.
+                # Dự phòng hiếm gặp (đã nâng day_limit nên gần như không xảy ra):
+                # vẫn lưu đủ nội dung ở ngày cuối, tách buổi riêng, KHÔNG đặt lại
+                # bộ đếm để phần kiểm tra và cảnh báo thấy đúng số phút thật.
                 last_date_key = study_dates[-1].isoformat()
                 overflow_slots[last_date_key] = (
                     overflow_slots.get(last_date_key, 0) + 1
                 )
                 current_day_index = len(study_dates) - 1
-                day_loads[current_day_index] = 0
-                day_assignment_counts[current_day_index] = 0
+                tight = True
                 break
 
             study_date = study_dates[current_day_index]
@@ -3228,7 +3241,7 @@ def generate_exam_schedule(
                     detail="Phát hiện buổi học không có nội dung."
                 )
 
-            if session["duration_minutes"] > daily_minutes:
+            if session["duration_minutes"] > day_limit:
                 raise HTTPException(
                     status_code=400,
                     detail="Thời lượng buổi học vượt giới hạn mỗi ngày."
@@ -3240,13 +3253,29 @@ def generate_exam_schedule(
                 detail="Phân bổ nội dung chưa đầy đủ."
             )
 
-        # Kiểm tra tổng thời lượng từng ngày
-        for day_index, total_minutes in enumerate(day_loads):
-            if total_minutes > daily_minutes:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Tổng thời lượng trong ngày vượt giới hạn."
-                )
+        # Kiểm tra tổng thời lượng từng ngày (tính lại từ các buổi thật, không tin bộ đếm)
+        minutes_by_date: dict[str, int] = {}
+        for session in session_records:
+            key = session["scheduled_start"][:10]
+            minutes_by_date[key] = minutes_by_date.get(key, 0) + session["duration_minutes"]
+        busiest_day = max(minutes_by_date.values(), default=0)
+        if not tight and busiest_day > daily_minutes:
+            raise HTTPException(
+                status_code=400,
+                detail="Tổng thời lượng trong ngày vượt giới hạn."
+            )
+        capacity_warning = (
+            {
+                "need_minutes": need_minutes,
+                "capacity_minutes": capacity_minutes,
+                "daily_minutes": daily_minutes,
+                "study_days": len(study_dates),
+                "busiest_day_minutes": busiest_day,
+                "extra_minutes_per_day": max(0, -(-(need_minutes - capacity_minutes) // len(study_dates))),
+            }
+            if tight
+            else None
+        )
 
         # 10. Lưu lịch học vào Supabase
         for i in range(0, len(session_records), 100):
@@ -3261,6 +3290,8 @@ def generate_exam_schedule(
             "message": "Tạo lịch học AI thành công!",
             "exam_plan_id": str(exam_plan_id),
             "plan_mode": "focus" if focus_mode else "chapter",
+            # Thiếu thời gian: lịch vẫn tạo, chia đều phần dư; giao diện báo người học
+            "capacity_warning": capacity_warning,
             "review_dates": [item.isoformat() for item in review_dates],
             "total_available_study_days": len(study_dates),
             "total_study_days": len({
@@ -3273,7 +3304,7 @@ def generate_exam_schedule(
             "daily_loads": [
                 {
                     "date": study_dates[index].isoformat(),
-                    "minutes": day_loads[index],
+                    "minutes": minutes_by_date.get(study_dates[index].isoformat(), 0),
                     "capacity_minutes": daily_minutes
                 }
                 for index in range(len(study_dates))

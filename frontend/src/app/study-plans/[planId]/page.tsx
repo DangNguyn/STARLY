@@ -759,6 +759,17 @@ export default function StudyPlanDetailPage() {
     ? tx("{0} giờ/ngày", [dailyHours])
     : tx("{0} phút/ngày", [plan.daily_available_minutes]);
 
+  /* P5: lịch tạo khi thiếu thời gian có ngày học vượt số giờ đã chọn → nhắc người học */
+  const overloadByDay = new Map<string, number>();
+  for (const insight of insights) {
+    if (insight.session.status === "completed" || insight.dateKey < todayKey) continue;
+    overloadByDay.set(insight.dateKey, (overloadByDay.get(insight.dateKey) || 0) + (insight.session.duration_minutes || 0));
+  }
+  const overloadedDays = [...overloadByDay.values()].filter((minutes) => minutes > plan.daily_available_minutes + 5);
+  const overloadExtra = overloadedDays.length
+    ? Math.round(overloadedDays.reduce((sum, minutes) => sum + minutes - plan.daily_available_minutes, 0) / overloadedDays.length)
+    : 0;
+
   const learningTotalMinutes = todayPlan.learningSessions.reduce(
     (sum, insight) => sum + (insight.session.duration_minutes || 0),
     0
@@ -982,6 +993,16 @@ export default function StudyPlanDetailPage() {
           </BannerStat>
         </div>
       </section>
+
+      {overloadedDays.length > 0 && (
+        <p role="alert" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border-2 border-[#f2b45a] bg-[#fff6e6] px-4 py-3 text-[13.5px] text-[#7a4a00]">
+          <IconAlert size={16} className="shrink-0" />
+          <b>
+            {tx("Lịch đang vượt khoảng {0} phút/ngày so với {1} bạn chọn ({2} ngày).", [overloadExtra, dailyLabel, overloadedDays.length])}
+          </b>
+          <span>{tx("Thời gian còn lại không đủ nên phần dư được chia đều cho các ngày học.")}</span>
+        </p>
+      )}
 
       {/* ===== Hôm nay + Sắp tới ===== */}
       <div className="grid grid-cols-1 gap-7 lg:grid-cols-[minmax(0,1fr)_360px]">

@@ -598,6 +598,8 @@ def summarize_outline_chapters(outline):
                 "lesson_count": 0,
                 "chunk_count": 0,
                 "difficulty_sum": 0,
+                # Tổng phút học ước tính (cùng nguồn với lịch: estimated_minutes của từng bài, thiếu thì 30)
+                "estimated_minutes": 0,
                 "start_chunk": min(indices),
                 "end_chunk": max(indices),
             })
@@ -605,6 +607,7 @@ def summarize_outline_chapters(outline):
         current["lesson_count"] += 1
         current["chunk_count"] += len(indices)
         current["difficulty_sum"] += max(1, min(5, _to_int(item.get("difficulty_level"), 3)))
+        current["estimated_minutes"] += max(5, _to_int(item.get("estimated_minutes"), 30) or 30)
         current["start_chunk"] = min(current["start_chunk"], min(indices))
         current["end_chunk"] = max(current["end_chunk"], max(indices))
 

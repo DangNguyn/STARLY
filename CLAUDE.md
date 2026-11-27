@@ -69,7 +69,7 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 
 ## Việc còn lại theo bộ prompt
 
-Đã xong P1 (buổi hoàn thành gắn với quiz) và phần lịch/ôn lại. Còn: P8 đăng nhập đa người dùng → P2 Email A nhắc 19h (gồm buổi ôn có `review_date` hôm nay chưa xong) → P3 Email B (bỏ qua phần yếu đã có ngày ôn sắp tới) → P4 gom ngưỡng → P5 cảnh báo thiếu thời gian → P6 trích nguồn → P7 ẩn flashcards/mindmap/Pro → P9 kiểm tra toàn luồng.
+Đã xong P1 (buổi hoàn thành gắn với quiz) và phần lịch/ôn lại. Còn: P8 đăng nhập đa người dùng → P2 Email A nhắc 19h (gồm buổi ôn có `review_date` hôm nay chưa xong) → P3 Email B (bỏ qua phần yếu đã có ngày ôn sắp tới) → P4 gom ngưỡng → ~~P5 cảnh báo thiếu thời gian~~ (xong 28/11) → P6 trích nguồn → P7 ẩn flashcards/mindmap/Pro → P9 kiểm tra toàn luồng.
 
 
 ## Mỗi tài khoản một bộ dữ liệu (11/2026)
@@ -110,3 +110,7 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 ## Mindmap kiến thức (28/11/2026)
 - `backend/mindmaps.py` bản 2 (`MINDMAP_VERSION`): cây `tree` nhiều tầng đề mục → mục → ý (`star` = trọng tâm), `links` trỏ theo chỉ số đường dẫn trong cây; bỏ số đề mục bằng `_clean_title`. AI lỗi thì `_fallback_tree` dựng từ `topics.hierarchy` + `content_sections`. `scope="subject"` ghép mindmap đã lưu của từng chương (môn → chương → …). Gói miễn phí nhận `skeleton` (không gọi AI). Bản lưu cũ (không có version 2) tự tạo lại một lần.
 - `frontend/src/components/chapter-mindmap.tsx`: vẽ SVG (dải thon, ý liên quan đi vòng ngoài), zoom chụm 2 ngón/Ctrl+cuộn, kéo, toàn màn hình, thu gọn mục; >10 ý thì mở đầu ở dạng gọn.
+
+## Thiếu thời gian khi tạo kế hoạch (P5, 28/11/2026)
+- `generate_exam_schedule`: cần học > ngày học × giờ/ngày thì nâng giới hạn mỗi ngày vừa đủ để CHIA ĐỀU (không dồn ngày cuối, không ngắt ngày theo chương), trả `capacity_warning` {need_minutes, capacity_minutes, extra_minutes_per_day, busiest_day_minutes}. Chia đều tính cả phần đã xếp trong ngày đang xét. Test: `test_schedule_capacity.py`.
+- Bước nhận diện chương trả `estimated_minutes` mỗi chương; trang tạo kế hoạch so với thời gian có → `CapacityWarning` (gọn cạnh nút, đủ trong hộp xem trước: tăng giờ / chọn thêm ngày / chia theo trọng tâm, nút "Vẫn tạo kế hoạch"). Trang kế hoạch nhắc khi ngày học còn lại vượt giờ đã chọn.
