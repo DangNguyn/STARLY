@@ -159,12 +159,12 @@ const WAIT_SAYS = [
   tx("Mạng hơi chậm, để mình chạy nhanh hơn chút…"),
   tx("Chơi một ván đi, xong là mình gọi liền!"),
 ];
-const SWITCH_AFTER_MS = 3000;
+const SWITCH_AFTER_MS = 5000;
 const SMART_EXPECTED_S = 12;
 
 /*
- * 3 giây đầu: màn chờ ngắn (Pilot nhỏ + câu chữ của trang).
- * Quá 3 giây: thẻ nở ra, Pilot nhảy vào khung game "Pilot chạy deadline".
+ * 5 giây đầu: màn chờ ngắn (Pilot nhỏ + câu chữ của trang).
+ * Quá 5 giây: thẻ nở ra, Pilot nhảy vào khung game "Pilot chạy deadline".
  * Tải xong: chưa chơi thì tự vào trang; đang chơi thì dừng game, chờ người dùng bấm.
  * Trang hiển thị: if (loading || hold) return <SmartLoading done={!loading} onHoldChange={setHold} … />
  */
