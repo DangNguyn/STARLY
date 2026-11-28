@@ -35,7 +35,7 @@ import WrongRetryPanel from "@/components/wrong-retry-panel";
 import LessonPeek, { type LessonPeekRequest } from "@/components/lesson-peek";
 import { wrongItems } from "@/components/wrong-answer-cards";
 import { matchLesson, type LessonSection } from "@/lib/lesson-match";
-import ChapterMindmap from "@/components/chapter-mindmap";
+import ChapterMindmap, { type ChapterProgress } from "@/components/chapter-mindmap";
 import { LoadingPlay } from "@/components/loading-play";
 
 /* Các bước hiện ở màn chờ tải tài liệu (tiến độ ước lượng theo thời gian) */
@@ -916,16 +916,26 @@ function MaterialReader({
     );
   }, [mode, day, chunksByMaterial]);
 
-  /* Các chương của môn, theo thứ tự học → mỗi chương một mindmap ở buổi Tổng ôn */
-  const chapters = useMemo(() => {
-    const list: string[] = [];
+  /* Các chương của môn theo thứ tự học, kèm tiến độ → một khung mindmap có thanh chọn ở buổi Tổng ôn */
+  const mindmapChapters = useMemo(() => {
+    const names: string[] = [];
+    const finished: boolean[] = [];
     for (const item of days) {
       for (const part of item.parts) {
         const chapter = getChapterRoot(part.topic);
-        if (chapter && !list.includes(chapter)) list.push(chapter);
+        if (!chapter) continue;
+        let index = names.indexOf(chapter);
+        if (index < 0) {
+          index = names.push(chapter) - 1;
+          finished.push(true);
+        }
+        if (part.session.status !== "completed") finished[index] = false;
       }
     }
-    return list;
+    // Chương chưa xong đầu tiên là chương đang học; xong hết thì mở "Cả môn"
+    const current = finished.indexOf(false);
+    const progress: ChapterProgress[] = finished.map((done, index) => (done ? "done" : index === current ? "now" : "todo"));
+    return { names, progress, initial: current < 0 ? -1 : current };
   }, [days]);
 
   const openTopicDay = (topicId: string) => {
@@ -1400,10 +1410,16 @@ function MaterialReader({
               {tx("Buổi Tổng ôn mở khi bạn học xong")} {days.length}  {tx("ngày (đã xong")} {doneDays}/{days.length}{tx("). Đang mở sẵn để xem thử.")}
             </p>
           )}
-          {plan &&
-            chapters.map((chapter) => (
-              <ChapterMindmap key={`${plan.id}-${chapter}`} planId={plan.id} chapter={chapter} onOpenTopic={openTopicDay} />
-            ))}
+          {plan && mindmapChapters.names.length > 0 && (
+            <ChapterMindmap
+              key={plan.id}
+              planId={plan.id}
+              chapters={mindmapChapters.names}
+              progress={mindmapChapters.progress}
+              initial={mindmapChapters.initial}
+              onOpenTopic={openTopicDay}
+            />
+          )}
         </div>
       ) : (
       /* Khung học: nội dung (trái) + câu hỏi ôn nhanh (phải) */

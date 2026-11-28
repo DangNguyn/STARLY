@@ -2,7 +2,7 @@
 
 import { tx } from "@/lib/i18n";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { IconLock, Sparkle } from "@/components/icons";
+import { IconChevronLeft, IconChevronRight, IconLock, Sparkle } from "@/components/icons";
 
 /*
  * Mindmap kiến thức (gói Pro), bản 28/11/2026 theo demo đã duyệt:
@@ -28,10 +28,10 @@ type State = { status: "loading" } | { status: "error"; message: string } | { st
 type Scope = "chapter" | "subject";
 
 const CHAPTER_PREFIX = /^\s*(?:chương|chapter|unit|phần|part)\s*([0-9]+|[ivxlc]+)\s*[:.\-–—]?\s*/i;
-function chapterParts(chapter: string) {
+function chapterParts(chapter: string, index = 0) {
   const match = chapter.match(CHAPTER_PREFIX);
   return {
-    label: match ? tx("Chương {0}", [match[1].toUpperCase()]) : tx("Chương"),
+    label: tx("Chương {0}", [match ? match[1].toUpperCase() : index + 1]),
     title: chapter.replace(CHAPTER_PREFIX, "").trim() || chapter,
   };
 }
@@ -805,21 +805,44 @@ function MapNode({
 
 /* ================= Thẻ mindmap (chương hoặc cả môn) ================= */
 
+export type ChapterProgress = "done" | "now" | "todo";
+const PROGRESS_DOT: Record<ChapterProgress, string> = {
+  done: "bg-emerald-500",
+  now: "bg-[var(--sp-pink)]",
+  todo: "bg-[var(--sp-line)]",
+};
+
+/*
+ * Một khung duy nhất cho cả môn (demo duyệt 28/11/2026): thanh chọn "Cả môn" + từng chương theo thứ tự học,
+ * chỉ tải mindmap của lựa chọn hiện tại (không gọi AI cho mọi chương cùng lúc). Môn 1 chương thì ẩn thanh chọn.
+ */
 export default function ChapterMindmap({
   planId,
-  chapter,
+  chapters,
+  progress = [],
+  initial = 0,
   onOpenTopic,
 }: {
   planId: string;
-  chapter: string;
+  /* Các chương theo thứ tự học */
+  chapters: string[];
+  /* Tiến độ từng chương (cùng thứ tự), để vẽ chấm màu trên thanh chọn */
+  progress?: ChapterProgress[];
+  /* Lựa chọn lúc mở: chỉ số chương, hoặc -1 = cả môn */
+  initial?: number;
   onOpenTopic?: (topicId: string) => void;
 }) {
   const [state, setState] = useState<State>({ status: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
-  const [scope, setScope] = useState<Scope>("chapter");
-  const { label, title } = chapterParts(chapter);
+  const multi = chapters.length > 1;
+  const [selected, setSelected] = useState(() => Math.max(multi ? -1 : 0, Math.min(initial, chapters.length - 1)));
+  const scope: Scope = selected < 0 ? "subject" : "chapter";
+  const chapter = chapters[Math.max(0, selected)] || "";
+  const { label, title } = chapterParts(chapter, Math.max(0, selected));
+  const chipsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!chapter) return;
     let cancelled = false;
     fetch(`${API_URL}/api/exam-plans/${planId}/chapter-mindmap`, {
       method: "POST",
@@ -839,22 +862,38 @@ export default function ChapterMindmap({
     };
   }, [planId, chapter, scope, reloadKey]);
 
+  // Đưa nút đang chọn vào giữa thanh (chỉ cuộn thanh, không cuộn cả trang)
+  useEffect(() => {
+    const box = chipsRef.current;
+    const chip = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!box || !chip) return;
+    box.scrollTo({ left: chip.offsetLeft - box.offsetLeft - (box.clientWidth - chip.offsetWidth) / 2, behavior: "smooth" });
+  }, [selected]);
+
+  const choose = (index: number) => {
+    if (index === selected || index < -1 || index >= chapters.length) return;
+    setState({ status: "loading" });
+    setSelected(index);
+  };
   const reload = () => {
     setState({ status: "loading" });
     setReloadKey((value) => value + 1);
   };
-  const chapterCount = state.status === "ready" ? state.response.chapters?.length || 1 : 1;
   const response = state.status === "ready" ? state.response : null;
   const mapData: MapData | null = response?.data
     ? { central: response.data.central, tag: scope === "chapter" ? label : null, tree: response.data.tree || [], links: response.data.links || [] }
     : null;
+  const shortName = (name: string) => {
+    const text = chapterParts(name).title;
+    return text.length > 22 ? `${text.slice(0, 21)}…` : text;
+  };
 
   return (
     <section
-      id={`mindmap-${planId}-${encodeURIComponent(chapter)}`}
+      id={`mindmap-${planId}`}
       className="mt-6 scroll-mt-6 rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white p-4 shadow-[5px_5px_0_var(--sp-peri)] sm:p-6"
     >
-      <div className="mb-3 flex flex-wrap items-center gap-3">
+      <div className="mb-3 flex items-center gap-3">
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] text-[22px] shadow-[2px_2px_0_var(--sp-purple-deep)]">
           🧠
         </span>
@@ -863,34 +902,82 @@ export default function ChapterMindmap({
             {scope === "subject" ? tx("Tổng kết cả môn") : tx("Tổng kết {0}", [label.toLowerCase()])}
           </p>
           <h3 className="flex items-center gap-2 text-[22px] text-[var(--sp-ink)]">
-            Mindmap: {scope === "subject" ? mapData?.central || "" : title}
-            <Sparkle size={16} className="sp-twinkle text-[var(--sp-yellow)]" />
+            Mindmap: {scope === "subject" ? mapData?.central || response?.skeleton?.central || "" : title}
+            <Sparkle size={16} className="sp-twinkle shrink-0 text-[var(--sp-yellow)]" />
           </h3>
         </div>
-        {chapterCount > 1 && (
-          <div className="flex rounded-full border-2 border-[var(--sp-line)] bg-white p-[3px]" role="group" aria-label={tx("Phạm vi mindmap")}>
-            {(["chapter", "subject"] as Scope[]).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={scope === value}
-                onClick={() => {
-                  if (scope === value) return;
-                  setState({ status: "loading" });
-                  setScope(value);
-                }}
-                className={`rounded-full px-3 py-1.5 text-[13px] font-bold ${scope === value ? "bg-[var(--sp-purple-deep)] text-white" : "text-[var(--sp-muted)]"}`}
-              >
-                {value === "chapter" ? tx("Chương này") : tx("Cả môn")}
-              </button>
-            ))}
-          </div>
-        )}
-        <span className="sp-chip flex items-center gap-1 border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] text-[var(--sp-purple-deep)]">
+        <span className="sp-chip flex shrink-0 items-center gap-1 border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] text-[var(--sp-purple-deep)]">
           <Sparkle size={11} />
           Pro
         </span>
       </div>
+
+      {multi && (
+        <div className="mb-4 flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => choose(selected - 1)}
+            disabled={selected < 0}
+            aria-label={tx("Chương trước")}
+            className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-[var(--sp-line)] bg-white text-[var(--sp-purple-deep)] disabled:opacity-35 sm:flex"
+          >
+            <IconChevronLeft size={16} />
+          </button>
+          <div
+            ref={chipsRef}
+            role="group"
+            aria-label={tx("Phạm vi mindmap")}
+            className="flex min-w-0 flex-1 gap-2 overflow-x-auto px-0.5 pb-1.5 pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            <button
+              type="button"
+              aria-pressed={selected < 0}
+              onClick={() => choose(-1)}
+              className={`flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border-2 px-3.5 text-[13.5px] font-bold ${
+                selected < 0
+                  ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white shadow-[2px_2px_0_var(--sp-peri)]"
+                  : "border-dashed border-[var(--sp-peri)] bg-white text-[var(--sp-peri)] hover:bg-[var(--sp-lav)]"
+              }`}
+            >
+              <Sparkle size={12} />
+              {tx("Cả môn")}
+            </button>
+            {chapters.map((name, index) => {
+              const active = index === selected;
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  aria-pressed={active}
+                  title={name}
+                  onClick={() => choose(index)}
+                  className={`flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border-2 px-3.5 text-[13.5px] ${
+                    active
+                      ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white shadow-[2px_2px_0_var(--sp-peri)]"
+                      : "border-[var(--sp-line)] bg-white text-[var(--sp-text-2)] hover:border-[var(--sp-lav-line)] hover:bg-[var(--sp-lav)]"
+                  }`}
+                >
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${PROGRESS_DOT[progress[index] || "todo"]}`} />
+                  <b className={active ? "text-white" : "text-[var(--sp-ink)]"}>{chapterParts(name, index).label}</b>
+                  <span>· {shortName(name)}</span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => choose(selected + 1)}
+            disabled={selected >= chapters.length - 1}
+            aria-label={tx("Chương sau")}
+            className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-[var(--sp-line)] bg-white text-[var(--sp-purple-deep)] disabled:opacity-35 sm:flex"
+          >
+            <IconChevronRight size={16} />
+          </button>
+          <span className="hidden w-[64px] shrink-0 text-right text-[13px] text-[var(--sp-muted)] sm:block">
+            {selected < 0 ? tx("Cả môn") : `${selected + 1} / ${chapters.length}`}
+          </span>
+        </div>
+      )}
 
       {state.status === "loading" && (
         <div className="rounded-2xl bg-[var(--sp-surface-2)] px-5 py-10 text-center text-sm text-[var(--sp-muted)]">
@@ -922,7 +1009,7 @@ export default function ChapterMindmap({
             onUnlocked={reload}
           />
         ) : (
-          <MindmapCanvas key={scope} data={mapData} onOpenTopic={onOpenTopic} />
+          <MindmapCanvas key={`${scope}-${chapter}`} data={mapData} onOpenTopic={onOpenTopic} />
         ))}
     </section>
   );

@@ -110,7 +110,7 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 
 ## Mindmap kiến thức (28/11/2026)
 - `backend/mindmaps.py` bản 2 (`MINDMAP_VERSION`): cây `tree` nhiều tầng đề mục → mục → ý (`star` = trọng tâm), `links` trỏ theo chỉ số đường dẫn trong cây; bỏ số đề mục bằng `_clean_title`. AI lỗi thì `_fallback_tree` dựng từ `topics.hierarchy` + `content_sections`. `scope="subject"` ghép mindmap đã lưu của từng chương (môn → chương → …), chương xếp theo buổi học sớm nhất (`test_mindmap_chapters.py`). Gói miễn phí nhận `skeleton` (không gọi AI). Bản lưu cũ (không có version 2) tự tạo lại một lần.
-- `frontend/src/components/chapter-mindmap.tsx`: vẽ SVG (dải thon, ý liên quan đi vòng ngoài), zoom chụm 2 ngón/Ctrl+cuộn, kéo, toàn màn hình, thu gọn mục; >10 ý thì mở đầu ở dạng gọn.
+- `frontend/src/components/chapter-mindmap.tsx`: vẽ SVG (dải thon, ý liên quan đi vòng ngoài), zoom chụm 2 ngón/Ctrl+cuộn, kéo, toàn màn hình, thu gọn mục; >10 ý thì mở đầu ở dạng gọn. Buổi Tổng ôn chỉ có MỘT khung: thanh chọn "Cả môn" + từng chương theo thứ tự học (chấm tiến độ), chỉ tải lựa chọn hiện tại, mở sẵn chương đang học (xong hết thì Cả môn); môn 1 chương ẩn thanh chọn.
 
 ## Thiếu thời gian khi tạo kế hoạch (P5, 28/11/2026)
 - `generate_exam_schedule`: cần học > ngày học × giờ/ngày thì nâng giới hạn mỗi ngày vừa đủ để CHIA ĐỀU (không dồn ngày cuối, không ngắt ngày theo chương), trả `capacity_warning` {need_minutes, capacity_minutes, extra_minutes_per_day, busiest_day_minutes}. Chia đều tính cả phần đã xếp trong ngày đang xét. Sang chương mới chỉ tách ngày khi số ngày còn lại đủ cho mọi chương còn lại (nhiều chương hơn ngày thì chia đều, không dồn ngày cuối). Test: `test_schedule_capacity.py`.
