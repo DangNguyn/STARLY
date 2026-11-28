@@ -968,13 +968,29 @@ function MaterialReader({
     day?.parts.find((part) => getChapterRoot(part.topic) === mindmapChapters.names[chapterSel])?.session.id ||
     null;
   const chapterRowRef = useRef<HTMLDivElement>(null);
-  // Nút chương đang chọn luôn trong tầm nhìn (chỉ cuộn ngang hàng Chương, không cuộn trang)
+  // Nút chương đang chọn luôn trong tầm nhìn (chỉ cuộn ngang hàng Chương, không cuộn trang).
+  // Lúc mở trang, khung đọc còn ẩn khi đang tải (bề rộng 0) nên canh lại khi hàng hiện ra / đổi bề rộng.
   useEffect(() => {
     const box = chapterRowRef.current;
-    const chip = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (!box || !chip) return;
-    box.scrollTo({ left: chip.offsetLeft - box.offsetLeft - (box.clientWidth - chip.offsetWidth) / 2, behavior: "smooth" });
-  }, [chapterSel]);
+    if (!box) return;
+    const center = (smooth: boolean) => {
+      const chip = box.querySelector<HTMLElement>('[aria-pressed="true"]');
+      if (!chip || box.clientWidth === 0) return;
+      box.scrollTo({
+        left: chip.offsetLeft - box.offsetLeft - (box.clientWidth - chip.offsetWidth) / 2,
+        behavior: smooth ? "smooth" : "auto",
+      });
+    };
+    center(true);
+    let width = box.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (box.clientWidth === width) return;
+      width = box.clientWidth;
+      center(false);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [chapterSel, byChapter]);
   const openLesson = (dayIndex: number, sessionId: string) => {
     setPickedSession(sessionId);
     selectDay(dayIndex);
