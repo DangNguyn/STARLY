@@ -746,7 +746,10 @@ function WeakAreasPageContent() {
 
   /* Tiếp tục luyện tập → Tài liệu học tập của môn này, mở đúng bài tiếp theo */
   // Kế hoạch đang khoá chờ bài tổng hợp: nút chính đưa về buổi cần ôn (L4)
-  const lockedLesson = lessons.find((lesson) => lesson.status?.next.kind === "final");
+  // Nhiều buổi cùng chờ thì chọn như danh sách ưu tiên (điểm thấp nhất, rồi buổi sớm hơn) để khớp "1 · Ôn lại"
+  const lockedLesson = lessons
+    .filter((lesson) => lesson.status?.next.kind === "final")
+    .sort((a, b) => (a.current ?? 101) - (b.current ?? 101) || a.order - b.order)[0];
   const learnHref = `/study-materials?subject=${encodeURIComponent(subject.id)}${
     analysis.nextLesson ? `&session=${encodeURIComponent(analysis.nextLesson.id)}` : ""
   }`;
