@@ -20,6 +20,9 @@ export type OutlineChapter = {
   start_page?: number | null;
   end_page?: number | null;
   suggested_focus: boolean;
+  /* môn nhiều file: chương thuộc file nào (thứ tự file = thứ tự học) */
+  file_index?: number;
+  file_name?: string;
   /* tổng phút học ước tính của chương (cùng nguồn với lịch) */
   estimated_minutes?: number;
 };
@@ -120,9 +123,16 @@ export const REVIEW_SHARE = 4;
 /* ---------- Tiện ích ---------- */
 
 /** "Chương 2: Cung và cầu" → { code: "C2", title: "Cung và cầu" } */
-export function chapterLabel(name: string, index: number) {
-  const match = name.match(/^\s*(?:chương|chapter|unit|phần|part|bài)\s*([0-9]+|[IVXLC]+)\b/i);
-  const code = `C${match ? match[1] : index + 1}`;
+const CHAPTER_NUMBER = /^\s*(?:chương|chapter|unit|phần|part|bài)\s*([0-9]+|[IVXLC]+)\b/i;
+
+/* Tài liệu đã có chương đánh số thật thì chương không số hiện "•" (đánh theo vị trí sẽ trùng mã, vd. 2 chương "C3") */
+export function hasNumberedChapters(chapters: { name: string }[]) {
+  return chapters.some((chapter) => CHAPTER_NUMBER.test(chapter.name));
+}
+
+export function chapterLabel(name: string, index: number, numbered = false) {
+  const match = name.match(CHAPTER_NUMBER);
+  const code = match ? `C${match[1]}` : numbered ? "•" : `C${index + 1}`;
   const rest = match ? name.slice(match[0].length).replace(/^[\s:.\-–—]+/, "") : name;
   const title = stripOutlineNumbers(rest).trim() || stripOutlineNumbers(name).trim() || name;
   return { code, title };
@@ -381,6 +391,7 @@ export function FocusChapterChips({
   onRetry: () => void;
   hasFile: boolean;
 }) {
+  const numbered = outline.status === "done" && hasNumberedChapters(outline.chapters);
   return (
     <div className="sp-task-expand rounded-2xl border border-[var(--sp-line)] bg-[var(--sp-surface-2)] p-4">
       <p className="flex flex-wrap items-center gap-x-2 text-sm font-bold text-[var(--sp-ink)]">
@@ -395,9 +406,18 @@ export function FocusChapterChips({
 
       {outline.status === "done" ? (
         <>
-          <div className="mt-3 flex flex-wrap gap-2">
+          {/* Môn nhiều file: chương nhóm theo từng file */}
+          {Array.from(new Set(outline.chapters.map((chapter) => chapter.file_index ?? 0))).map((fileIndex, _, fileIndexes) => (
+          <div key={fileIndex}>
+          {fileIndexes.length > 1 && (
+            <p className="mt-3 truncate text-[12px] font-bold text-[var(--sp-muted)]">
+              {tx("File {0} · {1}", [fileIndex + 1, outline.chapters.find((chapter) => (chapter.file_index ?? 0) === fileIndex)?.file_name || ""])}
+            </p>
+          )}
+          <div className="mt-2 flex flex-wrap gap-2">
             {outline.chapters.map((chapter, index) => {
-              const { code, title } = chapterLabel(chapter.name, index);
+              if ((chapter.file_index ?? 0) !== fileIndex) return null;
+              const { code, title } = chapterLabel(chapter.name, index, numbered);
               const active = focus.has(index);
               return (
                 <button
@@ -419,6 +439,8 @@ export function FocusChapterChips({
               );
             })}
           </div>
+          </div>
+          ))}
           {focus.size === 0 && (
             <p className="mt-2 text-xs font-semibold text-[var(--sp-pink-dark)]">{tx("Chọn ít nhất 1 chương trọng tâm.")}</p>
           )}
@@ -520,6 +542,7 @@ export function PlanPreviewDialog({
   if (!open) return null;
 
   const chapters = outline.status === "done" ? outline.chapters : [];
+  const numbered = hasNumberedChapters(chapters);
   const effectiveFocus = mode === "focus" ? focus : new Set<number>();
   const isFocus = mode === "focus" && focus.size > 0 && focus.size < chapters.length;
   const { shares, review } = chapterShares(chapters, mode, effectiveFocus, reviewDayCount > 0);
@@ -604,7 +627,7 @@ export function PlanPreviewDialog({
           ) : (
             <ul className="mt-2 space-y-2">
               {chapters.map((chapter, index) => {
-                const { code, title } = chapterLabel(chapter.name, index);
+                const { code, title } = chapterLabel(chapter.name, index, numbered);
                 const focused = isFocus && focus.has(index);
                 const share = shares[index] || 0;
                 return (

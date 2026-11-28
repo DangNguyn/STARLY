@@ -14,7 +14,7 @@ import { useAuth } from "@/components/auth-provider";
 import { getMainTopicTitle } from "@/lib/content-titles";
 import StudyDayPicker from "@/components/study-day-picker";
 import PlanOverviewCards from "@/components/plan-overview-cards";
-import MaterialDropzone from "@/components/material-dropzone";
+import MaterialDropzone, { fileKey } from "@/components/material-dropzone";
 import {
   CreatePlanHero,
   FocusChapterChips,
@@ -265,7 +265,8 @@ export default function StudyPlansPage() {
   const [isScheduleTableExpanded, setIsScheduleTableExpanded] =
     useState(true);
   const [isScheduleConfirmed, setIsScheduleConfirmed] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  // Tài liệu của môn: thứ tự trong danh sách = thứ tự học
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [fileInputKey, setFileInputKey] = useState(0);
 
   // Cách chia kế hoạch + AI nhận diện chương ngay khi chọn tài liệu
@@ -275,9 +276,9 @@ export default function StudyPlansPage() {
   const [contentLanguage, setContentLanguage] = useState<ContentLanguage>(
     user?.user_metadata?.sp_content_language === "en" ? "en" : "vi",
   );
-  const [outline, setOutline] = useState<OutlineState>({ status: "idle" });
-  const [focusChapters, setFocusChapters] = useState<Set<number>>(new Set());
-  const outlineRequestRef = useRef(0);
+  // Kết quả AI nhận diện chương của từng file (khoá = fileKey) + chương trọng tâm theo id "file#chương"
+  const [fileOutlines, setFileOutlines] = useState<Record<string, { state: OutlineState; pages: number | null }>>({});
+  const [focusIds, setFocusIds] = useState<Set<string>>(new Set());
 
   const [message, setMessage] = useState("");
   const [feedbackType, setFeedbackType] =
@@ -453,17 +454,10 @@ export default function StudyPlansPage() {
     }
   };
 
-  // Kiểm tra tài liệu trước khi tải lên.
-  const loadOutline = useCallback(async (file: File | null) => {
-    const requestId = ++outlineRequestRef.current;
-
-    if (!file) {
-      setOutline({ status: "idle" });
-      setFocusChapters(new Set());
-      return;
-    }
-
-    setOutline({ status: "loading" });
+  // AI nhận diện chương của một file (kết quả được backend lưu lại, lúc tạo kế hoạch không tốn thêm)
+  const loadOutline = useCallback(async (file: File) => {
+    const key = fileKey(file);
+    setFileOutlines((current) => ({ ...current, [key]: { state: { status: "loading" }, pages: null } }));
 
     try {
       const formData = new FormData();
@@ -476,35 +470,87 @@ export default function StudyPlansPage() {
         response,
         tx("Chưa nhận diện được chương của tài liệu.")
       );
-      if (requestId !== outlineRequestRef.current) return;
-
       const chapters = getDataList(result);
-      setOutline({ status: "done", chapters });
-      setFocusChapters(
-        new Set(
-          chapters
-            .map((chapter, index) => (chapter.suggested_focus ? index : -1))
-            .filter((index) => index >= 0)
-        )
-      );
-    } catch (error) {
-      if (requestId !== outlineRequestRef.current) return;
-      setOutline({
-        status: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : tx("Chưa nhận diện được chương của tài liệu."),
+      const pages = Number((result as { text_pages?: number }).text_pages);
+      setFileOutlines((current) => ({
+        ...current,
+        [key]: { state: { status: "done", chapters }, pages: Number.isFinite(pages) ? pages : null },
+      }));
+      setFocusIds((current) => {
+        const next = new Set(current);
+        chapters.forEach((chapter, index) => {
+          if (chapter.suggested_focus) next.add(`${key}#${index}`);
+        });
+        return next;
       });
-      setFocusChapters(new Set());
+    } catch (error) {
+      setFileOutlines((current) => ({
+        ...current,
+        [key]: {
+          state: {
+            status: "error",
+            message: error instanceof Error ? error.message : tx("Chưa nhận diện được chương của tài liệu."),
+          },
+          pages: null,
+        },
+      }));
     }
   }, []);
 
+  /* Chương của cả môn: nối chương các file theo thứ tự file */
+  const outline = useMemo<OutlineState>(() => {
+    const states = selectedFiles.map((file) => fileOutlines[fileKey(file)]?.state ?? { status: "loading" as const });
+    if (states.length === 0) return { status: "idle" };
+    const failedAt = states.findIndex((state) => state.status === "error");
+    if (failedAt >= 0) {
+      const failed = states[failedAt] as { status: "error"; message: string };
+      return { status: "error", message: selectedFiles.length > 1 ? `${selectedFiles[failedAt].name}: ${failed.message}` : failed.message };
+    }
+    if (states.some((state) => state.status !== "done")) return { status: "loading" };
+    return {
+      status: "done",
+      chapters: states.flatMap((state, fileIndex) =>
+        (state as { status: "done"; chapters: OutlineChapter[] }).chapters.map((chapter) => ({
+          ...chapter,
+          file_index: fileIndex,
+          file_name: selectedFiles[fileIndex].name,
+        }))
+      ),
+    };
+  }, [selectedFiles, fileOutlines]);
+  const chapterIds = useMemo(
+    () =>
+      selectedFiles.flatMap((file) => {
+        const state = fileOutlines[fileKey(file)]?.state;
+        return state?.status === "done" ? state.chapters.map((_, index) => `${fileKey(file)}#${index}`) : [];
+      }),
+    [selectedFiles, fileOutlines]
+  );
+  const focusChapters = useMemo(
+    () => new Set(chapterIds.flatMap((id, index) => (focusIds.has(id) ? [index] : []))),
+    [chapterIds, focusIds]
+  );
+  // Tổng trang có chữ của các file đã nhận diện xong (null khi chưa biết file nào)
+  const totalPages = useMemo(() => {
+    const known = selectedFiles.map((file) => fileOutlines[fileKey(file)]?.pages).filter((pages): pages is number => typeof pages === "number");
+    return known.length ? known.reduce((sum, pages) => sum + pages, 0) : null;
+  }, [selectedFiles, fileOutlines]);
+
+  const changeFiles = (files: File[]) => {
+    setSelectedFiles(files);
+    if (files.length === 0) setFileInputKey((current) => current + 1);
+    files.forEach((file) => {
+      if (!fileOutlines[fileKey(file)]) void loadOutline(file);
+    });
+  };
+
   function toggleFocusChapter(index: number) {
-    setFocusChapters((current) => {
+    const id = chapterIds[index];
+    if (!id) return;
+    setFocusIds((current) => {
       const next = new Set(current);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   }
@@ -747,7 +793,7 @@ export default function StudyPlansPage() {
       return;
     }
 
-    if (!selectedFile) {
+    if (selectedFiles.length === 0) {
       setFeedback(
         tx("Vui lòng tải tài liệu ôn tập lên trước khi tạo kế hoạch."),
         "error"
@@ -755,7 +801,7 @@ export default function StudyPlansPage() {
       return;
     }
 
-    const fileError = validateFile(selectedFile);
+    const fileError = selectedFiles.map(validateFile).find(Boolean);
 
     if (fileError) {
       setFeedback(fileError, "error");
@@ -890,81 +936,40 @@ export default function StudyPlansPage() {
       const planId = createdPlan.id;
       createdPlanId = planId;
 
-      // 3. Chuẩn bị tài liệu.
-      currentStep = tx("Chuẩn bị tài liệu");
-      setSubmissionStep(tx("Đang chuẩn bị tài liệu..."));
+      // 3-6. Từng file theo thứ tự (thứ tự tải lên = thứ tự học): tải lên → chia đoạn → AI đọc và soạn bài
+      for (let fileIndex = 0; fileIndex < selectedFiles.length; fileIndex += 1) {
+        const file = selectedFiles[fileIndex];
+        const fileTag = selectedFiles.length > 1 ? tx("File {0}/{1} · {2}: ", [fileIndex + 1, selectedFiles.length, file.name]) : "";
 
-      const formData = new FormData();
-      formData.append("exam_plan_id", planId);
-      formData.append("material_type", "textbook");
-      formData.append("file", selectedFile);
+        currentStep = fileTag + tx("Tải tài liệu lên hệ thống");
+        setSubmissionStep(fileTag + tx("Đang tải tài liệu lên hệ thống..."));
 
-      // 4. Tải tài liệu lên.
-      currentStep = tx("Tải tài liệu lên hệ thống");
-      setSubmissionStep(tx("Đang tải tài liệu lên hệ thống..."));
+        const formData = new FormData();
+        formData.append("exam_plan_id", planId);
+        formData.append("material_type", "textbook");
+        formData.append("file", file);
 
-      const uploadResponse = await fetch(
-        `${API_URL}/api/study-materials/upload`,
-        {
+        const uploadResponse = await fetch(`${API_URL}/api/study-materials/upload`, {
           method: "POST",
           body: formData,
+        });
+        const uploadResult = await readApiResponse<Record<string, unknown>>(uploadResponse, tx("Không thể tải tài liệu lên."));
+        const uploadedMaterial = getDataRecord(uploadResult, tx("Không nhận được dữ liệu tài liệu từ Backend."));
+        const materialId = uploadedMaterial.id;
+        if (typeof materialId !== "string" || !materialId) {
+          throw new Error(tx("Backend không trả về ID tài liệu hợp lệ."));
         }
-      );
 
-      const uploadResult =
-        await readApiResponse<Record<string, unknown>>(
-          uploadResponse,
-          tx("Không thể tải tài liệu lên.")
-        );
+        currentStep = fileTag + tx("Xử lý nội dung tài liệu");
+        setSubmissionStep(fileTag + tx("Đang đọc và chia nhỏ nội dung tài liệu..."));
+        const processResponse = await fetch(`${API_URL}/api/study-materials/${materialId}/process`, { method: "POST" });
+        await readApiResponse(processResponse, tx("Không thể xử lý tài liệu."));
 
-      const uploadedMaterial = getDataRecord(
-        uploadResult,
-        tx("Không nhận được dữ liệu tài liệu từ Backend.")
-      );
-
-      const materialId = uploadedMaterial.id;
-
-      if (
-        typeof materialId !== "string" ||
-        !materialId
-      ) {
-        throw new Error(
-          tx("Backend không trả về ID tài liệu hợp lệ.")
-        );
+        currentStep = fileTag + tx("Phân tích tài liệu bằng AI");
+        setSubmissionStep(fileTag + tx("AI đang phân tích và chia chương/mục..."));
+        const analyzeResponse = await fetch(`${API_URL}/api/study-materials/${materialId}/analyze`, { method: "POST" });
+        await readApiResponse(analyzeResponse, tx("Không thể phân tích tài liệu bằng AI."));
       }
-
-      // 5. Xử lý nội dung tài liệu.
-      currentStep = tx("Xử lý nội dung tài liệu");
-      setSubmissionStep(tx("Đang đọc và chia nhỏ nội dung tài liệu..."));
-
-      const processResponse = await fetch(
-        `${API_URL}/api/study-materials/${materialId}/process`,
-        {
-          method: "POST",
-        }
-      );
-
-      await readApiResponse(
-        processResponse,
-        tx("Không thể xử lý tài liệu.")
-      );
-
-      // 6. Phân tích tài liệu bằng AI.
-      currentStep = tx("Phân tích tài liệu bằng AI");
-      setSubmissionStep(tx("AI đang phân tích và chia chương/mục..."));
-
-      const analyzeResponse = await fetch(
-        `${API_URL}/api/study-materials/${materialId}/analyze`,
-        {
-          method: "POST",
-        }
-      );
-
-      await readApiResponse(
-        analyzeResponse,
-        tx("Không thể phân tích tài liệu bằng AI.")
-      );
-
 
       // 7. Tạo lịch học tự động.
       currentStep = tx("Tạo lịch học tự động");
@@ -980,9 +985,11 @@ export default function StudyPlansPage() {
           body: JSON.stringify({
             selected_study_dates: selectedStudyDates,
             plan_mode: useFocusMode ? "focus" : "chapter",
+            // [đầu, cuối, thứ tự file]: mỗi file đánh số đoạn từ 0
             focus_ranges: focusSelection.map((chapter) => [
               chapter.start_chunk,
               chapter.end_chunk,
+              chapter.file_index ?? 0,
             ]),
             focus_chapters: focusSelection.map((chapter) => chapter.name),
           }),
@@ -1043,23 +1050,10 @@ export default function StudyPlansPage() {
 
         for (let attempt = 1; attempt <= 2 && !quizCreated; attempt += 1) {
           try {
+            // ensure-quiz tự tìm đúng tài liệu của buổi (môn nhiều file) và không tạo trùng
             const quizResponse = await fetch(
-              `${API_URL}/api/quizzes/generate`,
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                  material_id: materialId,
-                  study_session_id: sessionId,
-                  title: tx("Bài kiểm tra · Buổi {0}", [index + 1]),
-                  description:
-                    tx("Bài kiểm tra được tạo tự động từ nội dung bài học tương ứng."),
-                  number_of_questions: 10,
-                  time_limit_minutes: 15,
-                }),
-              }
+              `${API_URL}/api/study-sessions/${sessionId}/ensure-quiz`,
+              { method: "POST" }
             );
 
             await readApiResponse(
@@ -1108,10 +1102,11 @@ export default function StudyPlansPage() {
       setStudyDays("6");
       setSelectedStudyDates([]);
       setIsScheduleDialogOpen(false);
-      setSelectedFile(null);
+      setSelectedFiles([]);
+      setFileOutlines({});
+      setFocusIds(new Set());
       setFileInputKey((current) => current + 1);
       setPlanMode("chapter");
-      void loadOutline(null);
 
       // Chuyển tới trang kế hoạch chi tiết với lịch từng ngày
       if (playingWhileWaiting.current) setCreatedHref(`/study-plans/${planId}`);
@@ -1296,28 +1291,41 @@ export default function StudyPlansPage() {
     return { needMinutes, capacityMinutes, studyDays: studyDaysLeft, hours, suggestedHours: Math.ceil(needMinutes / (studyDaysLeft * 60)) };
   }, [outline, estimatedStudyDays, reviewDayCount, planMode, focusChapters, dailyHours]);
 
-  const outlineStatus =
-    outline.status === "done" ? (
-      <span className="flex items-center gap-1 font-semibold text-emerald-700">
-        <IconCheck size={15} />
-
-        {tx("AI nhận diện")} {outline.chapters.length}  {tx("chương")}
-      </span>
-    ) : outline.status === "loading" ? (
-      <span className="flex items-center gap-1.5 font-semibold text-[var(--sp-peri-dark)]">
-        <Sparkle size={13} className="sp-twinkle text-[var(--sp-pink)]" />
-
-        {tx("AI đang nhận diện chương…")}
-      </span>
-    ) : outline.status === "error" && outline.message.startsWith("AI chính (Claude)") ? (
+  const fileOutlineStatus = (file: File) => {
+    const entry = fileOutlines[fileKey(file)];
+    const state = entry?.state;
+    if (!state || state.status === "loading") {
+      return (
+        <span className="flex items-center gap-1.5 font-semibold text-[var(--sp-peri-dark)]">
+          <Sparkle size={13} className="sp-twinkle text-[var(--sp-pink)]" />
+          {tx("AI đang nhận diện chương…")}
+        </span>
+      );
+    }
+    if (state.status === "done") {
+      return (
+        <>
+          {entry.pages !== null && <span>{tx("{0} trang có chữ", [entry.pages])}</span>}
+          <span className="flex items-center gap-1 font-semibold text-emerald-700">
+            <IconCheck size={15} />
+            {tx("AI nhận diện")} {state.chapters.length} {tx("chương")}
+          </span>
+        </>
+      );
+    }
+    if (state.status === "error" && state.message.startsWith("AI chính (Claude)")) {
       // Claude lỗi: tạo kế hoạch cũng sẽ bị chặn, nói rõ thay vì hứa "AI sẽ chia sau"
-      <span className="break-words font-semibold text-[var(--sp-red-dark)]">{outline.message}</span>
-    ) : outline.status === "error" ? (
-      <span className="font-semibold text-[var(--sp-amber-dark)]">
-
-        {tx("Chưa nhận diện trước được chương — AI sẽ chia khi tạo kế hoạch")}
-      </span>
-    ) : undefined;
+      return <span className="break-words font-semibold text-[var(--sp-red-dark)]">{state.message}</span>;
+    }
+    if (state.status === "error") {
+      return (
+        <span className="font-semibold text-[var(--sp-amber-dark)]">
+          {tx("Chưa nhận diện trước được chương — AI sẽ chia khi tạo kế hoạch")}
+        </span>
+      );
+    }
+    return null;
+  };
 
   const workflowSteps = [
     {
@@ -1337,8 +1345,11 @@ export default function StudyPlansPage() {
     {
       number: "03",
       title: tx("Tài liệu"),
-      detail: selectedFile?.name || tx("Tải tài liệu ôn tập"),
-      complete: Boolean(selectedFile),
+      detail:
+        selectedFiles.length > 1
+          ? tx("{0} file", [selectedFiles.length])
+          : selectedFiles[0]?.name || tx("Tải tài liệu ôn tập"),
+      complete: selectedFiles.length > 0,
     },
     {
       number: "04",
@@ -1511,16 +1522,13 @@ export default function StudyPlansPage() {
               <StepHead number={3} title={tx("Tài liệu")} done={workflowSteps[2].complete} />
               <MaterialDropzone
                 compact
-                file={selectedFile}
+                files={selectedFiles}
                 inputKey={fileInputKey}
                 validate={validateFile}
-                status={outlineStatus}
+                fileStatus={fileOutlineStatus}
+                totalPages={totalPages}
                 showTips={false}
-                onChange={(file) => {
-                  setSelectedFile(file);
-                  if (!file) setFileInputKey((current) => current + 1);
-                  void loadOutline(file);
-                }}
+                onChange={changeFiles}
                 // Lỗi file đã hiện ngay dưới khu tải lên, chỉ xóa thông báo cũ ở cuối form
                 onError={() => setFeedback("")}
               />
@@ -1536,8 +1544,12 @@ export default function StudyPlansPage() {
                     outline={outline}
                     focus={focusChapters}
                     onToggle={toggleFocusChapter}
-                    onRetry={() => void loadOutline(selectedFile)}
-                    hasFile={Boolean(selectedFile)}
+                    onRetry={() =>
+                      selectedFiles
+                        .filter((file) => fileOutlines[fileKey(file)]?.state.status === "error")
+                        .forEach((file) => void loadOutline(file))
+                    }
+                    hasFile={selectedFiles.length > 0}
                   />
                 </div>
               )}

@@ -313,7 +313,12 @@ export default function StudyPlanDetailPage() {
         }
 
         if (materialResult.status === "fulfilled") {
-          setMaterials(materialResult.value?.data || []);
+          // Thứ tự tải lên = thứ tự học (môn nhiều file): file đầu tiên đứng trước
+          setMaterials(
+            [...(materialResult.value?.data || [])].sort((a, b) =>
+              String((a as { created_at?: string }).created_at || "").localeCompare(String((b as { created_at?: string }).created_at || ""))
+            )
+          );
         }
 
         if (quizResult.status === "fulfilled") {

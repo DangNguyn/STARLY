@@ -2233,7 +2233,7 @@ def generate_exam_schedule(
 
             chunk_response = (
                 supabase.table("material_chunks")
-                .select("id, chunk_index")
+                .select("id, chunk_index, material_id")
                 .eq("user_id", current_user_id())
                 .in_("id", batch_ids)
                 .execute()
@@ -2249,6 +2249,21 @@ def generate_exam_schedule(
         }
         chunk_index_by_id = {
             str(item["id"]): int(item.get("chunk_index") or 0)
+            for item in existing_chunks
+        }
+        # Môn nhiều file: mỗi file đánh số đoạn từ 0, nên phải xếp theo (thứ tự file, thứ tự đoạn).
+        # Thứ tự file = thứ tự tải lên (trang tạo kế hoạch tải lần lượt theo thứ tự người dùng xếp).
+        material_rows = (
+            supabase.table("study_materials")
+            .select("id, created_at")
+            .eq("exam_plan_id", str(exam_plan_id))
+            .eq("user_id", current_user_id())
+            .order("created_at")
+            .execute()
+        ).data or []
+        file_rank_by_material = {str(row["id"]): rank for rank, row in enumerate(material_rows)}
+        file_rank_by_chunk = {
+            str(item["id"]): file_rank_by_material.get(str(item.get("material_id")), 0)
             for item in existing_chunks
         }
         missing_chunk_ids = all_chunk_ids - existing_chunk_ids
@@ -2291,12 +2306,13 @@ def generate_exam_schedule(
                     "topic_id": topic_id,
                     "chunk_id": chunk_id,
                     "chunk_index": chunk_index_by_id.get(chunk_id, 0),
+                    "file_rank": file_rank_by_chunk.get(chunk_id, 0),
                     "minutes": min(minutes_per_chunk, daily_minutes),
                     "chapter_key": chapter_key
                 })
 
         ordered_assignments.sort(
-            key=lambda item: item["chunk_index"]
+            key=lambda item: (item["file_rank"], item["chunk_index"])
         )
 
         # Chế độ trọng tâm: chương trọng tâm học trước, nhiều thời gian hơn;
@@ -2305,10 +2321,11 @@ def generate_exam_schedule(
         assignment_weights = [1.0 for _ in ordered_assignments]
 
         if focus_mode:
+            # [đầu, cuối] (1 file) hoặc [đầu, cuối, thứ tự file] (môn nhiều file)
             focus_ranges = [
-                (min(pair), max(pair))
+                (min(pair[:2]), max(pair[:2]), pair[2] if len(pair) == 3 else None)
                 for pair in schedule_request.focus_ranges
-                if isinstance(pair, list) and len(pair) == 2
+                if isinstance(pair, list) and len(pair) in (2, 3)
             ]
             focus_names = {
                 re.sub(r"\s+", " ", name).strip().casefold()
@@ -2319,7 +2336,8 @@ def generate_exam_schedule(
             for assignment in ordered_assignments:
                 index = assignment["chunk_index"]
                 assignment["is_focus"] = any(
-                    start <= index <= end for start, end in focus_ranges
+                    start <= index <= end and (rank is None or rank == assignment["file_rank"])
+                    for start, end, rank in focus_ranges
                 ) or (
                     re.sub(r"\s+", " ", assignment["chapter_key"]).strip().casefold()
                     in focus_names
@@ -2335,7 +2353,7 @@ def generate_exam_schedule(
 
             if focus_total and skim_total:
                 ordered_assignments.sort(
-                    key=lambda item: (not item["is_focus"], item["chunk_index"])
+                    key=lambda item: (not item["is_focus"], item["file_rank"], item["chunk_index"])
                 )
                 assignment_weights = [
                     FOCUS_SHARE / focus_total if item["is_focus"] else SKIM_SHARE / skim_total
@@ -3654,6 +3672,8 @@ def preview_material_outline(file: UploadFile = File(...)):
             "message": f"AI nhận diện được {len(chapters)} chương.",
             "file_name": original_name,
             "total_chunks": len(chunks),
+            # Số trang/slide có chữ (đã bỏ trang chỉ có ảnh) để trang tạo kế hoạch cộng tổng trang của môn
+            "text_pages": len(pages or []),
             "data": chapters
         }
 
@@ -4003,6 +4023,7 @@ def process_study_material(material_id: UUID):
 
         # 7. Trích xuất nội dung
         pages = _extract_pages(temp_path)
+        _check_plan_page_cap(material, len(pages))
         record_document(
             material.get("file_name") or "",
             max((page.get("page_number") or 0 for page in pages), default=len(pages)),
@@ -5725,6 +5746,65 @@ def ensure_session_quiz(session_id: UUID):
         if not quiz_id:
             raise HTTPException(status_code=502, detail="Chưa tạo được bài kiểm tra, hãy thử lại.")
         return {"message": "Đã tạo bài kiểm tra cho buổi học.", "quiz_id": str(quiz_id), "created": True}
+
+
+def _separate_same_name_chapters(topics: list[dict], material: dict) -> None:
+    """
+    Môn nhiều file: chương trùng tên với chương của file khác trong cùng kế hoạch (vd. hai file đều có "Chapter 1")
+    được thêm tên file vào sau, để Tổng quan / Đánh giá / mindmap không gộp hai chương làm một.
+    """
+    plan_id = material.get("exam_plan_id")
+    if not plan_id or not topics:
+        return
+    rows = (
+        supabase.table("topics")
+        .select("hierarchy, source_material_id")
+        .eq("exam_plan_id", str(plan_id))
+        .eq("user_id", current_user_id())
+        .eq("is_active", True)
+        .execute()
+    ).data or []
+    taken = {
+        str(row.get("hierarchy") or "").split(">")[0].strip().casefold()
+        for row in rows
+        if str(row.get("source_material_id")) != str(material.get("id"))
+    }
+    label = os.path.splitext(os.path.basename(material.get("file_name") or ""))[0].strip() or "tài liệu"
+    for topic in topics:
+        root, sep, rest = str(topic.get("hierarchy") or "").partition(" > ")
+        if root.strip() and root.strip().casefold() in taken:
+            topic["hierarchy"] = f"{root.strip()} ({label})" + sep + rest
+
+
+MAX_PLAN_TEXT_PAGES = 300
+
+
+def _check_plan_page_cap(material: dict, new_pages: int) -> None:
+    """Môn nhiều file: tổng trang/slide có chữ của các file trong kế hoạch không vượt MAX_PLAN_TEXT_PAGES (chặn trước khi gọi AI)."""
+    plan_id = material.get("exam_plan_id")
+    if not plan_id:
+        return
+    others = [
+        str(row["id"])
+        for row in (
+            supabase.table("study_materials").select("id").eq("exam_plan_id", str(plan_id)).eq("user_id", current_user_id()).execute()
+        ).data or []
+        if str(row["id"]) != str(material.get("id"))
+    ]
+    used = 0
+    if others:
+        rows = (
+            supabase.table("material_chunks").select("material_id, page_number").in_("material_id", others).eq("user_id", current_user_id()).execute()
+        ).data or []
+        used = len({(str(row.get("material_id")), row.get("page_number")) for row in rows})
+    if used + new_pages > MAX_PLAN_TEXT_PAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Môn này đã có {used} trang, thêm file \"{material.get('file_name') or ''}\" ({new_pages} trang) "
+                f"sẽ vượt mức {MAX_PLAN_TEXT_PAGES} trang mỗi môn. Hãy bỏ bớt file hoặc tách thành môn khác."
+            ),
+        )
 
 
 class _PassedNoAI(Exception):
@@ -11000,6 +11080,7 @@ def analyze_study_material(material_id: UUID):
                 )
 
         generated_topics = list(unique_topics.values())
+        _separate_same_name_chapters(generated_topics, material)
 
         # 6. Lấy chủ đề AI cũ theo đúng khóa duy nhất
         existing_response = (
