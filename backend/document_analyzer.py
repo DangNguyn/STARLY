@@ -577,15 +577,17 @@ def build_outline(chunks):
     return outline
 
 
+def _document_label(document_name: str) -> str:
+    return os.path.splitext(os.path.basename(document_name or ""))[0].strip() or "Giáo trình"
+
+
 def fill_missing_chapters(items, document_name: str = ""):
     """
     Tên chương cho từng bài. AI để trống chương thì lấy chương của bài liền trước (bài đầu: chương có tên đầu tiên);
     cả tài liệu không có chương thì dùng tên tài liệu. Không lấy tên mục làm chương (mỗi mục thành một "chương" giả).
     """
     names = [_clean_text(item.get("chapter"), 150).replace("\n", " ") for item in items]
-    last = next((name for name in names if name), "") or (
-        os.path.splitext(os.path.basename(document_name or ""))[0].strip() or "Giáo trình"
-    )
+    last = next((name for name in names if name), "") or _document_label(document_name)
     filled = []
     for name in names:
         last = name or last
@@ -936,7 +938,55 @@ def _make_unique_names(topics):
 # HÀM CHÍNH
 # ==============================
 
+# Thư viện tài liệu dùng chung: cùng nội dung file (cùng chữ, cùng cách chia đoạn) + cùng ngôn ngữ thì
+# chỉ cho AI đọc một lần; người tải sau dùng lại kết quả (họ đã có đúng file đó nên không lộ gì thêm).
+# Tăng ANALYSIS_VERSION khi đổi prompt/schema soạn bài để không dùng kết quả cũ.
+# shortcut: lưu trên đĩa của một máy chủ (mất khi đổi máy); nhiều máy chủ thì chuyển sang bảng Supabase.
+ANALYSIS_VERSION = 1
+_ANALYSIS_CACHE_DIR = os.path.join(_OUTLINE_CACHE_DIR, "analysis")
+
+
 def analyze_document_with_claude(chunks, document_name: str = "", language: str = "vi"):
+    """Như _analyze_document_uncached, nhưng tài liệu trùng nội dung thì trả kết quả đã có (không gọi AI)."""
+    import copy
+    import hashlib
+    import json as _json
+
+    ordered = sorted(chunks or [], key=lambda chunk: _to_int(chunk.get("chunk_index"), -1))
+    key = hashlib.sha256(
+        f"v{ANALYSIS_VERSION}:{language}:{_outline_cache_key(ordered)}".encode()
+    ).hexdigest()
+    cache_path = os.path.join(_ANALYSIS_CACHE_DIR, key + ".json")
+    label = _document_label(document_name)
+
+    try:
+        with open(cache_path, encoding="utf-8") as cache_file:
+            cached = _json.load(cache_file)
+        topics = copy.deepcopy(cached["topics"])
+        # Tài liệu không có chương thì chương mang tên file: đổi sang tên file của người đang tải
+        old_label = cached.get("label")
+        if old_label and old_label != label:
+            for topic in topics:
+                root, sep, rest = str(topic.get("hierarchy") or "").partition(" > ")
+                if root == old_label:
+                    topic["hierarchy"] = label + sep + rest
+        return topics
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
+    topics = _analyze_document_uncached(chunks, document_name, language)
+
+    try:
+        os.makedirs(_ANALYSIS_CACHE_DIR, exist_ok=True)
+        with open(cache_path, "w", encoding="utf-8") as cache_file:
+            _json.dump({"label": label, "topics": topics}, cache_file, ensure_ascii=False)
+    except OSError as error:
+        print("Không lưu được kết quả đọc tài liệu:", str(error))
+
+    return topics
+
+
+def _analyze_document_uncached(chunks, document_name: str = "", language: str = "vi"):
     """
     Phân tích toàn bộ tài liệu và trả về danh sách chủ đề theo định dạng:
     hierarchy, name, description, difficulty_level, estimated_minutes,
