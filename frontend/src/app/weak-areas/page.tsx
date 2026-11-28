@@ -703,7 +703,11 @@ function WeakAreasPageContent() {
   const lockedLesson = lessonBySession.get(firstRequiredFinal(lessons.map((lesson) => lesson.status))?.sessionId || "");
   const hasLocked = (chapter: ChapterStat) => chapter.sessions.some((session) => session.id === lockedLesson?.session.id);
   // Chương chứa buổi đó đứng đầu để "1 · Ôn lại" và nút chính chỉ cùng một chỗ
-  const chapterOrder = [...needWork].sort((a, b) => Number(hasLocked(b)) - Number(hasLocked(a)));
+  // (kể cả khi trung bình chương đã ≥ 80% nên không nằm trong needWork)
+  const lockedChapter = chapters.find(hasLocked);
+  const chapterOrder = lockedChapter
+    ? [lockedChapter, ...needWork.filter((chapter) => chapter.key !== lockedChapter.key)]
+    : needWork;
 
   const weakItems: WeakItem[] = byChapter
     ? chapterOrder.slice(0, 2).map((chapter) => {
