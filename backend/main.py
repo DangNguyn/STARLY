@@ -3105,6 +3105,11 @@ def generate_exam_schedule(
         assigned_chunk_ids = set()
         current_day_index = 0
         last_chapter_key = None
+        # Số lần đổi chương tính từ mỗi phần trở về sau: đủ ngày cho từng chương mới tách ngày
+        chapter_starts_from = [0] * (len(ordered_assignments) + 1)
+        for index in range(len(ordered_assignments) - 1, -1, -1):
+            starts_here = index > 0 and ordered_assignments[index]["chapter_key"] != ordered_assignments[index - 1]["chapter_key"]
+            chapter_starts_from[index] = chapter_starts_from[index + 1] + int(starts_here)
 
         for assignment_index, assignment in enumerate(
             ordered_assignments
@@ -3118,13 +3123,15 @@ def generate_exam_schedule(
             if chunk_id in assigned_chunk_ids:
                 continue
 
-            # Sang chương mới thì sang ngày mới (khi thiếu thời gian thì không, để khỏi phí chỗ trống)
+            # Sang chương mới thì sang ngày mới, chỉ khi số ngày còn lại đủ cho mọi chương còn lại
+            # (nhiều chương hơn số ngày thì chia đều như thường, không dồn phần dư vào ngày cuối).
+            # Thiếu thời gian thì cũng không tách, để khỏi phí chỗ trống.
             if (
                 not tight
                 and last_chapter_key is not None
                 and chapter_key != last_chapter_key
                 and day_assignment_counts[current_day_index] > 0
-                and current_day_index + 1 < len(study_dates)
+                and len(study_dates) - current_day_index - 1 >= chapter_starts_from[assignment_index]
             ):
                 current_day_index += 1
 

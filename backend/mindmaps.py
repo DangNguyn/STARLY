@@ -438,12 +438,35 @@ def _plan_topics(exam_plan_id: str) -> list[dict]:
 
 
 def _chapter_list(exam_plan_id: str) -> list[str]:
+    """Các chương theo thứ tự học (buổi sớm nhất của chương); chương chưa có buổi xếp cuối."""
+    topics = _plan_topics(exam_plan_id)
+    first_day: dict[str, str] = {}
+    if topics:
+        sessions = (
+            supabase.table("study_sessions")
+            .select("topic_id, scheduled_start")
+            .in_("topic_id", [str(topic["id"]) for topic in topics])
+            .eq("user_id", current_user_id())
+            .execute()
+        ).data or []
+        for session in sessions:
+            key, start = str(session.get("topic_id")), str(session.get("scheduled_start") or "")
+            if start and (key not in first_day or start < first_day[key]):
+                first_day[key] = start
     chapters: list[str] = []
-    for topic in _plan_topics(exam_plan_id):
+    starts: dict[str, str] = {}
+    for topic in topics:
         chapter = _chapter_of(topic)
-        if chapter and _norm(chapter) not in {_norm(item) for item in chapters}:
+        if not chapter:
+            continue
+        norm = _norm(chapter)
+        if norm not in starts:
             chapters.append(chapter)
-    return chapters
+            starts[norm] = "\uffff"
+        start = first_day.get(str(topic["id"]))
+        if start and start < starts[norm]:
+            starts[norm] = start
+    return sorted(chapters, key=lambda chapter: starts[_norm(chapter)])
 
 
 def _subject_name(exam_plan_id: str) -> str:

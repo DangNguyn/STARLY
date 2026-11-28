@@ -407,10 +407,11 @@ function WeakAreasPageContent() {
       return chapter;
     };
 
-    for (const topic of topics) ensureChapter(topic);
+    // Thứ tự + số chương theo lịch học (giống Tổng quan); API trả bài mới tạo trước nên không dựa vào thứ tự topics
     for (const session of orderedSessions) {
       ensureChapter(topicById.get(session.topic_id)).sessions.push(session);
     }
+    for (const topic of topics) ensureChapter(topic);
     for (const row of rows) ensureChapter(row.topic).attempts.push(row);
 
     for (const chapter of chapters) {
