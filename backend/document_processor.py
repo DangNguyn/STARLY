@@ -244,7 +244,49 @@ def extract_text(file_path: str):
             "Các định dạng hiện hỗ trợ: PDF, DOC, DOCX, PPT, PPTX."
         )
 
-    return pages
+    return strip_running_lines(pages)
+
+
+_EDGE_LINES = 3
+_PAGE_NUMBER = re.compile(r"^(?:page|trang|slide)?\s*\d{1,4}(?:\s*(?:/|of|trên)\s*\d{1,4})?$", re.IGNORECASE)
+
+
+def _line_key(line: str) -> str:
+    # Gộp các dòng chỉ khác số (vd. "MOT - 3", "MOT - 4") thành một khoá
+    return re.sub(r"\d+", "#", re.sub(r"\s+", " ", line).strip().casefold())
+
+
+def strip_running_lines(pages):
+    """
+    Bỏ đầu trang / chân trang lặp lại (tên môn, tên trường, số trang) trước khi gửi AI: đỡ ~20% token.
+    Chỉ bỏ dòng nằm trong 3 dòng đầu/cuối trang VÀ lặp ở ít nhất một nửa số trang (tối thiểu 3 trang),
+    cùng dòng chỉ có số trang; đề mục lặp ở vài trang liên tiếp vẫn giữ.
+    """
+    if len(pages) < 3:
+        return pages
+
+    def edges(lines):
+        filled = [index for index, line in enumerate(lines) if line.strip()]
+        return set(filled[:_EDGE_LINES] + filled[-_EDGE_LINES:])
+
+    split = [str(page.get("content") or "").split("\n") for page in pages]
+    seen = {}
+    for lines in split:
+        for key in {_line_key(lines[index]) for index in edges(lines)}:
+            seen[key] = seen.get(key, 0) + 1
+    threshold = max(3, (len(pages) + 1) // 2)
+    running = {key for key, count in seen.items() if count >= threshold}
+
+    cleaned = []
+    for page, lines in zip(pages, split):
+        drop = {
+            index for index in edges(lines)
+            if _line_key(lines[index]) in running or _PAGE_NUMBER.match(lines[index].strip())
+        }
+        content = "\n".join(line for index, line in enumerate(lines) if index not in drop).strip()
+        if content:
+            cleaned.append({**page, "content": content})
+    return cleaned or pages
 
 
 def normalize_text_layout(text: str) -> str:

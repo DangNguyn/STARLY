@@ -158,6 +158,24 @@ def _parse_json_text(text: str) -> dict:
     return result
 
 
+def _record_usage(response, model: str) -> None:
+    """Ghi token đã dùng vào bảng thống kê của web (kể cả khi kết quả bị cắt: vẫn bị tính tiền).
+    Ghi đúng model thật đã gọi (trước đây luôn ghi Sonnet nên lượt Haiku bị tính giá Sonnet)."""
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return
+    from ai_usage import record_ai_call
+
+    record_ai_call(
+        "anthropic",
+        model,
+        getattr(usage, "input_tokens", 0) or 0,
+        getattr(usage, "output_tokens", 0) or 0,
+        cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
+        cache_write_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
+    )
+
+
 def generate_structured(
     *,
     system: str,
@@ -192,19 +210,7 @@ def generate_structured(
         },
     )
 
-    # Ghi lại token đã dùng (kể cả khi kết quả bị cắt: vẫn bị tính tiền)
-    usage = getattr(response, "usage", None)
-    if usage is not None:
-        from ai_usage import record_ai_call
-
-        record_ai_call(
-            "anthropic",
-            CLAUDE_MODEL,
-            getattr(usage, "input_tokens", 0) or 0,
-            getattr(usage, "output_tokens", 0) or 0,
-            cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
-            cache_write_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
-        )
+    _record_usage(response, model_for(tier))
 
     if response.stop_reason == "max_tokens":
         raise ClaudeOutputTruncated(
@@ -235,6 +241,7 @@ def generate_claude_text(prompt: str, *, tier: str = "light", system: str = "", 
         messages=[{"role": "user", "content": prompt}],
         output_config=_effort(tier),
     )
+    _record_usage(response, model_for(tier))
     if response.stop_reason == "max_tokens":
         raise ClaudeOutputTruncated("Claude trả về kết quả quá dài và bị cắt ngang.")
     if response.stop_reason == "refusal":
