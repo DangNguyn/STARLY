@@ -807,6 +807,8 @@ export const EN: Record<string, string> = {
   "Phạm vi mindmap": "Mindmap scope",
   "Chương trước": "Previous chapter",
   "Chương sau": "Next chapter",
+  "Lọc theo chương": "Filter by chapter",
+  "phần {0}/{1}": "part {0}/{1}",
   "Cả môn": "Whole subject",
   "Tổng kết cả môn": "Whole-subject summary",
   "{0} ý": "{0} pts",

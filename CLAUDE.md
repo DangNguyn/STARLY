@@ -54,7 +54,7 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 
 **Frontend** (`frontend/src`, alias `@/*`): App Router, các trang là client component gọi thẳng API backend.
 - `app/study-plans/[planId]`: trang kế hoạch (mục Hôm nay, Sắp tới, lịch tháng `components/study-calendar.tsx` + `lib/study-calendar.ts`, mức ưu tiên ôn `lib/review-urgency.ts`).
-- `app/study-materials` (alias `app/materials`): trang tóm tắt có câu hỏi lồng; mọi nút Vào học / Vào ôn / Xem lại dẫn tới `/materials?subject=&session=&mode=learn|review|revisit` (`components/session-mode.tsx`). `app/study-sessions/[id]` chỉ còn chuyển hướng.
+- `app/study-materials` (alias `app/materials`): trang tóm tắt có câu hỏi lồng; môn từ 2 chương có hàng Chương ("Tất cả" = thanh ngày học, một chương = các bài/phần của chương ghi tên bài + ngày, bấm mở đúng ngày và phần; mặc định chương của ngày đang xem); mọi nút Vào học / Vào ôn / Xem lại dẫn tới `/materials?subject=&session=&mode=learn|review|revisit` (`components/session-mode.tsx`). `app/study-sessions/[id]` chỉ còn chuyển hướng.
 - `app/quiz-results/[attemptId]`: kết quả, câu sai (`components/wrong-answer-review.tsx`), hộp chọn ngày ôn bắt buộc.
 - Thiết kế: token màu `--sp-*` trong `app/globals.css` (tím `--sp-purple`, hồng `--sp-pink`, đỏ `--sp-red*` cho mức khẩn/hôm nay), viền 2px + bóng lệch (`sp-card-pop`, `sp-btn-primary`), font Anton (tiêu đề), Be Vietnam Pro (chữ), Playfair italic (`sp-accent`).
 

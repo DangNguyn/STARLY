@@ -702,6 +702,9 @@ function MaterialReader({
     Record<string, Chunk[]>
   >({});
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  /* Lọc theo chương (môn ≥ 2 chương): null = theo chương của ngày đang xem, -1 = tất cả */
+  const [chapterFilter, setChapterFilter] = useState<number | null>(null);
+  const [pickedSession, setPickedSession] = useState<string | null>(null);
   const [mode, setMode] = useState<"summary" | "source">("summary");
   const [isLoading, setIsLoading] = useState(true);
   const [holdLoading, setHoldLoading] = useState(false);
@@ -937,6 +940,48 @@ function MaterialReader({
     const progress: ChapterProgress[] = finished.map((done, index) => (done ? "done" : index === current ? "now" : "todo"));
     return { names, progress, initial: current < 0 ? -1 : current };
   }, [days]);
+
+  /* Môn từ 2 chương: hàng Chương lọc thanh dưới thành các bài (đã chia nhỏ) của chương, ghi tên bài */
+  const byChapter = mindmapChapters.names.length > 1;
+  const chapterOfDay = day ? mindmapChapters.names.indexOf(getChapterRoot(day.parts[0]?.topic)) : -1;
+  const chapterSel = !byChapter ? -1 : chapterFilter ?? (showReview ? -1 : chapterOfDay);
+  const chapterLessons = useMemo(
+    () =>
+      chapterSel < 0
+        ? []
+        : days.flatMap((item, dayIndex) =>
+            item.parts
+              .filter((part) => getChapterRoot(part.topic) === mindmapChapters.names[chapterSel])
+              .map((part) => ({ part, dayIndex, item }))
+          ),
+    [days, chapterSel, mindmapChapters.names]
+  );
+  const lessonCount = (index: number) =>
+    new Set(
+      days.flatMap((item) =>
+        item.parts.filter((part) => getChapterRoot(part.topic) === mindmapChapters.names[index]).map((part) => part.topic?.id)
+      )
+    ).size;
+  // Bài đang chọn: bài vừa bấm (nếu thuộc ngày đang xem), không thì phần đầu của chương trong ngày đang xem
+  const activeLessonId =
+    (pickedSession && day?.parts.some((part) => part.session.id === pickedSession) ? pickedSession : null) ||
+    day?.parts.find((part) => getChapterRoot(part.topic) === mindmapChapters.names[chapterSel])?.session.id ||
+    null;
+  const chapterRowRef = useRef<HTMLDivElement>(null);
+  // Nút chương đang chọn luôn trong tầm nhìn (chỉ cuộn ngang hàng Chương, không cuộn trang)
+  useEffect(() => {
+    const box = chapterRowRef.current;
+    const chip = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!box || !chip) return;
+    box.scrollTo({ left: chip.offsetLeft - box.offsetLeft - (box.clientWidth - chip.offsetWidth) / 2, behavior: "smooth" });
+  }, [chapterSel]);
+  const openLesson = (dayIndex: number, sessionId: string) => {
+    setPickedSession(sessionId);
+    selectDay(dayIndex);
+    window.setTimeout(() => {
+      document.getElementById(`part-${sessionId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 250);
+  };
 
   const openTopicDay = (topicId: string) => {
     const index = days.findIndex((item) => item.parts.some((part) => part.topic?.id === topicId));
@@ -1319,17 +1364,122 @@ function MaterialReader({
         />
       )}
 
-      {/* Thanh ngày học */}
-      <div ref={tabsRef} className="-mx-1 flex items-center gap-2.5 overflow-x-auto px-1 pb-2 pt-3">
-        <span className="mr-1 hidden shrink-0 items-center gap-1.5 text-sm text-[var(--sp-muted)] sm:flex">
-          <IconFile size={16} />
-          <span className="max-w-[160px] truncate" title={fileName}>
-            {fileName || tx("Bài giảng")}
-          </span>
-          · {days.length}  {tx("ngày học")}
-        </span>
+      {/* Hàng Chương (môn từ 2 chương): Tất cả = thanh ngày học, một chương = các bài của chương */}
+      {byChapter && (
+        <div
+          ref={chapterRowRef}
+          role="group"
+          aria-label={tx("Lọc theo chương")}
+          className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <span className="mr-1 hidden w-[60px] shrink-0 text-[12.5px] font-bold text-[var(--sp-muted)] sm:block">{tx("Chương")}</span>
+          <button
+            type="button"
+            aria-pressed={chapterSel < 0}
+            onClick={() => setChapterFilter(-1)}
+            className={`flex h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border-2 px-3.5 text-[13.5px] font-bold ${
+              chapterSel < 0
+                ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white shadow-[2px_2px_0_var(--sp-peri)]"
+                : "border-dashed border-[var(--sp-peri)] bg-white text-[var(--sp-peri)] hover:bg-[var(--sp-lav)]"
+            }`}
+          >
+            <Sparkle size={12} />
+            {tx("Tất cả")}
+          </button>
+          {mindmapChapters.names.map((name, index) => {
+            const active = index === chapterSel;
+            const match = name.match(CHAPTER_PREFIX);
+            const progress = mindmapChapters.progress[index];
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={active}
+                title={name}
+                onClick={() => {
+                  setChapterFilter(index);
+                  const first = days.findIndex((item) => item.parts.some((part) => getChapterRoot(part.topic) === name));
+                  if (first >= 0 && getChapterRoot(day?.parts[0]?.topic) !== name) selectDay(first);
+                }}
+                className={`flex h-[38px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full border-2 px-3.5 text-[13.5px] ${
+                  active
+                    ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white shadow-[2px_2px_0_var(--sp-peri)]"
+                    : "border-[var(--sp-line)] bg-white text-[var(--sp-text-2)] hover:border-[var(--sp-lav-line)] hover:bg-[var(--sp-lav)]"
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    progress === "done" ? "bg-emerald-500" : progress === "now" ? "bg-[var(--sp-yellow)]" : "bg-[var(--sp-line)]"
+                  }`}
+                />
+                <b className={active ? "text-white" : "text-[var(--sp-ink)]"}>
+                  {tx("Chương {0}", [match ? match[1].toUpperCase() : index + 1])}
+                </b>
+                <span className="max-w-[220px] truncate">· {name.replace(CHAPTER_PREFIX, "").trim() || name}</span>
+                <span className={`text-xs ${active ? "text-white/70" : "text-[var(--sp-muted)]"}`}>
+                  {tx("{0} bài", [lessonCount(index)])}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-        {days.map((item, index) => {
+      {/* Thanh ngày học (hoặc các bài của chương đang lọc) */}
+      <div ref={tabsRef} className="-mx-1 flex items-center gap-2.5 overflow-x-auto px-1 pb-2 pt-3">
+        {chapterSel < 0 && (
+          <span className="mr-1 hidden shrink-0 items-center gap-1.5 text-sm text-[var(--sp-muted)] sm:flex">
+            <IconFile size={16} />
+            <span className="max-w-[160px] truncate" title={fileName}>
+              {fileName || tx("Bài giảng")}
+            </span>
+            · {days.length}  {tx("ngày học")}
+          </span>
+        )}
+
+        {chapterSel >= 0 && chapterLessons.map(({ part, dayIndex, item }) => {
+          const active = !showReview && part.session.id === activeLessonId;
+          const itemIsToday = item.dateKey === todayKey;
+          const itemLocked = isDayLocked(dayIndex);
+          const done = part.session.status === "completed";
+          const name = part.topic ? getMainTopicTitle(part.topic.name) : tx("Bài học");
+          return (
+            <button
+              key={part.session.id}
+              type="button"
+              data-day={active ? item.dateKey : undefined}
+              onClick={() => openLesson(dayIndex, part.session.id)}
+              aria-current={active ? "true" : undefined}
+              title={name}
+              className={`relative grid w-[220px] shrink-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 rounded-2xl border-2 px-3.5 py-1.5 text-left transition ${
+                itemLocked && !active ? "border-dashed opacity-60 " : ""
+              }${
+                active
+                  ? "border-[var(--sp-purple)] bg-[var(--sp-purple)] shadow-[3px_3px_0_var(--sp-lav-line)]"
+                  : itemIsToday
+                    ? "border-[var(--sp-pink)] bg-[var(--sp-pink-bg)] hover:-translate-y-0.5"
+                    : "border-[var(--sp-line)] bg-white hover:-translate-y-0.5 hover:border-[var(--sp-lav-line)]"
+              }`}
+            >
+              {itemLocked ? (
+                <IconLock size={13} className={`row-span-2 ${active ? "text-[var(--sp-yellow)]" : "text-[var(--sp-muted)]"}`} />
+              ) : (
+                <span
+                  className={`row-span-2 h-2 w-2 rounded-full ${
+                    done ? "bg-emerald-500" : part.session.status === "in_progress" ? "bg-[var(--sp-yellow)]" : "bg-[var(--sp-line)]"
+                  }`}
+                />
+              )}
+              <span className={`truncate text-[13.5px] font-bold ${active ? "text-[var(--sp-yellow)]" : "text-[var(--sp-ink)]"}`}>{name}</span>
+              <span className={`text-xs ${active ? "text-white/75" : "text-[var(--sp-muted)]"}`}>
+                {tx("Ngày {0}", [item.number])} · {dayMonth(item.dateKey)}
+                {part.partCount > 1 ? ` · ${tx("phần {0}/{1}", [part.part, part.partCount])}` : ""}
+              </span>
+            </button>
+          );
+        })}
+
+        {chapterSel < 0 && days.map((item, index) => {
           const active = !showReview && item.dateKey === day.dateKey;
           const itemIsToday = item.dateKey === todayKey;
           const itemLocked = isDayLocked(index);
