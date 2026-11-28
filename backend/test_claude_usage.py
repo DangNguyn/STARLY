@@ -5,13 +5,14 @@ from types import SimpleNamespace
 import ai_usage
 import claude_client as cc
 
-calls, recorded = [], []
+calls, recorded, systems = [], [], []
 ai_usage.record_ai_call = lambda provider, model, i, o, **k: recorded.append((model, i, o))
 
 
 class FakeMessages:
     def create(self, **kw):
         calls.append(kw["model"])
+        systems.append(kw.get("system"))
         block = SimpleNamespace(type="text", text='{"ok": true}')
         return SimpleNamespace(content=[block], stop_reason="end_turn", usage=SimpleNamespace(input_tokens=10, output_tokens=5))
 
@@ -28,4 +29,11 @@ except Exception:
 
 assert [m for m, _, _ in recorded] == [cc.CLAUDE_MODEL_LIGHT, cc.CLAUDE_MODEL_HEAVY, cc.CLAUDE_MODEL_LIGHT], recorded
 assert [m for m, _, _ in recorded] == calls, (recorded, calls)
+# Soạn bài bật cache_system: hướng dẫn gửi dạng khối có cache_control; mặc định gửi chuỗi thường
+try:
+    cc.generate_structured(system="s", prompt="p", input_schema={"type": "object", "properties": {}}, cache_system=True)
+except Exception:
+    pass
+assert systems[-1] == [{"type": "text", "text": "s", "cache_control": {"type": "ephemeral"}}], systems[-1]
+assert systems[2] == "s"
 print("OK: claude usage")

@@ -185,6 +185,7 @@ def generate_structured(
     tool_name: str = "",
     tool_description: str = "",
     tier: str = "heavy",
+    cache_system: bool = False,
 ) -> dict:
     """
     Gọi Claude với Structured Outputs (output_config.format = json_schema)
@@ -199,7 +200,8 @@ def generate_structured(
     response = client.messages.create(
         model=model_for(tier),
         max_tokens=max_tokens,
-        system=system,
+        # cache_system: hướng dẫn cố định dùng lại nhiều lần (soạn từng bài) → lưu đệm, lần sau đọc giá rẻ
+        system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}] if cache_system else system,
         messages=[{"role": "user", "content": prompt}],
         output_config={
             "format": {

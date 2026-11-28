@@ -906,6 +906,7 @@ def _write_lesson(topic, chunks, document_title, language: str = "vi"):
                 tool_description="Lưu nội dung học đã biên soạn của bài.",
                 input_schema=LESSON_SCHEMA,
                 max_tokens=max_tokens,
+                cache_system=True,
             )
         except ClaudeOutputTruncated:
             continue
@@ -1041,6 +1042,9 @@ def analyze_document_with_claude(chunks, document_name: str = "", language: str 
     with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as executor:
         # Giữ thông tin người dùng / tài liệu cho từng luồng (để ghi chi phí AI đúng người)
         parent_context = contextvars.copy_context()
-        topics = list(executor.map(lambda item: parent_context.copy().run(build_topic, item), planned_topics))
+        # Bài đầu chạy một mình để ghi bộ nhớ đệm hướng dẫn soạn bài; các bài sau chạy song song và đọc lại
+        # (nếu cả loạt chạy cùng lúc thì không lượt nào đọc được phần lượt khác đang ghi)
+        first = [parent_context.copy().run(build_topic, item) for item in planned_topics[:1]]
+        topics = first + list(executor.map(lambda item: parent_context.copy().run(build_topic, item), planned_topics[1:]))
 
     return _make_unique_names(topics)
