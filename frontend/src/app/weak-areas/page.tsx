@@ -711,6 +711,8 @@ function WeakAreasPageContent() {
         .sort(
           (a, b) =>
             a.review.rank - b.review.rank ||
+            // Các buổi bắt buộc làm bài tổng hợp: buổi sớm trước (giống trang Kế hoạch)
+            (a.review.rank === -1 ? a.lesson.order - b.lesson.order : 0) ||
             (a.lesson.current as number) - (b.lesson.current as number) ||
             a.lesson.order - b.lesson.order
         )
@@ -746,10 +748,10 @@ function WeakAreasPageContent() {
 
   /* Tiếp tục luyện tập → Tài liệu học tập của môn này, mở đúng bài tiếp theo */
   // Kế hoạch đang khoá chờ bài tổng hợp: nút chính đưa về buổi cần ôn (L4)
-  // Nhiều buổi cùng chờ thì chọn như danh sách ưu tiên (điểm thấp nhất, rồi buổi sớm hơn) để khớp "1 · Ôn lại"
+  // Nhiều buổi cùng chờ thì buổi sớm nhất trước, giống trang Kế hoạch và danh sách ưu tiên
   const lockedLesson = lessons
     .filter((lesson) => lesson.status?.next.kind === "final")
-    .sort((a, b) => (a.current ?? 101) - (b.current ?? 101) || a.order - b.order)[0];
+    .sort((a, b) => a.order - b.order)[0];
   const learnHref = `/study-materials?subject=${encodeURIComponent(subject.id)}${
     analysis.nextLesson ? `&session=${encodeURIComponent(analysis.nextLesson.id)}` : ""
   }`;

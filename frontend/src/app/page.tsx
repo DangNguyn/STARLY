@@ -522,7 +522,13 @@ function buildView(data: Dashboard, todayKey: string) {
   // Cần ôn thêm: điểm hiện tại chưa đạt, hoặc bài tổng hợp trượt (Cần chú ý)
   const weakLessons = tested
     .filter((lesson) => !isPass(lesson.percent) || lesson.status.level === "attention")
-    .sort((a, b) => a.review.rank - b.review.rank || a.percent - b.percent);
+    .sort(
+      (a, b) =>
+        a.review.rank - b.review.rank ||
+        // Các buổi bắt buộc làm bài tổng hợp: buổi sớm trước (giống trang Kế hoạch)
+        (a.review.rank === -1 ? a.status.order - b.status.order : 0) ||
+        a.percent - b.percent
+    );
 
   // Cần ôn lại thêm: theo bài học (1 chương) hoặc theo chương
   let weak: WeakItem[];
