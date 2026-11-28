@@ -91,7 +91,7 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 - Trang Kế hoạch (27/11/2026): không còn khung đỏ liệt kê bài tổng hợp; mục Hôm nay có dòng khoá và nhóm "Bắt buộc" / "Mở sau bài tổng hợp". Lịch tháng (`components/study-calendar.tsx`): ô ngày ghi việc bằng chữ (`CalendarEntry.pill`: Học B3 · 40%, Ôn B2 · trễ, Tổng hợp B3), khung "Chi tiết ngày" vẽ sơ đồ `lessonPath` (Học → Quiz gốc → Ôn câu sai → Kiểm tra lại → Bài tổng hợp, "Bạn đang ở đây"), chuyển tháng không giới hạn (`shiftMonth`).
 - `backend/migrate_failed_retakes.py`: chuyển buổi ôn kẹt ở vòng lặp cũ sang `final_required` (mặc định chỉ liệt kê, `--apply` khi chủ dự án đồng ý; đã chạy 27/11 cho 5 buổi của tài khoản Đăng Nguyên).
 - Tên bài: "Bài kiểm tra · Buổi N", "Kiểm tra lại · Buổi N", "Bài tổng hợp · Buổi N". Giao diện tính số buổi từ lesson-status, không đọc từ tiêu đề cũ.
-- Mọi lượt nộp có nhận xét AI (Claude, lỗi thì Groq).
+- Lượt nộp chưa đạt (< 80%) có nhận xét AI (Claude, lỗi thì Groq); lượt đạt dùng nhận xét soạn sẵn `ai_model="Template"` (không gọi AI, cả lúc nộp lẫn `POST /assessment`; câu sai vẫn ghi đáp án đúng).
 - SQL cần chạy: `backend/supabase_flow_l4.sql`. Dọn dữ liệu mồ côi: `backend/cleanup_orphans.py` (mặc định chỉ liệt kê; `--apply` chỉ khi chủ dự án đồng ý).
 - Kiểm thử: `python test_flow_l4.py`, `python test_score_rules.py`, `node src/lib/lesson-status.test.ts`, `node src/lib/study-calendar.test.ts`.
 

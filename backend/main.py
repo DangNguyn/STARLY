@@ -5727,6 +5727,10 @@ def ensure_session_quiz(session_id: UUID):
         return {"message": "Đã tạo bài kiểm tra cho buổi học.", "quiz_id": str(quiz_id), "created": True}
 
 
+class _PassedNoAI(Exception):
+    """Bài đạt: bỏ qua bước gọi AI nhận xét lúc nộp."""
+
+
 def _extract_pages(path: str):
     """Trích chữ trước khi gọi AI; lỗi đọc file hoặc vượt trần trang → 400 kèm lời giải thích."""
     try:
@@ -8533,10 +8537,12 @@ def submit_quiz_attempt(attempt_id: UUID):
                 "Xem lại nhanh các câu sai (nếu có) để không nhầm lại."
             ]
 
-        # 12. Gọi Groq để tạo đánh giá chi tiết
+        # 12. Gọi AI tạo đánh giá chi tiết — chỉ khi chưa đạt; bài đạt dùng nhận xét soạn sẵn ở trên (đỡ chi phí)
         used_ai_assessment = False
 
         try:
+            if is_pass(score):
+                raise _PassedNoAI()
             analysis_payload = {
                 "score": score,
                 "correct_count": correct_count,
@@ -8687,6 +8693,9 @@ CẤU TRÚC:
             assessment_data = generated_assessment
             used_ai_assessment = True
 
+        except _PassedNoAI:
+            pass
+
         except Exception as ai_error:
             print(
                 "Groq gặp lỗi, sử dụng đánh giá dự phòng:",
@@ -8712,7 +8721,7 @@ CẤU TRÚC:
                     "ai_model": (
                         "Groq"
                         if used_ai_assessment
-                        else "Fallback"
+                        else "Template" if is_pass(score) else "Fallback"
                     ),
                     "assessment_status": "completed"
                 })

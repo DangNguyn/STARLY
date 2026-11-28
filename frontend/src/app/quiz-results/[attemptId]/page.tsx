@@ -236,7 +236,7 @@ export default function QuizResultPage() {
   useEffect(() => {
     if (!result) return;
     // Nhận xét thật của AI (Claude, hoặc Groq khi Claude lỗi); "Fallback" là câu mẫu → nhờ AI đánh giá
-    if (["Claude", "Groq"].includes(String(result.ai_assessment?.ai_model || ""))) {
+    if (["Claude", "Groq", "Template"].includes(String(result.ai_assessment?.ai_model || ""))) {
       setAiAssessment(result.ai_assessment);
       return;
     }

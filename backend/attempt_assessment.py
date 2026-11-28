@@ -19,7 +19,30 @@ from claude_client import generate_structured, is_claude_configured
 
 ASSESSMENT_MODEL_TAG = "Claude"
 # Đánh giá thật (không phải câu mẫu "Fallback"): Claude, hoặc Groq khi Claude lỗi
-AI_ASSESSMENT_TAGS = ("Claude", "Groq")
+AI_ASSESSMENT_TAGS = ("Claude", "Groq", "Template")
+
+
+def _passed_template(questions, score: int, correct: int, total: int, language: str) -> dict:
+    """Bài đạt (≥ 80%): nhận xét soạn sẵn thay cho gọi AI (đỡ chi phí); câu sai vẫn ghi đáp án đúng."""
+    en = language == "en"
+    mistakes = [
+        {
+            "question_number": number,
+            "text": (f"Correct answer: {_answer_text(item.get('correct_answer'), item.get('options'))}" if en
+                     else f"Đáp án đúng: {_answer_text(item.get('correct_answer'), item.get('options'))}"),
+        }
+        for number, item in enumerate(questions, start=1)
+        if not item.get("is_correct")
+    ]
+    return {
+        "verdict": "Passed: you have mastered this lesson." if en else "Đạt: bạn đã nắm vững bài này.",
+        "summary": (f"{correct}/{total} correct ({score}%)." if en else f"Đúng {correct}/{total} câu ({score}%)."),
+        "strengths": [],
+        "weak_areas": [],
+        "study_plan": {},
+        "mistakes": mistakes,
+        "recommendations": [],
+    }
 
 ASSESSMENT_SCHEMA = {
     "type": "object",
@@ -159,7 +182,10 @@ def build_attempt_assessment(result: dict, language: str = "vi") -> dict:
         + "\n\n".join(lines)
     )
 
-    data, model_tag = _generate_assessment(prompt)
+    if tier == "none":
+        data, model_tag = _passed_template(questions, score, correct, total, language), "Template"
+    else:
+        data, model_tag = _generate_assessment(prompt)
 
     # Gắn vị trí thật (trang, chương, tài liệu) cho từng nhóm điểm yếu
     weak_areas = []

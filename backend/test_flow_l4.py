@@ -318,10 +318,17 @@ assessment = aa.build_attempt_assessment({
     "total_questions": 10, "correct_count": 9, "results": [],
     "assessment_extras": {"kind": "original", "next_session": {"topic_name": "Bài 2", "date": "27/11"}},
 })
-assert assessment["ai_model"] == "Groq" and assessment["mastery_level"] == "mastered"
+# Bài đạt (≥ 80%): nhận xét soạn sẵn, không gọi AI, vẫn gợi ý buổi kế tiếp
+assert assessment["ai_model"] == "Template" and assessment["mastery_level"] == "mastered"
 texts = [item for item in assessment["recommendations"] if isinstance(item, str)]
 assert texts and "Bài 2" in texts[0], texts
-print("F. Groq dự phòng + gợi ý buổi kế tiếp: OK")
+# Bài chưa đạt: Claude lỗi thì Groq nhận xét
+weak = aa.build_attempt_assessment({
+    "total_questions": 10, "correct_count": 5, "results": [],
+    "assessment_extras": {"kind": "original"},
+})
+assert weak["ai_model"] == "Groq" and weak["mastery_level"] == "needs_review"
+print("F. Bài đạt dùng nhận xét soạn sẵn, chưa đạt thì Groq dự phòng: OK")
 
 # ---- G. Tạo bài tổng hợp lỗi → buổi ôn KHÔNG quay về "pending" (vòng lặp cũ); nộp lại thì tạo được ----
 db = fresh_db()
