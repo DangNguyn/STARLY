@@ -577,21 +577,30 @@ def build_outline(chunks):
     return outline
 
 
-def summarize_outline_chapters(outline):
+def fill_missing_chapters(items, document_name: str = ""):
+    """
+    Tên chương cho từng bài. AI để trống chương thì lấy chương của bài liền trước (bài đầu: chương có tên đầu tiên);
+    cả tài liệu không có chương thì dùng tên tài liệu. Không lấy tên mục làm chương (mỗi mục thành một "chương" giả).
+    """
+    names = [_clean_text(item.get("chapter"), 150).replace("\n", " ") for item in items]
+    last = next((name for name in names if name), "") or (
+        os.path.splitext(os.path.basename(document_name or ""))[0].strip() or "Giáo trình"
+    )
+    filled = []
+    for name in names:
+        last = name or last
+        filled.append(last)
+    return filled
+
+
+def summarize_outline_chapters(outline, document_name: str = ""):
     """Gom mục lục thành danh sách chương (kèm dải chunk) để hiển thị và chọn trọng tâm."""
     chapters = []
-    for item in outline:
-        if item.get("kind") == "non_learning":
-            continue
+    learning = [item for item in outline if item.get("kind") != "non_learning"]
+    for item, chapter in zip(learning, fill_missing_chapters(learning, document_name)):
         indices = [int(index) for index in item.get("source_chunk_indices") or []]
         if not indices:
             continue
-        chapter = (
-            _clean_text(item.get("chapter"), 150).replace("\n", " ")
-            or _clean_text(item.get("section"), 150).replace("\n", " ")
-            or _clean_text(item.get("name"), 150).replace("\n", " ")
-            or "Nội dung khác"
-        )
         if not chapters or chapters[-1]["name"] != chapter:
             chapters.append({
                 "name": chapter,
@@ -961,8 +970,8 @@ def analyze_document_with_claude(chunks, document_name: str = "", language: str 
 
     planned_topics = []
 
-    for lesson in lessons:
-        chapter = _clean_text(lesson.get("chapter"), 150).replace("\n", " ")
+    # Cùng cách đặt tên chương với bước xem trước (summarize_outline_chapters) để chọn trọng tâm khớp
+    for lesson, chapter in zip(lessons, fill_missing_chapters(lessons, document_name)):
         section = _clean_text(lesson.get("section"), 150).replace("\n", " ")
         name = _clean_text(lesson.get("name"), 140).replace("\n", " ")
 

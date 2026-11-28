@@ -50,35 +50,6 @@ from flashcard_decks import router as flashcard_decks_router
 load_dotenv()
 
 
-def parse_ai_json(raw_text: str):
-    """
-    Chuyển nội dung JSON do AI trả về thành Python object.
-    """
-
-    text = raw_text.strip()
-
-    # Loại bỏ Markdown code fence nếu có
-    text = re.sub(
-        r"^```(?:json)?\s*|\s*```$",
-        "",
-        text,
-        flags=re.IGNORECASE
-    ).strip()
-
-    try:
-        return json.loads(text)
-
-    except json.JSONDecodeError:
-        # Thử lấy phần JSON object trong nội dung trả về
-        start = text.find("{")
-        end = text.rfind("}")
-
-        if start == -1 or end == -1 or end < start:
-            raise ValueError("AI không trả về JSON hợp lệ.")
-
-        return json.loads(text[start:end + 1])
-
-
 def create_topic_source_key(hierarchy: str, name: str):
     """
     Tạo mã định danh ổn định cho chủ đề AI dựa trên cấu trúc tài liệu.
@@ -126,25 +97,6 @@ def get_main_topic_title(value: str) -> str:
     title = re.sub(r"[.;:,|]+\s*$", "", title)
     title = re.sub(r"\s{2,}", " ", title).strip()
     return title or "Chủ đề học tập"
-
-
-def get_section_heading(value: str) -> str:
-    """Clean a lesson heading while preserving its source section number."""
-    heading = str(value or "").strip()
-    heading = re.sub(
-        r"^\s*(?:(?:\d{1,2}[/-]){2}\d{2,4}|\d{4}[/-]\d{1,2}[/-]\d{1,2})\s*[-–—:.,]?\s*",
-        "",
-        heading
-    )
-    heading = re.sub(
-        r"^\s*(?:chapter|chương)\s*\d+\s*[:.-]?\s*",
-        "",
-        heading,
-        flags=re.IGNORECASE
-    )
-    heading = re.sub(r"[.;:,|]+\s*$", "", heading)
-    heading = re.sub(r"\s{2,}", " ", heading).strip()
-    return heading or "Nội dung học tập"
 
 
 def is_generic_topic_name(value: str) -> bool:
@@ -250,60 +202,6 @@ def is_heading_or_metadata_line(value: str) -> bool:
     return bool(HEADING_OR_METADATA_PATTERN.match(candidate.strip()))
 
 
-def extract_vocabulary_rows(raw_content: str):
-    """Extract common word/POS/pronunciation/meaning sequences into rows."""
-    content = re.sub(r"\s+", " ", str(raw_content or "")).strip()
-    marker = re.search(r"\b(?:nghĩa|meaning)\b", content, flags=re.IGNORECASE)
-
-    if marker:
-        content = content[marker.end():].strip(" :-")
-
-    if not content:
-        return []
-
-    part_of_speech = (
-        r"adj|adv|v|n|prep|pron|conj|"
-        r"tính từ|động từ|danh từ|trạng từ"
-    )
-    entry_pattern = re.compile(
-        rf"(?P<word>[A-Za-z][A-Za-z' -]*?)\s*"
-        rf"\((?P<pos>{part_of_speech})\)\s*"
-        rf"(?P<details>.*?)(?=\s+[A-Za-z][A-Za-z' -]*\s*"
-        rf"\((?:{part_of_speech})\)|$)",
-        flags=re.IGNORECASE
-    )
-
-    rows = []
-
-    for match in entry_pattern.finditer(content):
-        word = match.group("word").strip(" -")
-        details = match.group("details").strip()
-        pronunciation_match = re.match(
-            r"(?P<pronunciation>/[^/]+/)\s*(?P<meaning>.*)",
-            details
-        )
-        pronunciation = (
-            pronunciation_match.group("pronunciation").strip()
-            if pronunciation_match
-            else ""
-        )
-        meaning = (
-            pronunciation_match.group("meaning").strip()
-            if pronunciation_match
-            else details
-        )
-
-        if word and meaning:
-            rows.append([
-                word,
-                match.group("pos").strip(),
-                pronunciation,
-                meaning.rstrip(" .;")
-            ])
-
-    return rows[:30]
-
-
 def extract_learning_lines(raw_content: str):
     """Remove common document noise before the fallback lesson is built."""
     lines = []
@@ -326,72 +224,6 @@ def extract_learning_lines(raw_content: str):
     return lines
 
 
-def get_learning_bullets(heading: str, raw_content: str):
-    """Keep concise learning statements while excluding section labels."""
-    normalized_heading = get_main_topic_title(
-        heading
-    ).casefold()
-    bullets = []
-
-    for line in extract_learning_lines(raw_content):
-        if is_heading_or_metadata_line(line):
-            continue
-
-        parts = [
-            part.strip()
-            for part in re.split(r"\s*\n\s*", line)
-            if part.strip()
-        ]
-
-        for part in parts:
-            part = re.sub(r"^(?:[-*•]|\d+[.)])\s*", "", part).strip()
-            normalized_part = get_main_topic_title(part).casefold()
-
-            if not part or normalized_part == normalized_heading:
-                continue
-
-            if re.match(
-                r"^\s*(?:\d+\.)+\d*\s+\S",
-                part
-            ):
-                continue
-
-            if re.match(
-                r"^\s*(?:chapter|chương|unit|lesson|module|"
-                r"part|bài)\b",
-                part,
-                flags=re.IGNORECASE
-            ):
-                continue
-
-            if len(part) > 180:
-                sentences = [
-                    sentence.strip()
-                    for sentence in re.split(
-                        r"(?<=[.!?])\s+",
-                        part
-                    )
-                    if sentence.strip()
-                ]
-                bullets.extend(sentences or [part[:180].rstrip() + "..."])
-            else:
-                bullets.append(part)
-
-    unique_bullets = []
-    seen_bullets = set()
-
-    for bullet in bullets:
-        normalized_bullet = bullet.casefold()
-
-        if normalized_bullet in seen_bullets:
-            continue
-
-        seen_bullets.add(normalized_bullet)
-        unique_bullets.append(bullet)
-
-    return unique_bullets[:5]
-
-
 def is_structural_heading(value: str) -> bool:
     candidate = re.sub(
         r"^(?:[-*•]|\d+[.)])\s*",
@@ -411,105 +243,6 @@ def is_structural_heading(value: str) -> bool:
             candidate
         )
     )
-
-
-def extract_structural_sections(raw_content: str):
-    """Split content when the source explicitly contains Unit/Chapter headings."""
-    groups = []
-    current_heading = None
-    current_lines = []
-    preamble = []
-
-    for line in extract_learning_lines(raw_content):
-        clean_line = re.sub(
-            r"^(?:[-*•]|\d+[.)])\s*",
-            "",
-            line
-        ).strip()
-
-        if is_structural_heading(clean_line):
-            if current_heading:
-                groups.append((current_heading, current_lines))
-
-            current_heading = get_main_topic_title(clean_line)
-            current_lines = []
-            continue
-
-        if current_heading:
-            current_lines.append(clean_line)
-        else:
-            preamble.append(clean_line)
-
-    if current_heading:
-        groups.append((current_heading, current_lines))
-
-    return preamble, groups
-
-
-def build_fallback_section(raw_content: str, page_number=None):
-    """Create a concise lesson from text when the AI provider is unavailable."""
-    lines = extract_learning_lines(raw_content)
-
-    if not lines:
-        return None
-
-    first_line = lines[0]
-    is_explicit_heading = re.match(
-        r"^\s*(?:unit|chapter|lesson|module|part|chương|bài)\b",
-        first_line,
-        flags=re.IGNORECASE
-    )
-    looks_like_heading = (
-        bool(is_explicit_heading)
-        or (
-            len(first_line) <= 120
-            and not re.search(r"[.!?;:]$", first_line)
-            and not first_line.startswith(("-", "•", "*"))
-        )
-    )
-
-    heading = (
-        get_main_topic_title(first_line)
-        if looks_like_heading
-        else "Nội dung học tập"
-    )
-    content_lines = lines[1:] if looks_like_heading else lines
-    content_text = " ".join(content_lines).strip()
-
-    sentences = [
-        sentence.strip()
-        for sentence in re.split(
-            r"(?<=[.!?])\s+",
-            content_text
-        )
-        if sentence.strip()
-    ]
-
-    if not sentences and content_text:
-        sentences = [
-            item.strip()
-            for item in re.split(r"\s*[•-]\s*", content_text)
-            if item.strip()
-        ]
-
-    if not sentences:
-        return None
-
-    return {
-        "heading": heading or (
-            f"Nội dung trang {page_number}"
-            if page_number is not None
-            else "Nội dung học tập"
-        ),
-        "content": "\n".join(sentences[:4])[:700],
-        "key_points": [
-            point[:220]
-            for point in sentences[:4]
-            if point.casefold() != heading.casefold()
-        ],
-        "table": None,
-        "subsections": []
-    }
 
 
 def generate_study_dates(
@@ -654,531 +387,6 @@ def check_flow_l4_columns():
         )
 
 
-
-
-def analyze_chunk_batch(chunks, language: str = "vi"):
-    """
-    Phân tích các đoạn tài liệu và tạo chủ đề học tập
-    có cấu trúc mục, tiểu mục và ý chính.
-
-    Đảm bảo:
-    - Chỉ sử dụng chunk_index có trong dữ liệu đầu vào.
-    - Không để một chunk bị phân bổ vào nhiều chủ đề.
-    - Không bỏ sót chunk khi AI trả thiếu dữ liệu.
-    - Nội dung học được chia thành các mục riêng biệt.
-    - Chuẩn hóa dữ liệu AI trước khi lưu vào database.
-    """
-
-    if not chunks:
-        return []
-
-    chunk_contents = []
-    valid_chunk_indices = set()
-    chunk_by_index = {}
-
-    for chunk in chunks:
-        try:
-            chunk_index = int(chunk["chunk_index"])
-        except (KeyError, TypeError, ValueError):
-            continue
-
-        if chunk_index in valid_chunk_indices:
-            continue
-
-        valid_chunk_indices.add(chunk_index)
-        chunk_by_index[chunk_index] = chunk
-
-        chunk_contents.append({
-            "chunk_index": chunk_index,
-            "page_number": chunk.get("page_number"),
-            "content": str(chunk.get("content") or "")
-        })
-
-    if not chunk_contents:
-        raise ValueError(
-            "Không tìm thấy đoạn tài liệu hợp lệ để phân tích."
-        )
-
-    prompt = f"""
-Bạn là chuyên gia thiết kế nội dung học tập cho sinh viên đại học.
-
-Nhiệm vụ: phân tích tài liệu, chia thành các chủ đề học tập
-và biên soạn nội dung học ngắn gọn, có cấu trúc rõ ràng.
-
-{language_rule(language)}
-
-YÊU CẦU PHÂN TÍCH:
-
-1. Chỉ sử dụng kiến thức có trong tài liệu được cung cấp.
-2. Không tự bổ sung kiến thức ngoài tài liệu.
-3. Giữ nguyên tên chương, mục và tiểu mục nếu tài liệu có.
-4. Nếu không có tiêu đề, đặt tên ngắn gọn, đúng nội dung.
-5. Không tạo chủ đề trùng lặp.
-6. Mỗi chủ đề có hierarchy thể hiện vị trí trong giáo trình.
-7. difficulty_level là số nguyên từ 1 đến 5.
-8. estimated_minutes là thời gian học dự kiến.
-9. source_chunk_indices phải chứa đúng các chunk được sử dụng.
-10. Chỉ sử dụng chunk_index xuất hiện trong dữ liệu đầu vào.
-11. Không tự tạo chunk_index.
-12. Phải phân bổ TOÀN BỘ các chunk đầu vào.
-13. Mỗi chunk chỉ được gán vào MỘT chủ đề phù hợp nhất.
-14. Nếu đoạn văn là phần tiếp nối của chủ đề trước,
-    hãy gộp vào chủ đề đó.
-
-YÊU CẦU QUAN TRỌNG VỀ NỘI DUNG HỌC:
-
-15. Chỉ giữ kiến thức thực sự cần học của chủ đề:
-    định nghĩa, từ vựng, quy tắc, đặc điểm, nguyên lý,
-    quy trình, công thức, ví dụ và thông tin giải thích.
-16. Loại bỏ ngày tháng, số trang, đầu trang, chân trang,
-    mục lục, lời chào, quảng cáo, chỉ dẫn thao tác,
-    dòng "Tip", "Note", "Lưu ý", "Chú thích" hoặc metadata
-    không phải kiến thức của bài.
-17. Không sao chép toàn bộ giáo trình thành các đoạn văn dài.
-18. Phải nhận diện đúng cấu trúc: tên tài liệu/chương/unit là heading
-    hoặc hierarchy; đề mục như Vocabulary, Grammar, Reading là heading;
-    phần giải thích và dữ liệu bên dưới mới là content của đề mục đó.
-19. Heading chỉ là tên mục; giữ nguyên số mục của tài liệu như
-    1.1 hoặc 1.1.1 nếu có, nhưng không đưa nội dung, ngày tháng
-    hoặc tên tài liệu vào content.
-20. Content phải là phần giải thích kiến thức thật của mục,
-    chỉ gồm tối đa 5 ý chính ngắn, mỗi ý một dòng, mỗi ý không quá
-    180 ký tự. Không viết thành đoạn văn dài.
-    Không được đưa heading, tên tài liệu, tên Unit/Chapter, số mục 1.1
-    hoặc nhãn "Tip/Note" vào content.
-21. key_points gồm 2-5 ý kiến thức ngắn lấy từ content;
-    tuyệt đối không dùng lại heading, tên Unit, dòng Tip,
-    dòng Chú thích hoặc tiêu đề phụ làm key_points.
-22. Nếu dữ liệu là Vocabulary/Từ vựng, bắt buộc dùng table với
-    headers ["Từ", "Loại từ", "Phiên âm", "Nghĩa"], mỗi từ một dòng.
-    Không dồn danh sách từ vựng vào content.
-23. Nếu dữ liệu có cấu trúc so sánh, phân loại, thuật ngữ,
-    công thức hoặc quy trình theo cột, hãy dùng table thay vì
-    dồn thành một đoạn văn.
-24. Chỉ tạo tiểu mục khi nội dung thực sự có cấu trúc.
-25. Không chia nhỏ một ý thành quá nhiều mục vụn vặt.
-26. Không lặp lại cùng một kiến thức ở nhiều mục.
-
-CẤU TRÚC content_sections:
-
-Mỗi chủ đề có danh sách content_sections.
-Mỗi phần tử gồm:
-
-- heading: tiêu đề mục hoặc tiểu mục.
-- content: chuỗi các ý chính ngắn gọn, mỗi ý cách nhau bằng ký tự xuống dòng.
-- key_points: danh sách các ý chính.
-- table: bảng kiến thức nếu phù hợp, gồm headers và rows.
-- subsections: danh sách các tiểu mục con,
-  sử dụng cùng cấu trúc trên.
-
-DỮ LIỆU TÀI LIỆU:
-
-{json.dumps(chunk_contents, ensure_ascii=False)}
-
-Trả về JSON theo cấu trúc:
-
-{{
-    "topics": [
-        {{
-            "hierarchy": "Chương 1 > Mục 1.1",
-            "name": "Tên chủ đề",
-            "description": "Mô tả ngắn gọn chủ đề",
-            "difficulty_level": 3,
-            "estimated_minutes": 30,
-            "source_chunk_indices": [0, 1],
-            "content_sections": [
-                {{
-                    "heading": "Khái niệm cơ bản",
-                    "content": "Ý chính thứ nhất.\nÝ chính thứ hai.",
-                    "key_points": [
-                        "Ý chính thứ nhất",
-                        "Ý chính thứ hai"
-                    ],
-                    "table": {
-                        "headers": ["Thuật ngữ", "Ý nghĩa"],
-                        "rows": [["address", "địa chỉ"]]
-                    },
-                    "subsections": [
-                        {{
-                            "heading": "Đặc điểm",
-                            "content": "Ý chính của tiểu mục.",
-                            "key_points": [
-                                "Đặc điểm quan trọng"
-                            ],
-                            "subsections": []
-                        }}
-                    ]
-                }}
-            ]
-        }}
-    ]
-}}
-
-Chỉ trả về JSON hợp lệ.
-"""
-
-    raw_result = generate_text(prompt)
-    result = parse_ai_json(raw_result)
-
-    if not isinstance(result, dict):
-        raise ValueError(
-            "Kết quả phân tích tài liệu không hợp lệ."
-        )
-
-    ai_topics = result.get("topics", [])
-
-    if not isinstance(ai_topics, list):
-        raise ValueError(
-            "Danh sách chủ đề AI trả về không hợp lệ."
-        )
-
-    def normalize_section(raw_section, depth=0):
-        if not isinstance(raw_section, dict) or depth > 4:
-            return None
-
-        raw_heading = str(
-            raw_section.get("heading") or ""
-        ).strip()
-
-        if not raw_heading:
-            return None
-
-        if NON_LEARNING_LINE_PATTERN.match(raw_heading):
-            return None
-
-        heading = get_section_heading(raw_heading)
-
-        raw_content = str(
-            raw_section.get("content") or ""
-        ).strip()
-        preamble, structural_sections = (
-            extract_structural_sections(raw_content)
-        )
-
-        generated_subsections = []
-
-        if structural_sections:
-            if is_generic_topic_name(heading):
-                heading = structural_sections[0][0]
-                content_source = "\n".join(
-                    preamble + structural_sections[0][1]
-                )
-                structural_sections = structural_sections[1:]
-            else:
-                content_source = raw_content
-
-            for subsection_heading, subsection_lines in (
-                structural_sections
-            ):
-                subsection_content = get_learning_bullets(
-                    subsection_heading,
-                    "\n".join(subsection_lines)
-                )
-
-                if subsection_content:
-                    generated_subsections.append({
-                        "heading": subsection_heading,
-                        "content": "\n".join(subsection_content),
-                        "key_points": [],
-                        "table": None,
-                        "subsections": []
-                    })
-        else:
-            content_source = raw_content
-
-        content = get_learning_bullets(
-            heading,
-            content_source
-        )
-
-        raw_key_points = raw_section.get("key_points", [])
-        key_points = []
-
-        if isinstance(raw_key_points, list):
-            for point in raw_key_points:
-                point_text = str(point or "").strip()
-
-                if point_text and point_text not in key_points:
-                    key_points.append(point_text)
-
-                if len(key_points) >= 8:
-                    break
-
-        raw_subsections = raw_section.get("subsections", [])
-        subsections = []
-
-        if isinstance(raw_subsections, list):
-            for child in raw_subsections:
-                normalized_child = normalize_section(
-                    child,
-                    depth + 1
-                )
-
-                if normalized_child:
-                    subsections.append(normalized_child)
-
-        subsections = generated_subsections + subsections
-
-        key_points = get_content_key_points(
-            heading,
-            key_points
-        )
-
-        table = None
-        raw_table = raw_section.get("table")
-
-        if isinstance(raw_table, dict):
-            raw_headers = raw_table.get("headers", [])
-            raw_rows = raw_table.get("rows", [])
-
-            if (
-                isinstance(raw_headers, list)
-                and len(raw_headers) >= 2
-                and isinstance(raw_rows, list)
-            ):
-                headers = [
-                    str(header).strip()
-                    for header in raw_headers
-                    if str(header).strip()
-                ]
-                rows = []
-
-                for raw_row in raw_rows:
-                    if not isinstance(raw_row, list):
-                        continue
-
-                    row = [
-                        str(cell).strip()
-                        for cell in raw_row[:len(headers)]
-                    ]
-
-                    if len(row) == len(headers) and any(row):
-                        rows.append(row)
-
-                if headers and rows:
-                    table = {
-                        "headers": headers[:6],
-                        "rows": rows[:20]
-                    }
-
-        vocabulary_heading = re.search(
-            r"\b(?:vocabulary|từ vựng)\b",
-            heading,
-            flags=re.IGNORECASE
-        )
-        vocabulary_content = re.search(
-            r"\b(?:vocabulary|từ vựng)\b",
-            raw_content,
-            flags=re.IGNORECASE
-        )
-        if not table and (
-            vocabulary_heading
-            or (
-                vocabulary_content
-                and is_generic_topic_name(heading)
-            )
-        ):
-            vocabulary_rows = extract_vocabulary_rows(raw_content)
-
-            if vocabulary_rows:
-                table = {
-                    "headers": [
-                        "Từ",
-                        "Loại từ",
-                        "Phiên âm",
-                        "Nghĩa"
-                    ],
-                    "rows": vocabulary_rows
-                }
-                content = []
-                key_points = []
-
-        if not content and key_points:
-            content = get_learning_bullets(
-                heading,
-                "\n".join(key_points)
-            )
-
-        if not content and not key_points and not table and not subsections:
-            return None
-
-        return {
-            "heading": heading,
-            "content": "\n".join(content),
-            "key_points": key_points,
-            "table": table,
-            "subsections": subsections
-        }
-
-    normalized_topics = []
-    assigned_chunk_indices = set()
-
-    for topic in ai_topics:
-        if not isinstance(topic, dict):
-            continue
-
-        raw_indices = topic.get("source_chunk_indices", [])
-
-        if not isinstance(raw_indices, list):
-            continue
-
-        topic_indices = []
-
-        for raw_index in raw_indices:
-            try:
-                chunk_index = int(raw_index)
-            except (TypeError, ValueError):
-                continue
-
-            if chunk_index not in valid_chunk_indices:
-                continue
-
-            if chunk_index in assigned_chunk_indices:
-                continue
-
-            if chunk_index in topic_indices:
-                continue
-
-            topic_indices.append(chunk_index)
-
-        if not topic_indices:
-            continue
-
-        name = str(topic.get("name") or "").strip()
-
-        if not name:
-            name = "Chủ đề học tập"
-
-        hierarchy = str(
-            topic.get("hierarchy") or "Nội dung giáo trình"
-        ).strip()
-
-        description = str(
-            topic.get("description") or ""
-        ).strip()
-
-        if not description:
-            description = (
-                "Nội dung học tập được trích xuất từ giáo trình: "
-                + name
-            )
-
-        try:
-            difficulty_level = int(
-                topic.get("difficulty_level", 3)
-            )
-        except (TypeError, ValueError):
-            difficulty_level = 3
-
-        difficulty_level = max(
-            1,
-            min(5, difficulty_level)
-        )
-
-        try:
-            estimated_minutes = int(
-                topic.get("estimated_minutes", 15)
-            )
-        except (TypeError, ValueError):
-            estimated_minutes = 15
-
-        estimated_minutes = max(
-            5,
-            estimated_minutes
-        )
-
-        raw_sections = topic.get("content_sections", [])
-        content_sections = []
-
-        if isinstance(raw_sections, list):
-            for raw_section in raw_sections:
-                normalized_section = normalize_section(
-                    raw_section
-                )
-
-                if normalized_section:
-                    content_sections.append(normalized_section)
-
-        if not content_sections:
-            content_sections = [{
-                "heading": name,
-                "content": description,
-                "key_points": [],
-                "subsections": []
-            }]
-
-        normalized_topics.append({
-            "hierarchy": hierarchy,
-            "name": name,
-            "description": description,
-            "difficulty_level": difficulty_level,
-            "estimated_minutes": estimated_minutes,
-            "source_chunk_indices": topic_indices,
-            "content_sections": content_sections
-        })
-
-        assigned_chunk_indices.update(topic_indices)
-
-    # Bảo đảm không bỏ sót nội dung khi AI phân tích thiếu chunk.
-    missing_chunk_indices = [
-        chunk_index
-        for chunk_index in sorted(valid_chunk_indices)
-        if chunk_index not in assigned_chunk_indices
-    ]
-
-    if missing_chunk_indices:
-        missing_chunks = [
-            chunk_by_index[index]
-            for index in missing_chunk_indices
-        ]
-
-        page_numbers = sorted({
-            str(chunk.get("page_number"))
-            for chunk in missing_chunks
-            if chunk.get("page_number") is not None
-        })
-
-        page_description = (
-            " Các trang liên quan: "
-            + ", ".join(page_numbers)
-            if page_numbers
-            else ""
-        )
-
-        fallback_sections = []
-
-        for chunk in missing_chunks:
-            fallback_section = build_fallback_section(
-                chunk.get("content") or "",
-                chunk.get("page_number")
-            )
-
-            if fallback_section:
-                fallback_sections.append(fallback_section)
-
-        normalized_topics.append({
-            "hierarchy": "Nội dung bổ sung",
-            "name": "Nội dung chưa được phân loại",
-            "description": (
-                "Các đoạn giáo trình AI chưa phân loại được. "
-                "Nội dung gốc vẫn được giữ lại để sinh viên học."
-                + page_description
-            ),
-            "difficulty_level": 2,
-            "estimated_minutes": max(
-                10,
-                len(missing_chunk_indices) * 5
-            ),
-            "source_chunk_indices": missing_chunk_indices,
-            "content_sections": fallback_sections
-        })
-
-    if not normalized_topics:
-        raise ValueError(
-            "AI không tạo được chủ đề học tập từ tài liệu."
-        )
-
-    return normalized_topics
 
 
 # ==============================
@@ -1410,6 +618,57 @@ def create_exam_plan(plan: ExamPlanCreate):
             detail=f"Không thể tạo kế hoạch ôn thi: {str(error)}"
         )
 
+
+
+@app.delete("/api/exam-plans/{exam_plan_id}/abandon")
+def abandon_empty_exam_plan(exam_plan_id: UUID):
+    """
+    Dọn kế hoạch tạo dở khi bước đọc tài liệu lỗi (trang tạo kế hoạch gọi).
+    Chỉ xoá được kế hoạch CHƯA có buổi học nào; kèm tài liệu, đoạn, bài học, file và môn (nếu môn không còn kế hoạch khác).
+    """
+    user_id = current_user_id()
+    plan_id = str(exam_plan_id)
+    plan = (
+        supabase.table("exam_plans").select("id, subject_id").eq("id", plan_id).eq("user_id", user_id).limit(1).execute()
+    ).data or []
+    if not plan:
+        raise HTTPException(status_code=404, detail="Không tìm thấy kế hoạch.")
+    topic_ids = [
+        str(row["id"])
+        for row in (supabase.table("topics").select("id").eq("exam_plan_id", plan_id).eq("user_id", user_id).execute()).data or []
+    ]
+    if topic_ids:
+        sessions = (
+            supabase.table("study_sessions").select("id").in_("topic_id", topic_ids).eq("user_id", user_id).limit(1).execute()
+        ).data or []
+        if sessions:
+            raise HTTPException(status_code=409, detail="Kế hoạch đã có lịch học, không xoá tự động.")
+
+    materials = (
+        supabase.table("study_materials").select("id, storage_path").eq("exam_plan_id", plan_id).eq("user_id", user_id).execute()
+    ).data or []
+    paths = [row["storage_path"] for row in materials if row.get("storage_path")]
+    if paths:
+        try:
+            supabase.storage.from_("study-materials").remove(paths)
+        except Exception as error:
+            print("Không xoá được file tài liệu trên Storage:", str(error))
+    for material in materials:
+        supabase.table("material_chunks").delete().eq("material_id", str(material["id"])).execute()
+    if materials:
+        supabase.table("study_materials").delete().eq("exam_plan_id", plan_id).eq("user_id", user_id).execute()
+    if topic_ids:
+        supabase.table("topics").delete().eq("exam_plan_id", plan_id).eq("user_id", user_id).execute()
+    supabase.table("exam_plans").delete().eq("id", plan_id).eq("user_id", user_id).execute()
+
+    subject_id = plan[0].get("subject_id")
+    if subject_id:
+        others = (
+            supabase.table("exam_plans").select("id").eq("subject_id", subject_id).eq("user_id", user_id).limit(1).execute()
+        ).data or []
+        if not others:
+            supabase.table("subjects").delete().eq("id", subject_id).eq("user_id", user_id).execute()
+    return {"success": True, "deleted_plan_id": plan_id}
 
 
 @app.get("/api/exam-plans")
@@ -4384,7 +3643,7 @@ def preview_material_outline(file: UploadFile = File(...)):
             )
 
         outline = build_outline(chunks)
-        chapters = summarize_outline_chapters(outline)
+        chapters = summarize_outline_chapters(outline, original_name)
         page_by_chunk = {chunk["chunk_index"]: chunk["page_number"] for chunk in chunks}
 
         for chapter in chapters:
@@ -11555,208 +10814,138 @@ def analyze_study_material(material_id: UUID):
             for chunk in chunks
         }
 
-        # 4.1. Ưu tiên Claude: đọc toàn bộ tài liệu để dựng mục lục
-        # chương/mục, rồi biên soạn nội dung học cho từng bài.
-        claude_topics = None
-        analyzer_used = "groq"
-        claude_error = None
+        # 4. Claude đọc toàn bộ tài liệu, dựng mục lục chương/mục rồi biên soạn từng bài.
+        # Không còn dự phòng Groq (28/11/2026): Groq sinh chương giả và nội dung kém;
+        # Claude lỗi giữa chừng thì báo lỗi để người dùng thử lại.
+        analyzer_used = "claude"
+        try:
+            batch_topics = analyze_document_with_claude(
+                chunks,
+                material.get("file_name") or "",
+                content_lang,
+            )
+        except Exception as analysis_error:
+            print("Claude không phân tích được tài liệu:", str(analysis_error))
+            raise HTTPException(
+                status_code=503,
+                detail="AI (Claude) đang gặp sự cố khi đọc tài liệu. Hãy thử lại sau ít phút.",
+            )
 
-        if is_claude_configured():
-            try:
-                claude_topics = analyze_document_with_claude(
-                    chunks,
-                    material.get("file_name") or "",
-                    content_lang,
-                )
-                analyzer_used = "claude"
-            except Exception as analysis_error:
-                claude_error = str(analysis_error)
-                print(
-                    "Claude không phân tích được tài liệu, "
-                    "chuyển sang Groq:",
-                    claude_error
-                )
+        for item in batch_topics:
+            if not isinstance(item, dict):
+                continue
 
-        # 4.2. Nếu không dùng được Claude, quay về cách cũ:
-        # chia nhóm 5 đoạn và phân tích bằng Groq.
-        batch_starts = (
-            [0]
-            if claude_topics is not None
-            else range(0, len(chunks), 5)
-        )
+            name = str(item.get("name", "")).strip()
 
-        for start in batch_starts:
-            batch = chunks[start:start + 5]
+            if not name:
+                continue
+
+            hierarchy = str(item.get("hierarchy") or "").strip()
 
             try:
-                if claude_topics is not None:
-                    batch_topics = claude_topics
+                difficulty = int(
+                    item.get("difficulty_level", 3)
+                )
+                estimated_minutes = int(
+                    item.get("estimated_minutes", 30)
+                )
+            except (TypeError, ValueError):
+                continue
+
+            if estimated_minutes <= 0:
+                continue
+
+            source_chunk_ids = []
+
+            source_indices = item.get(
+                "source_chunk_indices", []
+            )
+
+            if isinstance(source_indices, list):
+                for raw_index in source_indices:
+                    try:
+                        chunk_index = int(raw_index)
+                    except (TypeError, ValueError):
+                        continue
+
+                    chunk_id = chunk_id_by_index.get(
+                        chunk_index
+                    )
+
+                    if (
+                        chunk_id
+                        and chunk_id not in source_chunk_ids
+                    ):
+                        source_chunk_ids.append(chunk_id)
+
+            content_sections = item.get(
+                "content_sections", []
+            )
+
+            if not isinstance(content_sections, list):
+                content_sections = []
+
+            if is_generic_topic_name(name):
+                section_headings = []
+
+                for section in content_sections:
+                    if not isinstance(section, dict):
+                        continue
+
+                    section_heading = get_main_topic_title(
+                        str(section.get("heading") or "")
+                    ).strip()
+
+                    if (
+                        section_heading
+                        and not is_generic_topic_name(section_heading)
+                    ):
+                        section_headings.append(section_heading)
+
+                if section_headings:
+                    name = section_headings[0]
                 else:
-                    batch_topics = analyze_chunk_batch(batch, content_lang)
-            except Exception as analysis_error:
-                print(
-                    "Không thể gọi AI phân tích batch, dùng dữ liệu dự phòng:",
-                    str(analysis_error)
-                )
-                batch_topics = []
-                fallback_sections = []
-                fallback_indices = []
+                    source_indices_for_name = []
 
-                for chunk in batch:
-                    content = str(chunk.get("content") or "").strip()
-                    if not content:
-                        continue
-
-                    fallback_section = build_fallback_section(
-                        content,
-                        chunk.get("page_number")
-                    )
-
-                    if not fallback_section:
-                        continue
-
-                    fallback_indices.append(chunk.get("chunk_index"))
-                    fallback_sections.append(fallback_section)
-
-                if fallback_sections:
-                    batch_topics.append({
-                        "name": fallback_sections[0]["heading"],
-                        "description": " ".join(
-                            section["content"]
-                            for section in fallback_sections[:2]
-                        )[:500],
-                        "hierarchy": "Tài liệu",
-                        "difficulty_level": 3,
-                        "estimated_minutes": max(
-                            30,
-                            len(fallback_sections) * 20
-                        ),
-                        "source_chunk_indices": fallback_indices,
-                        "content_sections": fallback_sections
-                    })
-
-            for item in batch_topics:
-                if not isinstance(item, dict):
-                    continue
-
-                name = str(item.get("name", "")).strip()
-
-                if not name:
-                    continue
-
-                hierarchy = str(
-                    item.get("hierarchy") or "Tài liệu"
-                ).strip()
-
-                try:
-                    difficulty = int(
-                        item.get("difficulty_level", 3)
-                    )
-                    estimated_minutes = int(
-                        item.get("estimated_minutes", 30)
-                    )
-                except (TypeError, ValueError):
-                    continue
-
-                if estimated_minutes <= 0:
-                    continue
-
-                source_chunk_ids = []
-
-                source_indices = item.get(
-                    "source_chunk_indices", []
-                )
-
-                if isinstance(source_indices, list):
-                    for raw_index in source_indices:
+                    for raw_index in (
+                        source_indices
+                        if isinstance(source_indices, list)
+                        else []
+                    ):
                         try:
-                            chunk_index = int(raw_index)
+                            source_indices_for_name.append(
+                                int(raw_index)
+                            )
                         except (TypeError, ValueError):
                             continue
+                    first_index = (
+                        min(source_indices_for_name)
+                        if source_indices_for_name
+                        else 0
+                    )
+                    name = (
+                        f"Phần {first_index + 1} của tài liệu"
+                    )
 
-                        chunk_id = chunk_id_by_index.get(
-                            chunk_index
-                        )
+            source_key = create_topic_source_key(
+                hierarchy,
+                name
+            )
 
-                        if (
-                            chunk_id
-                            and chunk_id not in source_chunk_ids
-                        ):
-                            source_chunk_ids.append(chunk_id)
-
-                content_sections = item.get(
-                    "content_sections", []
-                )
-
-                if not isinstance(content_sections, list):
-                    content_sections = []
-
-                if is_generic_topic_name(name):
-                    section_headings = []
-
-                    for section in content_sections:
-                        if not isinstance(section, dict):
-                            continue
-
-                        section_heading = get_main_topic_title(
-                            str(section.get("heading") or "")
-                        ).strip()
-
-                        if (
-                            section_heading
-                            and not is_generic_topic_name(section_heading)
-                        ):
-                            section_headings.append(section_heading)
-
-                    if section_headings:
-                        name = section_headings[0]
-                    else:
-                        source_indices_for_name = []
-
-                        for raw_index in (
-                            source_indices
-                            if isinstance(source_indices, list)
-                            else []
-                        ):
-                            try:
-                                source_indices_for_name.append(
-                                    int(raw_index)
-                                )
-                            except (TypeError, ValueError):
-                                continue
-                        first_index = (
-                            min(source_indices_for_name)
-                            if source_indices_for_name
-                            else 0
-                        )
-                        name = (
-                            f"Phần {first_index + 1} của tài liệu"
-                        )
-
-                source_key = create_topic_source_key(
-                    hierarchy,
-                    name
-                )
-
-                generated_topics.append({
-                    "source_key": source_key,
-                    "hierarchy": hierarchy,
-                    # Tên bài từ Claude đã sạch; chỉ chuẩn hoá tên từ Groq.
-                    "name": (
-                        name[:150]
-                        if analyzer_used == "claude"
-                        else get_main_topic_title(name)[:150]
-                    ),
-                    "description": str(
-                        item.get("description") or ""
-                    ),
-                    "difficulty_level": max(
-                        1, min(5, difficulty)
-                    ),
-                    "estimated_minutes": estimated_minutes,
-                    "source_chunk_ids": source_chunk_ids,
-                    "content_sections": content_sections
-                })
+            generated_topics.append({
+                "source_key": source_key,
+                "hierarchy": hierarchy,
+                "name": name[:150],
+                "description": str(
+                    item.get("description") or ""
+                ),
+                "difficulty_level": max(
+                    1, min(5, difficulty)
+                ),
+                "estimated_minutes": estimated_minutes,
+                "source_chunk_ids": source_chunk_ids,
+                "content_sections": content_sections
+            })
 
         # 5. Loại bỏ chủ đề trùng lặp và gộp nội dung
         unique_topics = {}
@@ -11875,7 +11064,6 @@ def analyze_study_material(material_id: UUID):
             "success": True,
             "message": "AI đã phân tích tài liệu thành công!",
             "analyzer": analyzer_used,
-            "analyzer_fallback_reason": claude_error,
             "material_id": str(material_id),
             "total_chunks": len(chunks),
             "total_topics": len(generated_topics),

@@ -799,6 +799,8 @@ export default function StudyPlansPage() {
     setSubmissionStep(tx("Đang tạo môn học và kế hoạch..."));
 
     let currentStep = tx("Kiểm tra AI");
+    // Kế hoạch vừa tạo trong lượt này: lỗi trước khi có lịch học thì dọn đi để không để lại kế hoạch rỗng
+    let createdPlanId: string | null = null;
 
     try {
       // 0. Claude lỗi thì dừng trước khi tạo môn/kế hoạch (backend cũng chặn tải tài liệu)
@@ -886,6 +888,7 @@ export default function StudyPlansPage() {
       }
 
       const planId = createdPlan.id;
+      createdPlanId = planId;
 
       // 3. Chuẩn bị tài liệu.
       currentStep = tx("Chuẩn bị tài liệu");
@@ -1119,8 +1122,20 @@ export default function StudyPlansPage() {
           ? error.message
           : tx("Đã xảy ra lỗi không xác định.");
 
+      // Backend chỉ xoá khi kế hoạch chưa có buổi học nào (đã có lịch thì giữ, trả 409)
+      let abandoned = false;
+      if (createdPlanId) {
+        try {
+          const response = await fetch(`${API_URL}/api/exam-plans/${createdPlanId}/abandon`, { method: "DELETE" });
+          abandoned = response.ok;
+        } catch {
+          abandoned = false;
+        }
+      }
+
       setFeedback(
-        tx("Không thể hoàn thành bước \"{0}\". {1}", [currentStep, errorMessage]),
+        tx("Không thể hoàn thành bước \"{0}\". {1}", [currentStep, errorMessage]) +
+          (abandoned ? ` ${tx("Đã huỷ kế hoạch tạo dở, bạn có thể bấm tạo lại.")}` : ""),
         "error"
       );
 

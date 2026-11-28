@@ -693,6 +693,7 @@ export const EN: Record<string, string> = {
   "Đã tạo xong kế hoạch ôn thi! AI đã xử lý tài liệu và tạo {0} buổi học.": "Your study plan is ready! AI processed your material and created {0} sessions.",
   "Đã xảy ra lỗi không xác định.": "An unknown error occurred.",
   "Không thể hoàn thành bước \"{0}\". {1}": "Couldn't finish step \"{0}\". {1}",
+  "Đã huỷ kế hoạch tạo dở, bạn có thể bấm tạo lại.": "The unfinished plan was removed, you can create it again.",
   "Đã bỏ lỡ": "Missed",
   "AI nhận diện": "AI detected",
   "AI đang nhận diện chương…": "AI is detecting chapters…",
