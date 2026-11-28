@@ -4,6 +4,8 @@ import { isPass, scoreLevel } from "./score-rules.ts";
 import {
   buildLessonStatuses,
   buildTodayTasks,
+  compareRequiredFinal,
+  firstRequiredFinal,
   deriveLock,
   lessonCalendarResult,
   lessonHref,
@@ -128,6 +130,14 @@ assert.equal(buildTodayTasks(lockedStatuses, TODAY)[0].kind, "final");
 // Nút bài tổng hợp luôn dẫn tới trang ôn câu sai (có nút làm bài 20 câu)
 assert.equal(locked.s2.next.href, "/final-prep/p2");
 assert.equal(locked.s2.next.label, "Ôn câu sai");
+
+// Nhiều buổi cùng chờ bài tổng hợp: buổi số nhỏ nhất trước (Buổi 4 điểm thấp hơn vẫn sau Buổi 3)
+const finalB4 = { ...locked.s2, sessionId: "b4", order: 4, currentScore: 0 };
+const finalB3 = { ...locked.s2, sessionId: "b3", order: 3, currentScore: 60 };
+assert.equal(firstRequiredFinal([finalB4, locked.s1, undefined, finalB3])?.sessionId, "b3");
+assert.equal(firstRequiredFinal([locked.s1, null]), undefined);
+assert.deepEqual([finalB4, finalB3].sort(compareRequiredFinal).map((s) => s.order), [3, 4]);
+assert.equal(compareRequiredFinal(finalB4, locked.s1), 0);
 // Nhiều buổi cùng chờ bài tổng hợp: buổi nào trong danh sách cũng mở, buổi khác vẫn khoá
 const twoLocks = Object.fromEntries(
   buildLessonStatuses({

@@ -101,6 +101,7 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 
 ## Quy chuẩn nút (27/11/2026)
 - Nút chính của một buổi ở MỌI trang (Tổng quan, Kế hoạch, lịch, Đánh giá năng lực, Kiểm tra kiến thức, Kết quả bài làm) lấy từ `LessonStatus.next` (lesson-status.ts): Vào học / Làm bài kiểm tra / Chọn ngày ôn / Vào ôn / Làm bài kiểm tra lại / Ôn câu sai (→ /final-prep) / Xem lại; kế hoạch khoá thì "Mở sau bài tổng hợp" không bấm được.
+- Nhiều buổi cùng chờ bài tổng hợp: buổi số nhỏ nhất làm trước ở mọi trang (`firstRequiredFinal`, `compareRequiredFinal` trong lesson-status.ts). Chế độ theo chương thì chương chứa buổi đó đứng đầu; nút của thẻ chương là việc ưu tiên nhất trong chương.
 - Link trang học chỉ ghép bằng `lessonHref(subject, session, mode, attemptId?)` (đường `/study-materials`). Nút phụ của một lượt làm: "Xem kết quả" (/quiz-results) và "Xem lại bài học" (`mode=revisit&attempt=<lượt>` → trang học hiện câu sai của đúng lượt đó).
 
 ## Bộ nhớ đệm API chỉ đọc (28/11/2026)

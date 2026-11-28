@@ -24,7 +24,14 @@ import {
   IconTarget,
   Sparkle,
 } from "@/components/icons";
-import { buildLessonStatuses, lessonHref as sharedLessonHref, lessonLinksFor, type LessonStatus } from "@/lib/lesson-status";
+import {
+  buildLessonStatuses,
+  compareRequiredFinal,
+  firstRequiredFinal,
+  lessonHref as sharedLessonHref,
+  lessonLinksFor,
+  type LessonStatus,
+} from "@/lib/lesson-status";
 import { PASS_SCORE, isPass, levelLabel, scoreLevel } from "@/lib/score-rules";
 
 const API_URL =
@@ -686,11 +693,25 @@ function WeakAreasPageContent() {
   const resultsHref = (lesson: LessonScore) =>
     lesson.latest ? `/quiz-results/${lesson.latest.attempt.attempt_id}` : null;
 
+  /* Thứ tự ưu tiên chung: việc gấp trước, buổi phải làm bài tổng hợp theo số buổi, rồi điểm thấp */
+  const byPriority = (a: { lesson: LessonScore; review: ReviewInfo }, b: { lesson: LessonScore; review: ReviewInfo }) =>
+    a.review.rank - b.review.rank ||
+    compareRequiredFinal(a.lesson.status, b.lesson.status) ||
+    (a.lesson.current as number) - (b.lesson.current as number) ||
+    a.lesson.order - b.lesson.order;
+  // Kế hoạch khoá chờ bài tổng hợp: buổi số nhỏ nhất làm trước, ở mọi trang
+  const lockedLesson = lessonBySession.get(firstRequiredFinal(lessons.map((lesson) => lesson.status))?.sessionId || "");
+  const hasLocked = (chapter: ChapterStat) => chapter.sessions.some((session) => session.id === lockedLesson?.session.id);
+  // Chương chứa buổi đó đứng đầu để "1 · Ôn lại" và nút chính chỉ cùng một chỗ
+  const chapterOrder = [...needWork].sort((a, b) => Number(hasLocked(b)) - Number(hasLocked(a)));
+
   const weakItems: WeakItem[] = byChapter
-    ? needWork.slice(0, 2).map((chapter) => {
+    ? chapterOrder.slice(0, 2).map((chapter) => {
         const all = chapterLessons(chapter);
         const done = all.filter((lesson) => lesson.current !== null);
         const weakest = [...done].sort((a, b) => (a.current as number) - (b.current as number))[0];
+        // Nút của thẻ: việc ưu tiên nhất trong chương (có thể khác bài điểm thấp nhất)
+        const todo = done.map((lesson) => ({ lesson, review: reviewFor(lesson) })).sort(byPriority)[0];
         return {
           key: chapter.key,
           kicker: tx("{0} · {1}/{2} bài đã kiểm tra", [chapter.code.replace(/^C/, tx("Chương") + " "), done.length, all.length]),
@@ -700,22 +721,15 @@ function WeakAreasPageContent() {
             weakest ? { label: tx("Bài yếu nhất"), value: `${lessonName(weakest)} (${weakest.current}%)` } : null,
             weakest && missFor(weakest) ? { label: tx("Sai nhiều ở"), value: missFor(weakest) as string } : null,
           ].filter((line): line is { label: string; value: string } => Boolean(line)),
-          review: weakest ? reviewFor(weakest) : null,
-          resultsHref: weakest ? resultsHref(weakest) : null,
+          review: todo ? todo.review : null,
+          resultsHref: todo ? resultsHref(todo.lesson) : null,
           stepLabel: chapter.code,
           stepText: chapter.shortTitle,
         };
       })
     : weakLessons
         .map((lesson) => ({ lesson, review: reviewFor(lesson) }))
-        .sort(
-          (a, b) =>
-            a.review.rank - b.review.rank ||
-            // Các buổi bắt buộc làm bài tổng hợp: buổi sớm trước (giống trang Kế hoạch)
-            (a.review.rank === -1 ? a.lesson.order - b.lesson.order : 0) ||
-            (a.lesson.current as number) - (b.lesson.current as number) ||
-            a.lesson.order - b.lesson.order
-        )
+        .sort(byPriority)
         .map(({ lesson, review }) => {
           const miss = missFor(lesson);
           return {
@@ -747,11 +761,7 @@ function WeakAreasPageContent() {
   const shortStep = (label?: string) => label || "—";
 
   /* Tiếp tục luyện tập → Tài liệu học tập của môn này, mở đúng bài tiếp theo */
-  // Kế hoạch đang khoá chờ bài tổng hợp: nút chính đưa về buổi cần ôn (L4)
-  // Nhiều buổi cùng chờ thì buổi sớm nhất trước, giống trang Kế hoạch và danh sách ưu tiên
-  const lockedLesson = lessons
-    .filter((lesson) => lesson.status?.next.kind === "final")
-    .sort((a, b) => a.order - b.order)[0];
+  // Kế hoạch đang khoá chờ bài tổng hợp: nút chính đưa về buổi cần ôn (L4), lockedLesson ở trên
   const learnHref = `/study-materials?subject=${encodeURIComponent(subject.id)}${
     analysis.nextLesson ? `&session=${encodeURIComponent(analysis.nextLesson.id)}` : ""
   }`;

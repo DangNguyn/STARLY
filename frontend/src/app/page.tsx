@@ -27,6 +27,8 @@ import {
   buildTodayTasks,
   lessonLinksFor,
   type LessonStatus,
+  compareRequiredFinal,
+  firstRequiredFinal,
 } from "@/lib/lesson-status";
 import { PASS_SCORE, WEAK_BELOW, isPass } from "@/lib/score-rules";
 
@@ -525,8 +527,7 @@ function buildView(data: Dashboard, todayKey: string) {
     .sort(
       (a, b) =>
         a.review.rank - b.review.rank ||
-        // Các buổi bắt buộc làm bài tổng hợp: buổi sớm trước (giống trang Kế hoạch)
-        (a.review.rank === -1 ? a.status.order - b.status.order : 0) ||
+        compareRequiredFinal(a.status, b.status) ||
         a.percent - b.percent
     );
 
@@ -534,29 +535,37 @@ function buildView(data: Dashboard, todayKey: string) {
   let weak: WeakItem[];
   let weakCount: string;
   if (byChapter) {
+    // Chương có buổi phải làm bài tổng hợp trước nhất đứng đầu, khớp nút chính các trang khác
+    const finalChapter = tested.find((lesson) => lesson.sessionId === firstRequiredFinal(statuses)?.sessionId)?.chapterKey;
     const groups = chapters
       .map((chapter) => {
         const lessons = tested.filter((lesson) => lesson.chapterKey === chapter.key);
-        const weakOnes = weakLessons.filter((lesson) => lesson.chapterKey === chapter.key).sort((a, b) => a.percent - b.percent);
+        // Giữ thứ tự ưu tiên của weakLessons: việc đầu tiên trong chương là nút của thẻ
+        const weakOnes = weakLessons.filter((lesson) => lesson.chapterKey === chapter.key);
         const total = planSessions.filter((session) => chapterKeyOf(topicById.get(String(session.topic_id))) === chapter.key).length;
         const average = lessons.length ? Math.round(lessons.reduce((sum, lesson) => sum + lesson.percent, 0) / lessons.length) : null;
         return { chapter, weakOnes, total, average };
       })
       .filter((group) => group.average !== null && group.weakOnes.length > 0)
-      .sort((a, b) => (a.average as number) - (b.average as number));
+      .sort(
+        (a, b) =>
+          Number(b.chapter.key === finalChapter) - Number(a.chapter.key === finalChapter) ||
+          (a.average as number) - (b.average as number)
+      );
     weakCount = tx("{0} chương", [groups.length]);
     weak = groups.slice(0, 2).map(({ chapter, weakOnes, total, average }, index) => {
-      const weakest = weakOnes[0];
+      const todo = weakOnes[0];
+      const weakest = [...weakOnes].sort((a, b) => a.percent - b.percent)[0];
       return {
         key: chapter.key,
         kicker: tx("Chương {0} · Ưu tiên {1}", [chapter.no, index + 1]),
         title: chapter.title,
         percent: average as number,
         text: tx("{0}/{1} bài dưới {2}% · yếu nhất: {3} ({4}%)", [weakOnes.length, total, PASS_SCORE, weakest.name, weakest.percent]),
-        tone: weakest.review.tone,
-        label: weakest.review.label,
-        href: weakest.review.href,
-        locked: weakest.review.locked,
+        tone: todo.review.tone,
+        label: todo.review.label,
+        href: todo.review.href,
+        locked: todo.review.locked,
       };
     });
   } else {

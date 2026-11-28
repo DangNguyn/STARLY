@@ -347,6 +347,20 @@ export type SharedTodayTask = {
  * bài tổng hợp đang chờ → buổi học trễ chưa xong → buổi học hôm nay
  * → bài chưa chọn ngày ôn → buổi ôn đến hạn hoặc trễ.
  */
+/*
+ * Nhiều buổi cùng chờ bài tổng hợp: buổi số nhỏ nhất làm trước, ở MỌI trang
+ * (Tổng quan, Kế hoạch, Đánh giá năng lực) để danh sách ưu tiên và nút chính chỉ cùng một buổi.
+ */
+export function compareRequiredFinal(a?: LessonStatus | null, b?: LessonStatus | null) {
+  return a?.next.kind === "final" && b?.next.kind === "final" ? a.order - b.order : 0;
+}
+
+export function firstRequiredFinal(statuses: (LessonStatus | null | undefined)[]) {
+  return statuses
+    .filter((status): status is LessonStatus => status?.next.kind === "final")
+    .sort(compareRequiredFinal)[0];
+}
+
 export function buildTodayTasks(statuses: LessonStatus[], todayKey: string): SharedTodayTask[] {
   const tasks: SharedTodayTask[] = [];
   const push = (status: LessonStatus, kind: TodayTaskKind, overdue: boolean) =>

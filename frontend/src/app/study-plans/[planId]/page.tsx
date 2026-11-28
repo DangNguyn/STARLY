@@ -15,6 +15,7 @@ import {
   buildTodayTasks,
   type LessonStatus,
   type PlanLock,
+  compareRequiredFinal,
 } from "@/lib/lesson-status";
 import LessonPath from "@/components/lesson-path";
 import { isPass, levelLabel, scoreLevel } from "@/lib/score-rules";
@@ -814,7 +815,7 @@ export default function StudyPlanDetailPage() {
   };
   // Mọi buổi đang chờ bài tổng hợp: làm buổi nào trước cũng được
   const pendingFinals = planLock?.locked
-    ? insights.filter((insight) => insight.lesson.next.kind === "final").sort((a, b) => a.lesson.order - b.lesson.order)
+    ? insights.filter((insight) => insight.lesson.next.kind === "final").sort((a, b) => compareRequiredFinal(a.lesson, b.lesson))
     : [];
 
   const requiredTasks = openTasks.filter((task) => task.insight.lesson.next.kind === "final");
