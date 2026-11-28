@@ -18,3 +18,16 @@ assert [page["page_number"] for page in out] == [1, 2, 3, 4, 5, 6]
 # Tài liệu ngắn (< 3 trang) không đụng tới
 assert strip_running_lines(pages[:2]) == pages[:2]
 print("OK: running lines")
+
+# Trần trang mỗi file: vượt thì báo lỗi rõ ràng trước khi gọi AI
+import document_processor as dp
+old = dp.MAX_TEXT_PAGES
+dp.MAX_TEXT_PAGES = 5
+dp.PdfReader = lambda _path: type("R", (), {"pages": [type("P", (), {"extract_text": lambda self, n=n: f"nội dung trang {n}"})() for n in range(6)]})()
+try:
+    dp.extract_text("x.pdf")
+    raise AssertionError("phải chặn file vượt trần trang")
+except ValueError as error:
+    assert "vượt mức tối đa 5" in str(error)
+dp.MAX_TEXT_PAGES = old
+print("OK: max pages")

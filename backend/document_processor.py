@@ -244,8 +244,18 @@ def extract_text(file_path: str):
             "Các định dạng hiện hỗ trợ: PDF, DOC, DOCX, PPT, PPTX."
         )
 
-    return strip_running_lines(pages)
+    pages = strip_running_lines(pages)
+    if len(pages) > MAX_TEXT_PAGES:
+        raise ValueError(
+            f"Tài liệu có {len(pages)} trang/slide có chữ, vượt mức tối đa {MAX_TEXT_PAGES} cho một lần tải. "
+            "Hãy tách thành các file nhỏ hơn (ví dụ theo chương)."
+        )
+    return pages
 
+
+# Trần chi phí AI cho một file (chỉ đếm trang/slide có chữ; slide chỉ có ảnh không tính).
+# shortcut: mức cố định cho mọi người; khi có gói trả tiền thì lấy theo quota gói.
+MAX_TEXT_PAGES = 200
 
 _EDGE_LINES = 3
 _PAGE_NUMBER = re.compile(r"^(?:page|trang|slide)?\s*\d{1,4}(?:\s*(?:/|of|trên)\s*\d{1,4})?$", re.IGNORECASE)

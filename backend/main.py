@@ -3625,7 +3625,7 @@ def preview_material_outline(file: UploadFile = File(...)):
             temp_path = temp_file.name
 
         # Chia chunk y hệt bước xử lý tài liệu để dùng lại được mục lục
-        pages = extract_text(temp_path)
+        pages = _extract_pages(temp_path)
         chunks = []
 
         for page in pages or []:
@@ -4002,7 +4002,7 @@ def process_study_material(material_id: UUID):
             temp_path = temp_file.name
 
         # 7. Trích xuất nội dung
-        pages = extract_text(temp_path)
+        pages = _extract_pages(temp_path)
         record_document(
             material.get("file_name") or "",
             max((page.get("page_number") or 0 for page in pages), default=len(pages)),
@@ -5478,7 +5478,7 @@ def get_quiz_attempt_answers(attempt_id: UUID):
 # MỖI BUỔI MỘT QUIZ GỐC (L1) + ĐÁNH SỐ "BUỔI N" (L8)
 # ==============================
 
-_ensure_quiz_locks: dict[str, "threading.Lock"] = {}
+_ensure_quiz_locks: dict[str, "threading.RLock"] = {}
 _ensure_quiz_guard = threading.Lock()
 
 
@@ -5679,11 +5679,7 @@ def ensure_session_quiz(session_id: UUID):
     Bảo đảm buổi học có đúng 1 quiz gốc (10 câu). Đã có thì trả lại quiz đó;
     chưa có (ví dụ tạo lỗi lúc lập kế hoạch) thì tạo bù bằng logic của /api/quizzes/generate.
     """
-    key = f"{current_user_id()}:{session_id}"
-    with _ensure_quiz_guard:
-        lock = _ensure_quiz_locks.setdefault(key, threading.Lock())
-
-    with lock:
+    with _session_quiz_lock(session_id):
         existing = _original_quiz_for_session(session_id)
         if existing:
             has_questions = (
@@ -5731,8 +5727,29 @@ def ensure_session_quiz(session_id: UUID):
         return {"message": "Đã tạo bài kiểm tra cho buổi học.", "quiz_id": str(quiz_id), "created": True}
 
 
+def _extract_pages(path: str):
+    """Trích chữ trước khi gọi AI; lỗi đọc file hoặc vượt trần trang → 400 kèm lời giải thích."""
+    try:
+        return extract_text(path)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+def _session_quiz_lock(session_id):
+    """Một khoá cho mỗi buổi: nhiều yêu cầu cùng lúc không tạo trùng quiz (gọi AI nhiều lần).
+    RLock vì ensure-quiz giữ khoá rồi gọi lại generate_quiz trong cùng luồng."""
+    key = f"{current_user_id()}:{session_id}"
+    with _ensure_quiz_guard:
+        return _ensure_quiz_locks.setdefault(key, threading.RLock())
+
+
 @app.post("/api/quizzes/generate")
 def generate_quiz(request: QuizGenerateRequest):
+    with _session_quiz_lock(request.study_session_id):
+        return _generate_quiz(request)
+
+
+def _generate_quiz(request: QuizGenerateRequest):
     try:
         # 1. Kiểm tra tài liệu
         material_response = (
