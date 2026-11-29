@@ -38,7 +38,7 @@ export type CapacityCheck = {
   suggestedHours: number;
 };
 
-const MAX_DAILY_HOURS = 6;
+const MAX_DAILY_HOURS = 4; // khớp lựa chọn "Học mỗi ngày" (lib/plan-limits)
 /* 100 → "1 giờ 40 phút", 120 → "2 giờ", 45 → "45 phút" (làm tròn 5 phút) */
 const hoursText = (minutes: number) => {
   const rounded = Math.max(5, Math.round(minutes / 5) * 5);

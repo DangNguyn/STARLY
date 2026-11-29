@@ -1560,7 +1560,7 @@ export default function StudyPlansPage() {
                       onChange={(e) => setDailyHours(e.target.value)}
                       className="h-[46px] w-full appearance-none rounded-xl border-2 border-[var(--sp-line)] bg-white pl-3 pr-10 text-sm text-[var(--sp-ink)] outline-none focus:border-[var(--sp-peri)]"
                     >
-                      {["1", "2", "3", "4", "5", "6"].map((hours) => (
+                      {["1", "2", "3", "4"].map((hours) => (
                         <option key={hours} value={hours}>
                           {tx("{0} giờ / ngày", [hours])}
                         </option>
