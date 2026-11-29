@@ -162,8 +162,11 @@ export default function PracticeQuizPanel({
   onFinish,
   unlock,
   emptyHint,
+  alreadyDone = false,
   renderText = (text: string) => text,
 }: {
+  /* Buổi đã trả lời câu hỏi lồng từ trước: hiện ngay nút bài kiểm tra, có thể làm lại câu hỏi */
+  alreadyDone?: boolean;
   questions: DayPracticeQuestion[];
   isLoading: boolean;
   error: string;
@@ -181,6 +184,7 @@ export default function PracticeQuizPanel({
   /* Hiển thị công thức/chỉ số dưới (vd |E_D|) giống phần nội dung */
   renderText?: (text: string) => React.ReactNode;
 }) {
+  const [redo, setRedo] = useState(false);
   const [index, setIndex] = useState(0);
   const [choice, setChoice] = useState<number | null>(null);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
@@ -232,7 +236,7 @@ export default function PracticeQuizPanel({
         <div>
           <p className="sp-accent text-[14px] text-[var(--sp-pink)]">{tx("Tự kiểm tra nhanh")}</p>
           <h2 className="text-lg leading-tight text-[var(--sp-ink)]">
-            {total > 0 && !finished ? (
+            {total > 0 && !finished && !(alreadyDone && !redo) ? (
               <>
 
                 {tx("Câu")} {index + 1}
@@ -243,7 +247,7 @@ export default function PracticeQuizPanel({
             )}
           </h2>
         </div>
-        {total > 0 && (
+        {total > 0 && !(alreadyDone && !redo) && (
           <div className="flex gap-2.5 pt-5 text-xs font-semibold text-[var(--sp-text-2)]">
             <span className="flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
@@ -258,7 +262,7 @@ export default function PracticeQuizPanel({
         )}
       </div>
 
-      {total > 0 && (
+      {total > 0 && !(alreadyDone && !redo) && (
         <div className="mt-2.5 flex gap-1" aria-hidden="true">
           {questions.map((item, itemIndex) => {
             const result = answers[item.key];
@@ -309,6 +313,24 @@ export default function PracticeQuizPanel({
               {tx("Thử lại")}
             </button>
             <UnlockBlock unlock={unlock} onComplete={() => onFinish(0, 0)} compact />
+          </div>
+        ) : alreadyDone && !redo ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
+              <IconCheck size={22} />
+            </span>
+            <p className="font-bold text-[var(--sp-ink)]">{tx("Bạn đã trả lời câu hỏi ôn nhanh của buổi này")}</p>
+            <UnlockBlock unlock={unlock} onComplete={() => onFinish(0, 0)} />
+            {total > 0 && (
+              <button
+                type="button"
+                onClick={() => setRedo(true)}
+                className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-bold text-[var(--sp-peri-dark)] hover:underline"
+              >
+                <IconRepeat size={14} />
+                {tx("Làm lại câu hỏi ôn nhanh")}
+              </button>
+            )}
           </div>
         ) : total === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 py-10 text-center">

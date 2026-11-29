@@ -2027,4 +2027,10 @@ export const EN: Record<string, string> = {
   "Đang tạo bài kiểm tra buổi 1...": "Creating the quiz for session 1...",
   "Bài kiểm tra các buổi sau sẽ được tạo khi bạn vào học buổi đó.": "Quizzes for later sessions are created when you start studying them.",
   "Bài kiểm tra sẽ được tạo khi bạn vào học từng buổi.": "Each quiz is created when you start studying that session.",
+  "Các buổi học trong ngày": "Sessions this day",
+  "Ngày {0} có {1} buổi học · học lần lượt từng buổi": "Day {0} has {1} sessions · study them one at a time",
+  "Buổi {0} · {1} phút": "Session {0} · {1} min",
+  "{0} buổi học · {1} phút": "{0} sessions · {1} min",
+  "Bạn đã trả lời câu hỏi ôn nhanh của buổi này": "You already answered this session's quick check",
+  "Làm lại câu hỏi ôn nhanh": "Redo the quick check",
 };
