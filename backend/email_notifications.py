@@ -169,7 +169,12 @@ def _app_url() -> str:
     return (os.getenv("APP_URL") or "http://localhost:3000").rstrip("/")
 
 
-def _load_all() -> dict:
+SETTINGS_TABLE = "notification_settings"
+_file_imported = False
+_table_warned = False
+
+
+def _load_file() -> dict:
     if not SETTINGS_FILE.exists():
         return {}
     try:
@@ -178,23 +183,84 @@ def _load_all() -> dict:
         return {}
 
 
-def _save_all(data: dict) -> None:
-    SETTINGS_FILE.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+def _save_file(user_id: str, settings: dict) -> None:
+    data = _load_file()
+    data[user_id] = settings
+    SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _warn_table(error: Exception) -> None:
+    global _table_warned
+    if not _table_warned:
+        _table_warned = True
+        print(
+            "Chưa dùng được bảng notification_settings trên Supabase (chạy supabase_notifications.sql), "
+            "tạm lưu cài đặt thông báo vào file:",
+            str(error)[:200],
+        )
+
+
+def _import_file_once(rows: dict) -> dict:
+    """Lần đầu dùng bảng: chuyển cài đặt cũ trong notification_settings.json lên Supabase."""
+    global _file_imported
+    if _file_imported:
+        return rows
+    _file_imported = True
+    missing = {key: value for key, value in _load_file().items() if key not in rows}
+    if missing:
+        supabase.table(SETTINGS_TABLE).upsert(
+            [{"user_id": key, "settings": value} for key, value in missing.items()], on_conflict="user_id"
+        ).execute()
+        print(f"Đã chuyển {len(missing)} cài đặt thông báo từ file lên Supabase.")
+        rows = {**missing, **rows}
+    return rows
+
+
+def _load_all() -> dict:
+    """Cài đặt thông báo của mọi người dùng. Lưu trên Supabase để không mất khi máy chủ
+    khởi động lại (Render free xoá file mỗi lần ngủ dậy hoặc deploy)."""
+    try:
+        data = supabase.table(SETTINGS_TABLE).select("user_id, settings").execute().data or []
+        rows = {str(row["user_id"]): row.get("settings") or {} for row in data}
+        return _import_file_once(rows)
+    except Exception as error:
+        _warn_table(error)
+        return _load_file()
+
+
+def _load_one(user_id: str) -> dict:
+    try:
+        data = (
+            supabase.table(SETTINGS_TABLE).select("settings").eq("user_id", user_id).limit(1).execute().data
+        )
+        if data:
+            return data[0].get("settings") or {}
+        return _load_all().get(user_id, {})
+    except Exception as error:
+        _warn_table(error)
+        return _load_file().get(user_id, {})
+
+
+def _save_one(user_id: str, settings: dict) -> None:
+    try:
+        supabase.table(SETTINGS_TABLE).upsert(
+            {"user_id": user_id, "settings": settings, "updated_at": datetime.now(timezone.utc).isoformat()},
+            on_conflict="user_id",
+        ).execute()
+    except Exception as error:
+        _warn_table(error)
+        _save_file(user_id, settings)
 
 
 def load_settings(user_id: str | None = None) -> dict:
     with _LOCK:
-        stored = _load_all().get(user_id or _user_id(), {})
+        stored = _load_one(user_id or _user_id())
     return {**DEFAULT_SETTINGS, **stored}
 
 
 def save_settings(settings: dict, user_id: str | None = None) -> dict:
     with _LOCK:
-        data = _load_all()
-        data[user_id or _user_id()] = settings
-        _save_all(data)
+        _save_one(user_id or _user_id(), settings)
     return settings
 
 
