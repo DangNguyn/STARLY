@@ -16,6 +16,7 @@ import LoginSplash from "@/components/login-splash";
 import BrandMark from "@/components/brand-mark";
 import { getAuthClient, isAuthPath, isAuthRedirectHeld } from "@/lib/auth";
 import NotificationBell from "@/components/notification-settings";
+import PlanWallet from "@/components/plan-wallet";
 import type { ComponentType, SVGProps } from "react";
 import {
   IconCalendar,
@@ -425,6 +426,7 @@ function SignedInShell({
           </div>
 
           <div className="flex items-center gap-2.5">
+            <PlanWallet />
             <NotificationBell />
             <UserMenu userName={userName} onOpenHouse={openHouse} onSignOut={onSignOut} />
           </div>

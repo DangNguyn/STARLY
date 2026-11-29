@@ -1,0 +1,736 @@
+"""
+Gói môn và gói nạp thêm (thay cho gói Pro theo tháng trong payments.py).
+
+- Gói 1 / 3 / 5 môn: cộng lượt tạo môn cho tài khoản; mỗi lần mua gia hạn toàn bộ lượt còn lại thêm 6 tháng.
+- Gói nạp 29.000đ: +100 trang, +2 file, +25 buổi cho một môn, tối đa 2 gói mỗi môn.
+
+API (cần đăng nhập):
+- GET  /api/billing/products         danh sách gói, giá
+- GET  /api/billing/me               số lượt, hạn dùng, hạn mức từng môn
+- POST /api/billing/orders           tạo đơn, trả mã chuyển khoản + QR (giá do máy chủ tính)
+- GET  /api/billing/orders/{code}    trạng thái đơn (giao diện hỏi lại vài giây một lần)
+
+Tiền vào: SePay gọi POST /api/payments/sepay-webhook (payments.py) -> apply_billing_payment().
+Mã đơn cùng dạng "SP" + 8 ký tự với payments.py nên dùng chung cấu hình SePay.
+Cần chạy backend/supabase_billing.sql.
+"""
+
+from __future__ import annotations
+
+import calendar
+import hashlib
+import random
+import logging
+import os
+import secrets
+import string
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from auth import current_user_email, current_user_id
+from supabase_client import supabase
+
+router = APIRouter()
+log = logging.getLogger("billing")
+
+ORDERS = "billing_orders"
+ACCOUNTS = "billing_accounts"
+ADDONS = "plan_addons"
+SETUP_HINT = "Supabase chưa có bảng gói. Chạy backend/supabase_billing.sql rồi thử lại."
+
+PRODUCTS: dict[str, dict] = {
+    "course_1": {"name": "Gói 1 môn", "price": 59000, "credits": 1},
+    "course_3": {"name": "Gói 3 môn", "price": 159000, "credits": 3},
+    "course_5": {"name": "Gói 5 môn", "price": 259000, "credits": 5},
+}
+ADDON_CODE = "addon_100"
+ADDON_PRICE = 29000
+ADDON_STEP = {"pages": 100, "files": 2, "sessions": 25}
+ADDON_MAX_PER_SUBJECT = 2
+BASE_LIMITS = {"pages": 300, "files": 5, "sessions": 50}
+VALID_MONTHS = 6
+ORDER_MINUTES = 30
+TRIAL_DAYS = 7
+TRIAL_LIMITS = {"pages": 30, "files": 1, "sessions": 5, "file_mb": 20}
+TRIALS = "trial_codes"
+
+
+def simulate_allowed() -> bool:
+    """Giả lập nhận tiền (bấm Mua là xong, không hiện QR): chỉ dùng khi chạy trên máy.
+
+    - BILLING_ALLOW_SIMULATE=true / false: bật / tắt hẳn.
+    - Để trống: tự bật khi web chạy ở máy (APP_URL là localhost/127.0.0.1, hoặc không đặt APP_URL),
+      và luôn tắt khi chạy trên Render (có biến RENDER) hoặc APP_URL là tên miền thật.
+    """
+    flag = os.getenv("BILLING_ALLOW_SIMULATE", "").strip().lower()
+    if flag in {"1", "true", "yes"}:
+        return True
+    if flag in {"0", "false", "no"}:
+        return False
+    if os.getenv("RENDER") or os.getenv("RENDER_EXTERNAL_URL"):
+        return False
+    app_url = (os.getenv("APP_URL") or "http://localhost:3000").lower()
+    return "://localhost" in app_url or "://127.0.0.1" in app_url
+CODE_PREFIX = "SP"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_time(value) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def add_months(moment: datetime, months: int) -> datetime:
+    month_index = moment.month - 1 + months
+    year = moment.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(moment.day, calendar.monthrange(year, month)[1])
+    return moment.replace(year=year, month=month, day=day)
+
+
+def limits_with(addons: int) -> dict:
+    return {key: BASE_LIMITS[key] + ADDON_STEP[key] * addons for key in BASE_LIMITS}
+
+
+# ============================================================
+# Đọc quyền
+# ============================================================
+
+def plan_addons(exam_plan_id: str) -> int:
+    try:
+        rows = supabase.table(ADDONS).select("addons").eq("exam_plan_id", str(exam_plan_id)).limit(1).execute().data
+    except Exception as error:  # chưa tạo bảng: coi như chưa nạp
+        log.warning("Không đọc được plan_addons: %s", error)
+        return 0
+    return int(rows[0]["addons"]) if rows else 0
+
+
+def plan_limits(exam_plan_id: str | None) -> dict:
+    """Hạn mức trang / file / buổi của một môn (đã cộng gói nạp)."""
+    return limits_with(plan_addons(exam_plan_id) if exam_plan_id else 0)
+
+
+def account(user_id: str) -> dict:
+    rows = supabase.table(ACCOUNTS).select("*").eq("user_id", user_id).limit(1).execute().data
+    row = rows[0] if rows else {"user_id": user_id, "credits": 0, "expires_at": None, "purchases": 0}
+    expires = _parse_time(row.get("expires_at"))
+    expired = expires is not None and expires < _now()
+    return {
+        "credits": 0 if expired else int(row.get("credits") or 0),
+        "expires_at": row.get("expires_at"),
+        "purchases": int(row.get("purchases") or 0),
+        "expired": expired,
+        "trial": bool(row.get("trial")) and not expired,
+        "trial_used": bool(row.get("trial_used_at")),
+    }
+
+
+def _subjects_usage(user_id: str) -> list[dict]:
+    plans = (
+        supabase.table("exam_plans").select("id, title, created_at").eq("user_id", user_id)
+        .order("created_at", desc=True).execute().data or []
+    )
+    if not plans:
+        return []
+    plan_ids = [str(plan["id"]) for plan in plans]
+
+    materials = (
+        supabase.table("study_materials").select("id, exam_plan_id").in_("exam_plan_id", plan_ids)
+        .eq("user_id", user_id).execute().data or []
+    )
+    plan_of_material = {str(row["id"]): str(row.get("exam_plan_id")) for row in materials}
+    files: dict[str, int] = {}
+    for row in materials:
+        files[str(row.get("exam_plan_id"))] = files.get(str(row.get("exam_plan_id")), 0) + 1
+
+    pages: dict[str, int] = {}
+    if plan_of_material:
+        from document_processor import count_text_pages
+
+        chunks = (
+            supabase.table("material_chunks").select("material_id, page_number, content")
+            .in_("material_id", list(plan_of_material)).eq("user_id", user_id).execute().data or []
+        )
+        numbered: dict[str, set] = {}
+        word_text: dict[str, dict[str, str]] = {}
+        for row in chunks:
+            material_id = str(row.get("material_id"))
+            plan_id = plan_of_material.get(material_id)
+            if not plan_id:
+                continue
+            if row.get("page_number") is not None:
+                numbered.setdefault(plan_id, set()).add((material_id, row.get("page_number")))
+            else:
+                bucket = word_text.setdefault(plan_id, {})
+                bucket[material_id] = bucket.get(material_id, "") + str(row.get("content") or "")
+        for plan_id in plan_ids:
+            texts = word_text.get(plan_id, {})
+            pages[plan_id] = len(numbered.get(plan_id, set())) + (
+                count_text_pages([{"page_number": None, "content": text} for text in texts.values()]) if texts else 0
+            )
+
+    topics = (
+        supabase.table("topics").select("id, exam_plan_id").in_("exam_plan_id", plan_ids)
+        .eq("user_id", user_id).execute().data or []
+    )
+    plan_of_topic = {str(row["id"]): str(row.get("exam_plan_id")) for row in topics}
+    sessions: dict[str, int] = {}
+    if plan_of_topic:
+        rows = (
+            supabase.table("study_sessions").select("topic_id").in_("topic_id", list(plan_of_topic))
+            .eq("user_id", user_id).execute().data or []
+        )
+        for row in rows:
+            plan_id = plan_of_topic.get(str(row.get("topic_id")))
+            if plan_id:
+                sessions[plan_id] = sessions.get(plan_id, 0) + 1
+
+    addon_rows = supabase.table(ADDONS).select("exam_plan_id, addons").in_("exam_plan_id", plan_ids).execute().data or []
+    addons = {str(row["exam_plan_id"]): int(row.get("addons") or 0) for row in addon_rows}
+
+    return [
+        {
+            "exam_plan_id": str(plan["id"]),
+            "name": plan.get("title") or "Môn học",
+            "used": {
+                "pages": pages.get(str(plan["id"]), 0),
+                "files": files.get(str(plan["id"]), 0),
+                "sessions": sessions.get(str(plan["id"]), 0),
+            },
+            "limit": limits_with(addons.get(str(plan["id"]), 0)),
+            "addons": addons.get(str(plan["id"]), 0),
+        }
+        for plan in plans
+    ]
+
+
+# ============================================================
+# API
+# ============================================================
+
+def _qr_url(code: str, amount: int) -> str:
+    from payments import _qr_url as qr  # dùng chung cách tạo QR VietQR với payments.py
+
+    return qr(code, amount)
+
+
+def _public_order(order: dict) -> dict:
+    return {
+        "code": order["code"],
+        "amount": order["amount"],
+        "status": order["status"],
+        "product": order["product"],
+        "exam_plan_id": order.get("exam_plan_id"),
+        "quantity": order.get("quantity") or 1,
+        "expires_at": order.get("expires_at"),
+        "qr_url": _qr_url(order["code"], order["amount"]) if order["status"] == "pending" else None,
+        "bank_name": os.getenv("SEPAY_BANK_NAME", "MBBank"),
+        "account_number": os.getenv("SEPAY_BANK_ACCOUNT", ""),
+        "account_holder": os.getenv("SEPAY_ACCOUNT_HOLDER", ""),
+        "simulate": simulate_allowed() and order["status"] == "pending",
+    }
+
+
+@router.get("/api/billing/products")
+def list_products():
+    return {
+        "data": {
+            "courses": [{"code": code, **item} for code, item in PRODUCTS.items()],
+            "addon": {"code": ADDON_CODE, "price": ADDON_PRICE, "step": ADDON_STEP, "max_per_subject": ADDON_MAX_PER_SUBJECT},
+            "base_limits": BASE_LIMITS,
+            "valid_months": VALID_MONTHS,
+        }
+    }
+
+
+@router.get("/api/billing/me")
+def my_wallet():
+    user_id = current_user_id()
+    try:
+        info = account(user_id)
+        subjects = _subjects_usage(user_id)
+    except Exception as error:
+        log.warning("Không đọc được dữ liệu gói: %s", error)
+        raise HTTPException(status_code=500, detail=SETUP_HINT)
+    return {
+        "data": {
+            "credits": info["credits"],
+            "expires_at": info["expires_at"],
+            "purchases": info["purchases"],
+            "trial": info["trial"],
+            "trial_limits": TRIAL_LIMITS if info["trial"] else None,
+            "subjects": subjects,
+        }
+    }
+
+
+class OrderRequest(BaseModel):
+    product: str = Field(max_length=20)
+    exam_plan_id: str | None = Field(default=None, max_length=64)
+    quantity: int = Field(default=1, ge=1, le=ADDON_MAX_PER_SUBJECT)
+
+
+def _new_code() -> str:
+    return CODE_PREFIX + "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(8))
+
+
+@router.post("/api/billing/orders")
+def create_order(request: OrderRequest):
+    if not os.getenv("SEPAY_BANK_ACCOUNT") and not simulate_allowed():
+        raise HTTPException(status_code=503, detail="Chưa cấu hình tài khoản nhận tiền (SEPAY_BANK_ACCOUNT trong .env).")
+    user_id = current_user_id()
+    plan_id = None
+    quantity = 1
+    if request.product in PRODUCTS:
+        amount = PRODUCTS[request.product]["price"]
+    elif request.product == ADDON_CODE:
+        if not request.exam_plan_id:
+            raise HTTPException(status_code=400, detail="Hãy chọn môn để nạp thêm.")
+        plan = (
+            supabase.table("exam_plans").select("id").eq("id", request.exam_plan_id).eq("user_id", user_id)
+            .limit(1).execute().data
+        )
+        if not plan:
+            raise HTTPException(status_code=404, detail="Không tìm thấy môn học.")
+        if plan_addons(request.exam_plan_id) + request.quantity > ADDON_MAX_PER_SUBJECT:
+            raise HTTPException(status_code=400, detail=f"Mỗi môn nạp thêm tối đa {ADDON_MAX_PER_SUBJECT} gói.")
+        plan_id = request.exam_plan_id
+        quantity = request.quantity
+        amount = ADDON_PRICE * quantity
+    else:
+        raise HTTPException(status_code=400, detail="Gói không hợp lệ.")
+
+    try:
+        # Dùng lại đơn đang chờ giống hệt để bấm nhiều lần không sinh nhiều mã
+        pending = (
+            supabase.table(ORDERS).select("*").eq("user_id", user_id).eq("status", "pending")
+            .eq("product", request.product).order("created_at", desc=True).limit(5).execute().data or []
+        )
+        for order in pending:
+            fresh = (_parse_time(order.get("expires_at")) or _now()) > _now() + timedelta(minutes=5)
+            if fresh and order.get("exam_plan_id") == plan_id and int(order.get("quantity") or 1) == quantity:
+                return {"data": _public_order(order)}
+        row = {
+            "user_id": user_id,
+            "email": current_user_email() or None,
+            "code": _new_code(),
+            "product": request.product,
+            "exam_plan_id": plan_id,
+            "quantity": quantity,
+            "amount": amount,
+            "status": "pending",
+            "expires_at": (_now() + timedelta(minutes=ORDER_MINUTES)).isoformat(),
+        }
+        created = supabase.table(ORDERS).insert(row).execute().data
+    except Exception as error:
+        log.warning("Lỗi tạo đơn gói: %s", error)
+        raise HTTPException(status_code=500, detail=SETUP_HINT)
+    return {"data": _public_order(created[0] if created else row)}
+
+
+@router.get("/api/billing/orders/{code}")
+def order_status(code: str):
+    rows = (
+        supabase.table(ORDERS).select("*").eq("user_id", current_user_id()).eq("code", code.upper())
+        .limit(1).execute().data
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đơn.")
+    order = rows[0]
+    expires = _parse_time(order.get("expires_at"))
+    if order["status"] == "pending" and expires and expires < _now():
+        supabase.table(ORDERS).update({"status": "expired"}).eq("code", order["code"]).eq("status", "pending").execute()
+        order = {**order, "status": "expired"}
+    return {"data": _public_order(order)}
+
+
+# ============================================================
+# Tiền vào (gọi từ webhook SePay trong payments.py)
+# ============================================================
+
+def find_order(code: str) -> dict | None:
+    rows = supabase.table(ORDERS).select("*").eq("code", code).limit(1).execute().data
+    return rows[0] if rows else None
+
+
+def _grant(order: dict) -> dict:
+    """Cấp quyền cho một đơn vừa chuyển sang paid. Trả về {before, after} để gửi thư."""
+    user_id = order["user_id"]
+    if order["product"] in PRODUCTS:
+        before = account(user_id)
+        added = PRODUCTS[order["product"]]["credits"]
+        current_expiry = _parse_time(before["expires_at"])
+        new_expiry = add_months(_now(), VALID_MONTHS)
+        if current_expiry and current_expiry > new_expiry:
+            new_expiry = current_expiry
+        after = {
+            "user_id": user_id,
+            "credits": before["credits"] + added,
+            "expires_at": new_expiry.isoformat(),
+            "purchases": before["purchases"] + 1,
+            "trial": False,  # đã mua thì hết là bản dùng thử
+        }
+        supabase.table(ACCOUNTS).upsert(after, on_conflict="user_id").execute()
+        return {"kind": "course", "before": before, "after": after, "added": added}
+
+    plan_id = str(order["exam_plan_id"])
+    old = plan_addons(plan_id)
+    new = min(ADDON_MAX_PER_SUBJECT, old + int(order.get("quantity") or 1))
+    supabase.table(ADDONS).upsert({"exam_plan_id": plan_id, "user_id": user_id, "addons": new}, on_conflict="exam_plan_id").execute()
+    info = account(user_id)
+    supabase.table(ACCOUNTS).upsert(
+        {"user_id": user_id, "credits": info["credits"], "expires_at": info["expires_at"], "purchases": info["purchases"] + 1},
+        on_conflict="user_id",
+    ).execute()
+    plan = supabase.table("exam_plans").select("title").eq("id", plan_id).limit(1).execute().data
+    return {
+        "kind": "addon",
+        "subject": (plan[0].get("title") if plan else "") or "Môn học",
+        "exam_plan_id": plan_id,
+        "addons": new,
+        "before": limits_with(old),
+        "after": limits_with(new),
+    }
+
+
+def apply_billing_payment(order: dict, payload: dict) -> str:
+    code = order["code"]
+    if order["status"] == "paid":
+        return f"đơn {code} đã ghi nhận trước đó"
+    amount = int(payload.get("transferAmount") or 0)
+    transaction_id = payload.get("id")
+    expires = _parse_time(order.get("expires_at"))
+    problem = ""
+    if amount != int(order["amount"]):
+        problem = f"sai số tiền {amount}/{order['amount']}"
+    elif order["status"] == "expired" or (expires and expires < _now() - timedelta(minutes=5)):
+        problem = "tiền đến sau khi đơn hết hạn"
+    if problem:
+        # Không cấp tự động: để nhóm kiểm tra tay rồi cấp hoặc hoàn tiền
+        supabase.table(ORDERS).update({
+            "status": "review",
+            "sepay_transaction_id": transaction_id,
+            "paid_amount": amount,
+            "note": problem,
+        }).eq("code", code).in_("status", ["pending", "expired"]).execute()
+        return f"đơn {code} cần kiểm tra: {problem}"
+
+    # Chỉ đơn còn pending mới được chuyển sang paid: SePay gửi trùng thì chỉ một lần cấp quyền
+    updated = (
+        supabase.table(ORDERS)
+        .update({"status": "paid", "sepay_transaction_id": transaction_id, "paid_amount": amount, "paid_at": _now().isoformat()})
+        .eq("code", code)
+        .eq("status", "pending")
+        .execute()
+        .data
+    )
+    if not updated:
+        return f"đơn {code} đã ghi nhận trước đó"
+
+    if not order.get("user_id"):
+        # Đơn mua ở màn đăng nhập: chưa biết tài khoản, cấp quyền + gửi thư khi người mua đăng nhập và nhận đơn
+        return f"đơn {code} đã thanh toán, chờ đăng nhập để nhận"
+
+    change = _grant(order)
+    try:
+        from billing_mail import send_receipt
+
+        send_receipt(order, change)
+        supabase.table(ORDERS).update({"email_sent_at": _now().isoformat()}).eq("code", code).execute()
+    except Exception as error:  # gửi thư lỗi không được làm mất quyền đã cấp
+        log.warning("Không gửi được thư hoá đơn %s: %s", code, error)
+    return f"đơn {code} đã thanh toán"
+
+
+@router.post("/api/billing/orders/{code}/simulate-paid")
+def simulate_paid(code: str):
+    """Chạy thử trên máy (BILLING_ALLOW_SIMULATE=true): coi như ngân hàng báo đã nhận đủ tiền."""
+    if not simulate_allowed():
+        raise HTTPException(status_code=404, detail="Not Found")
+    rows = (
+        supabase.table(ORDERS).select("*").eq("user_id", current_user_id()).eq("code", code.upper())
+        .limit(1).execute().data
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đơn.")
+    note = apply_billing_payment(rows[0], {"id": -random.randint(1, 2**40), "transferAmount": rows[0]["amount"]})
+    return {"data": {"note": note, **_public_order(find_order(rows[0]["code"]) or rows[0])}}
+
+
+# ============================================================
+# Bản dùng thử: nhập mã, 1 môn, 7 ngày
+# ============================================================
+
+def hash_code(code: str) -> str:
+    return hashlib.sha256(code.strip().upper().encode("utf-8")).hexdigest()
+
+
+class TrialRequest(BaseModel):
+    code: str = Field(min_length=4, max_length=32)
+
+
+@router.post("/api/billing/trial")
+def redeem_trial(request: TrialRequest):
+    user_id = current_user_id()
+    code = request.code.strip().upper()
+    try:
+        info = account(user_id)
+    except Exception as error:
+        log.warning("Không đọc được billing_accounts: %s", error)
+        raise HTTPException(status_code=500, detail=SETUP_HINT)
+    if info["trial_used"]:
+        raise HTTPException(status_code=400, detail="Tài khoản này đã dùng thử rồi. Mua gói môn để học tiếp.")
+    if info["purchases"] > 0:
+        raise HTTPException(status_code=400, detail="Tài khoản đã mua gói nên không cần mã dùng thử.")
+
+    demo_code = (os.getenv("TRIAL_DEMO_CODE") or "").strip().upper()
+    if not (demo_code and code == demo_code):
+        rows = supabase.table(TRIALS).select("*").eq("code_hash", hash_code(code)).limit(1).execute().data
+        if not rows:
+            raise HTTPException(status_code=400, detail="Mã không đúng. Xem lại mã trong Gmail (dạng SP-XXXXX).")
+        trial = rows[0]
+        expires = _parse_time(trial.get("expires_at"))
+        if trial.get("used_by") or (expires and expires < _now()):
+            raise HTTPException(status_code=400, detail="Mã này đã được dùng hoặc đã hết hạn.")
+        # Chỉ một tài khoản giành được mã: cập nhật khi used_by còn trống
+        taken = (
+            supabase.table(TRIALS).update({"used_by": user_id, "used_at": _now().isoformat()})
+            .eq("code_hash", trial["code_hash"]).is_("used_by", "null").execute().data
+        )
+        if not taken:
+            raise HTTPException(status_code=400, detail="Mã này đã được dùng hoặc đã hết hạn.")
+
+    expires_at = (_now() + timedelta(days=TRIAL_DAYS)).isoformat()
+    supabase.table(ACCOUNTS).upsert(
+        {
+            "user_id": user_id,
+            "credits": 1,
+            "expires_at": expires_at,
+            "purchases": 0,
+            "trial": True,
+            "trial_used_at": _now().isoformat(),
+        },
+        on_conflict="user_id",
+    ).execute()
+    return {"data": {"credits": 1, "expires_at": expires_at, "trial": True, "trial_limits": TRIAL_LIMITS}}
+
+
+# ============================================================
+# Mua ở màn đăng nhập (chưa có tài khoản)
+# Đơn tạo không có user_id, kèm mã nhận đơn (claim token) chỉ trình duyệt người mua giữ.
+# Tiền vào thì đơn thành paid; đăng nhập xong gọi /claim để gắn đơn vào tài khoản và cấp quyền.
+# ============================================================
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _guest_order(code: str, token: str) -> dict:
+    order = find_order(code.upper())
+    if not order or not token or order.get("claim_hash") != _token_hash(token):
+        raise HTTPException(status_code=404, detail="Không tìm thấy đơn.")
+    return order
+
+
+class GuestOrderRequest(BaseModel):
+    product: str = Field(max_length=20)
+
+
+@router.post("/api/billing/guest/orders")
+def create_guest_order(request: GuestOrderRequest):
+    if request.product not in PRODUCTS:
+        raise HTTPException(status_code=400, detail="Gói không hợp lệ.")
+    if not os.getenv("SEPAY_BANK_ACCOUNT") and not simulate_allowed():
+        raise HTTPException(status_code=503, detail="Chưa cấu hình tài khoản nhận tiền (SEPAY_BANK_ACCOUNT trong .env).")
+    token = secrets.token_urlsafe(24)
+    row = {
+        "user_id": None,
+        "code": _new_code(),
+        "product": request.product,
+        "quantity": 1,
+        "amount": PRODUCTS[request.product]["price"],
+        "status": "pending",
+        "claim_hash": _token_hash(token),
+        "expires_at": (_now() + timedelta(minutes=ORDER_MINUTES)).isoformat(),
+    }
+    try:
+        created = supabase.table(ORDERS).insert(row).execute().data
+    except Exception as error:
+        log.warning("Lỗi tạo đơn khách: %s", error)
+        raise HTTPException(status_code=500, detail=SETUP_HINT)
+    return {"data": {**_public_order(created[0] if created else row), "claim_token": token}}
+
+
+@router.get("/api/billing/guest/orders/{code}")
+def guest_order_status(code: str, token: str = ""):
+    order = _guest_order(code, token)
+    expires = _parse_time(order.get("expires_at"))
+    if order["status"] == "pending" and expires and expires < _now():
+        supabase.table(ORDERS).update({"status": "expired"}).eq("code", order["code"]).eq("status", "pending").execute()
+        order = {**order, "status": "expired"}
+    return {"data": _public_order(order)}
+
+
+@router.post("/api/billing/guest/orders/{code}/simulate-paid")
+def guest_simulate_paid(code: str, token: str = ""):
+    if not simulate_allowed():
+        raise HTTPException(status_code=404, detail="Not Found")
+    order = _guest_order(code, token)
+    note = apply_billing_payment(order, {"id": -random.randint(1, 2**40), "transferAmount": order["amount"]})
+    return {"data": {"note": note, **_public_order(find_order(order["code"]) or order)}}
+
+
+class ClaimRequest(BaseModel):
+    token: str = Field(min_length=8, max_length=128)
+
+
+@router.post("/api/billing/orders/{code}/claim")
+def claim_order(code: str, request: ClaimRequest):
+    """Đăng nhập xong: gắn đơn đã trả ở màn đăng nhập vào tài khoản, cấp lượt và gửi thư hoá đơn."""
+    user_id = current_user_id()
+    order = _guest_order(code, request.token)
+    if order.get("user_id"):
+        if order["user_id"] == user_id:
+            return {"data": {"status": "claimed", "code": order["code"]}}
+        raise HTTPException(status_code=409, detail="Đơn này đã được gắn vào tài khoản khác.")
+    if order["status"] != "paid":
+        raise HTTPException(status_code=400, detail="Đơn chưa thanh toán xong.")
+    # Chỉ một tài khoản nhận được đơn: cập nhật khi user_id còn trống
+    taken = (
+        supabase.table(ORDERS)
+        .update({"user_id": user_id, "email": current_user_email() or None, "claimed_at": _now().isoformat()})
+        .eq("code", order["code"]).is_("user_id", "null").execute().data
+    )
+    if not taken:
+        raise HTTPException(status_code=409, detail="Đơn này đã được gắn vào tài khoản khác.")
+    claimed = {**order, "user_id": user_id, "email": current_user_email() or None}
+    change = _grant(claimed)
+    try:
+        from billing_mail import send_receipt
+
+        send_receipt(claimed, change)
+        supabase.table(ORDERS).update({"email_sent_at": _now().isoformat()}).eq("code", order["code"]).execute()
+    except Exception as error:
+        log.warning("Không gửi được thư hoá đơn %s: %s", order["code"], error)
+    return {"data": {"status": "claimed", "code": order["code"], "added": change.get("added", 0)}}
+
+
+# ============================================================
+# Trừ lượt khi tạo môn, hạn mức theo môn / bản dùng thử
+# ============================================================
+
+CHARGES = "plan_credits"
+NO_CREDIT = "Bạn đã dùng hết lượt tạo môn. Mua gói môn (nút gói cạnh chuông thông báo) để tạo thêm môn."
+
+
+def enforce_enabled() -> bool:
+    """BILLING_ENFORCE=false để tạm tắt việc trừ lượt / chặn (mặc định bật)."""
+    return os.getenv("BILLING_ENFORCE", "true").strip().lower() not in {"0", "false", "no"}
+
+
+def plan_charge(exam_plan_id: str) -> dict | None:
+    rows = supabase.table(CHARGES).select("*").eq("exam_plan_id", str(exam_plan_id)).limit(1).execute().data
+    return rows[0] if rows else None
+
+
+def _account_or_setup_error(user_id: str) -> dict:
+    try:
+        return account(user_id)
+    except Exception as error:
+        log.warning("Không đọc được billing_accounts: %s", error)
+        raise HTTPException(status_code=500, detail=SETUP_HINT)
+
+
+def require_credit(user_id: str, exam_plan_id: str | None = None) -> None:
+    """Chặn trước khi gọi AI nếu môn chưa trừ lượt và tài khoản hết lượt (402)."""
+    if not enforce_enabled():
+        return
+    if exam_plan_id and plan_charge(exam_plan_id):
+        return
+    if _account_or_setup_error(user_id)["credits"] <= 0:
+        raise HTTPException(status_code=402, detail=NO_CREDIT)
+
+
+def consume_credit(user_id: str, exam_plan_id: str) -> None:
+    """Trừ 1 lượt khi AI bắt đầu soạn bài cho môn (mỗi môn trừ một lần, kể cả môn nhiều file)."""
+    if not enforce_enabled() or plan_charge(exam_plan_id):
+        return
+    info = _account_or_setup_error(user_id)
+    if info["credits"] <= 0:
+        raise HTTPException(status_code=402, detail=NO_CREDIT)
+    try:
+        # Khoá chính exam_plan_id: hai file của cùng môn phân tích song song thì chỉ một lần trừ
+        supabase.table(CHARGES).insert(
+            {"exam_plan_id": str(exam_plan_id), "user_id": user_id, "trial": info["trial"], "created_at": _now().isoformat()}
+        ).execute()
+    except Exception as error:
+        if plan_charge(exam_plan_id):
+            return
+        raise HTTPException(status_code=500, detail=f"{SETUP_HINT} ({str(error)[:120]})")
+    supabase.table(ACCOUNTS).upsert(
+        {"user_id": user_id, "credits": info["credits"] - 1, "expires_at": info["expires_at"], "purchases": info["purchases"],
+         "trial": info["trial"]},
+        on_conflict="user_id",
+    ).execute()
+
+
+def refund_credit(user_id: str, exam_plan_id: str) -> None:
+    """Tạo môn lỗi (chưa có buổi học, xoá qua /abandon): hoàn lượt đã trừ."""
+    charge = plan_charge(exam_plan_id)
+    if not charge:
+        return
+    deleted = supabase.table(CHARGES).delete().eq("exam_plan_id", str(exam_plan_id)).execute().data
+    if not deleted:
+        return
+    info = account(user_id)
+    supabase.table(ACCOUNTS).upsert(
+        {"user_id": user_id, "credits": info["credits"] + 1, "expires_at": info["expires_at"], "purchases": info["purchases"],
+         "trial": info["trial"]},
+        on_conflict="user_id",
+    ).execute()
+
+
+def is_trial_plan(user_id: str, exam_plan_id: str | None) -> bool:
+    """Môn đã trừ lượt dùng thử, hoặc môn đang tạo khi tài khoản là bản dùng thử."""
+    if not enforce_enabled():
+        return False
+    try:
+        charge = plan_charge(exam_plan_id) if exam_plan_id else None
+        if charge:
+            return bool(charge.get("trial"))
+        return account(user_id)["trial"]
+    except Exception as error:
+        log.warning("Không đọc được dữ liệu gói: %s", error)
+        return False
+
+
+def effective_limits(user_id: str, exam_plan_id: str | None) -> dict:
+    """Hạn mức thật của môn: bản dùng thử 30 trang / 1 file / 5 buổi; gói môn 300 / 5 / 50 (+ gói nạp)."""
+    if is_trial_plan(user_id, exam_plan_id):
+        return {key: TRIAL_LIMITS[key] for key in ("pages", "files", "sessions")}
+    return plan_limits(exam_plan_id)
+
+
+def max_file_bytes(user_id: str, exam_plan_id: str | None = None) -> int:
+    megabytes = TRIAL_LIMITS["file_mb"] if is_trial_plan(user_id, exam_plan_id) else 50
+    return megabytes * 1024 * 1024
+
+
+def full_access(user_id: str) -> bool:
+    """Đã mua gói (không phải dùng thử): mở mindmap, bộ flashcard tự tải."""
+    if not enforce_enabled():
+        return True
+    try:
+        info = account(user_id)
+    except Exception:
+        return False
+    return info["purchases"] > 0 and not info["trial"] and not info["expired"]

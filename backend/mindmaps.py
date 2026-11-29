@@ -55,6 +55,10 @@ def get_user_plan() -> str:
     plan = (_read_account().get("users") or {}).get(user_id) or os.getenv("DEFAULT_PLAN", "free")
     if str(plan).lower() == "pro" or has_paid_pro(user_id):
         return "pro"
+    from billing import full_access  # đã mua gói môn (không phải dùng thử) thì mở mindmap
+
+    if full_access(user_id):
+        return "pro"
     return "free"
 
 

@@ -1,0 +1,75 @@
+-- Gói môn và gói nạp thêm (backend/billing.py). Chạy 1 lần trong Supabase SQL Editor.
+
+-- Đơn mua gói: mỗi đơn một mã chuyển khoản SPxxxxxxxx
+create table if not exists public.billing_orders (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null,
+  email text,
+  code text not null unique,
+  product text not null,                 -- course_1 | course_3 | course_5 | addon_100
+  exam_plan_id text,                     -- môn được nạp (chỉ với addon_100)
+  quantity int not null default 1,
+  amount int not null,                   -- VNĐ, do máy chủ tính
+  status text not null default 'pending',-- pending | paid | expired | review
+  note text,
+  sepay_transaction_id bigint unique,    -- SePay gửi trùng thì không cấp quyền 2 lần
+  paid_amount int,
+  paid_at timestamptz,
+  email_sent_at timestamptz,
+  expires_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists billing_orders_user_idx on public.billing_orders (user_id, created_at desc);
+
+-- Số lượt tạo môn và hạn dùng của mỗi tài khoản
+create table if not exists public.billing_accounts (
+  user_id text primary key,
+  credits int not null default 0,
+  expires_at timestamptz,
+  purchases int not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+-- Số gói nạp đã mua của từng môn (tối đa 2)
+create table if not exists public.plan_addons (
+  exam_plan_id text primary key,
+  user_id text not null,
+  addons int not null default 0 check (addons between 0 and 2),
+  updated_at timestamptz not null default now()
+);
+
+-- Chỉ backend (service_role) đọc/ghi; trình duyệt không tự cộng lượt được
+alter table public.billing_orders enable row level security;
+alter table public.billing_accounts enable row level security;
+alter table public.plan_addons enable row level security;
+grant select, insert, update, delete on public.billing_orders, public.billing_accounts, public.plan_addons to service_role;
+
+-- Bản dùng thử (30/11/2026): mỗi tài khoản dùng thử 1 lần, mã dùng một lần
+alter table public.billing_accounts add column if not exists trial boolean not null default false;
+alter table public.billing_accounts add column if not exists trial_used_at timestamptz;
+
+create table if not exists public.trial_codes (
+  code_hash text primary key,            -- sha256 của mã SP-XXXXX, không lưu mã gốc
+  note text,
+  expires_at timestamptz,
+  used_by text,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+alter table public.trial_codes enable row level security;
+grant select, insert, update, delete on public.trial_codes to service_role;
+
+-- Mua ở màn đăng nhập (30/11/2026): đơn chưa có tài khoản, nhận đơn sau khi đăng nhập
+alter table public.billing_orders alter column user_id drop not null;
+alter table public.billing_orders add column if not exists claim_hash text;
+alter table public.billing_orders add column if not exists claimed_at timestamptz;
+
+-- Trừ lượt khi tạo môn (30/11/2026): mỗi môn trừ 1 lượt một lần; xoá môn lỗi (abandon) thì hoàn
+create table if not exists public.plan_credits (
+  exam_plan_id text primary key,
+  user_id text not null,
+  trial boolean not null default false,   -- môn tạo bằng lượt dùng thử: hạn mức 30 trang / 1 file / 5 buổi
+  created_at timestamptz not null default now()
+);
+alter table public.plan_credits enable row level security;
+grant select, insert, update, delete on public.plan_credits to service_role;

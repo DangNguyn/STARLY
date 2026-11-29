@@ -26,6 +26,8 @@ _SUPABASE_KEY = os.getenv("SUPABASE_SECRET_KEY") or os.getenv("SUPABASE_PUBLISHA
 
 # Những đường dẫn không cần đăng nhập
 PUBLIC_PATHS = {"/", "/health", "/docs", "/redoc", "/openapi.json", "/api/message", "/api/payments/sepay-webhook"}
+# Mua gói ở màn đăng nhập (chưa có tài khoản): billing.py tự kiểm tra mã nhận đơn
+PUBLIC_PREFIXES = ("/api/billing/guest/",)
 
 _current_user: ContextVar[dict | None] = ContextVar("sp_current_user", default=None)
 _current_path: ContextVar[str] = ContextVar("sp_current_path", default="")
@@ -125,7 +127,7 @@ async def auth_middleware(request: Request, call_next):
     path_token = _current_path.set(f"{request.method} {path}")
     state_token = _request_state.set({})
     try:
-        if request.method == "OPTIONS" or path in PUBLIC_PATHS or not path.startswith("/api"):
+        if request.method == "OPTIONS" or path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES) or not path.startswith("/api"):
             return await call_next(request)
 
         header = request.headers.get("authorization") or ""

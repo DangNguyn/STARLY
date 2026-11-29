@@ -1,0 +1,221 @@
+"""
+Thư hoá đơn gửi ngay sau khi thanh toán gói thành công (billing.apply_billing_payment).
+
+Gửi kể cả khi người dùng đã tắt thông báo học tập. HTML dùng bảng + style nội dòng để hiện đúng trong Gmail.
+Ảnh Pilot lấy từ {APP_URL}/brand/pilot-wave.png nên web phải chạy ở địa chỉ công khai thì Gmail mới hiện ảnh.
+"""
+
+from __future__ import annotations
+
+import html
+from datetime import datetime, timedelta, timezone
+
+from email_notifications import _app_url, send_email
+
+PURPLE_DEEP = "#33094a"
+PINK = "#e0457b"
+PERI = "#5b7fe3"
+INK = "#24123a"
+MUTED = "#716a82"
+PAPER = "#fbf8f1"
+LINE = "#ece6ef"
+LAV = "#eef1fd"
+GREEN = "#1f7a55"
+GREEN_BG = "#e6f6ee"
+FONT = "'Be Vietnam Pro','Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+VIETNAM_TZ = timezone(timedelta(hours=7))
+
+
+def _e(value) -> str:
+    return html.escape(str(value))
+
+
+def _vnd(amount) -> str:
+    return f"{int(amount):,}".replace(",", ".") + "đ"
+
+
+def _date(value) -> str:
+    if not value:
+        return "—"
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return str(value)
+    return moment.astimezone(VIETNAM_TZ).strftime("%d/%m/%Y")
+
+
+def _now_text() -> str:
+    return datetime.now(VIETNAM_TZ).strftime("%d/%m/%Y, %H:%M")
+
+
+def _mask(email: str) -> str:
+    if "@" not in email:
+        return email
+    name, domain = email.split("@", 1)
+    return (name[:6] + "•••" if len(name) > 6 else name[:2] + "•••") + "@" + domain
+
+
+def _tile(label: str, big: str, delta: str, note: str, width: str) -> str:
+    return f"""<td width="{width}" valign="top" style="padding:0 6px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff;border:2px solid {PURPLE_DEEP};border-radius:16px">
+<tr><td style="padding:14px 16px 4px;font-size:12px;font-weight:700;color:{MUTED};text-transform:uppercase;letter-spacing:.6px">{_e(label)}</td></tr>
+<tr><td style="padding:0 16px;font-size:30px;line-height:1.15;font-weight:700;color:{INK}">{_e(big)}</td></tr>
+<tr><td style="padding:6px 16px 14px"><span style="display:inline-block;background:{GREEN_BG};color:{GREEN};font-size:12px;font-weight:700;border-radius:999px;padding:3px 10px">{_e(delta)}</span><span style="font-size:12px;color:{MUTED};padding-left:6px">{_e(note)}</span></td></tr>
+</table></td>"""
+
+
+def _row(key: str, value: str) -> str:
+    return (
+        f'<tr><td style="padding:9px 0;font-size:14px;color:{MUTED};border-bottom:1px dashed {LINE}">{_e(key)}</td>'
+        f'<td align="right" style="padding:9px 0;font-size:14px;font-weight:700;color:{INK};border-bottom:1px dashed {LINE}">{_e(value)}</td></tr>'
+    )
+
+
+def _layout(*, pill: str, title_html: str, lead_html: str, tiles: list[tuple[str, str, str, str]], cta: tuple[str, str],
+            code: str, rows: list[tuple[str, str]], amount: int, steps_title: str, steps: list[tuple[str, str]], tip_html: str) -> str:
+    width = f"{100 // len(tiles)}%"
+    tiles_html = "".join(_tile(*tile, width) for tile in tiles)
+    steps_html = "".join(
+        f'<tr><td width="40" valign="top" style="padding:8px 0"><div style="width:30px;height:30px;line-height:30px;border-radius:50%;'
+        f'background:{PERI};color:#fff;text-align:center;font-weight:700;font-size:14px">{index + 1}</div></td>'
+        f'<td style="padding:8px 0;font-size:14px;line-height:1.5;color:#4d4366"><b style="color:{INK}">{_e(head)}</b><br>{_e(body)}</td></tr>'
+        for index, (head, body) in enumerate(steps)
+    )
+    rows_html = "".join(_row(key, value) for key, value in rows)
+    image = f"{_app_url()}/brand/pilot-wave.png"
+    label, href = cta
+    return f"""<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&amp;display=swap" rel="stylesheet"></head>
+<body style="margin:0;background:{PAPER}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};font-family:{FONT};color:{INK}">
+<tr><td align="center" style="padding:26px 12px 36px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px">
+<tr><td style="padding:0 4px 14px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td style="width:30px;height:30px;background:{PERI};border:2px solid {PURPLE_DEEP};border-radius:9px;text-align:center;color:#fff;font-weight:700;font-size:15px">S</td>
+<td style="padding-left:9px;font-size:18px;font-weight:700;color:{PURPLE_DEEP}">StudyPilot</td></tr></table></td></tr>
+<tr><td style="background:#fff;border:2px solid {PURPLE_DEEP};border-radius:24px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td style="background:{LAV};border-bottom:2px solid {PURPLE_DEEP};padding:26px 28px 0">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td valign="top" style="padding-bottom:24px">
+<span style="display:inline-block;background:{GREEN_BG};border:1.5px solid {GREEN};color:{GREEN};font-size:12.5px;font-weight:700;border-radius:999px;padding:5px 12px">&#10003;&nbsp; {_e(pill)}</span>
+<div style="font-size:30px;line-height:1.15;font-weight:700;color:{PURPLE_DEEP};margin-top:14px">{title_html}</div>
+<div style="font-size:15px;line-height:1.6;color:#4d4366;margin-top:10px">{lead_html}</div>
+</td>
+<td width="150" valign="bottom" align="right"><img src="{_e(image)}" width="140" alt="Pilot" style="display:block;width:140px;height:auto;border:0"></td>
+</tr></table></td></tr>
+<tr><td style="padding:22px 22px 6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>{tiles_html}</tr></table></td></tr>
+<tr><td align="center" style="padding:18px 28px 8px">
+<a href="{_e(href)}" style="display:inline-block;background:{PINK};color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:15px 34px;border-radius:14px;border:2px solid {PURPLE_DEEP}">{_e(label)} &rarr;</a>
+</td></tr>
+<tr><td style="padding:18px 28px 6px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};border-radius:16px">
+<tr><td style="padding:16px 18px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td style="font-size:13px;font-weight:700;color:{PURPLE_DEEP};text-transform:uppercase;letter-spacing:.6px">Hoá đơn</td>
+<td align="right" style="font-size:13px;color:{MUTED}">#{_e(code)}</td></tr></table></td></tr>
+<tr><td style="padding:4px 18px 6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{rows_html}
+<tr><td style="padding:12px 0 4px;font-size:15px;font-weight:700;color:{INK}">Đã thanh toán</td><td align="right" style="padding:12px 0 4px;font-size:22px;font-weight:700;color:{PINK}">{_vnd(amount)}</td></tr>
+</table></td></tr>
+<tr><td style="padding:0 18px 14px;font-size:12px;color:{MUTED}">Chuyển khoản ngân hàng · {_now_text()}</td></tr>
+</table></td></tr>
+<tr><td style="padding:16px 28px 8px">
+<div style="font-size:13px;font-weight:700;color:{PERI};text-transform:uppercase;letter-spacing:.6px;margin-bottom:2px">{_e(steps_title)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{steps_html}</table>
+</td></tr>
+<tr><td style="padding:14px 28px 24px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff5d6;border:1.5px solid #f3dc9b;border-radius:14px"><tr>
+<td style="padding:12px 16px;font-size:13px;line-height:1.55;color:#7a5200">{tip_html}</td></tr></table>
+</td></tr>
+</table></td></tr>
+<tr><td style="padding:18px 8px 0;font-size:12px;line-height:1.7;color:{MUTED};text-align:center">
+Thư gửi tự động sau khi thanh toán, kể cả khi bạn đã tắt thông báo học tập.<br>
+Cần hỗ trợ? Trả lời thư này kèm mã đơn <b style="color:{INK}">{_e(code)}</b>.<br>
+<span style="color:#a39db3">StudyPilot · Học đúng cách hơn mỗi ngày</span>
+</td></tr>
+</table></td></tr></table></body></html>"""
+
+
+def build_receipt(order: dict, change: dict) -> tuple[str, str, str]:
+    """(tiêu đề, html, văn bản thường) cho thư hoá đơn."""
+    from billing import ADDON_MAX_PER_SUBJECT, PRODUCTS
+
+    code = order["code"]
+    amount = int(order["amount"])
+    email = order.get("email") or ""
+
+    if change["kind"] == "course":
+        product = PRODUCTS[order["product"]]
+        before, after, added = change["before"], change["after"], change["added"]
+        subject = f"Cảm ơn bạn! {product['name']} đã sẵn sàng"
+        body = _layout(
+            pill="Đã thanh toán",
+            title_html=f"Cảm ơn bạn!<br>{_e(product['name'])} đã sẵn sàng",
+            lead_html=f"StudyPilot đã cộng thêm <b>{added} lượt tạo môn</b> và gia hạn toàn bộ lượt còn lại thêm 6 tháng.",
+            tiles=[
+                ("Lượt tạo môn", str(after["credits"]), f"+{added} lượt", f"trước: {before['credits']}"),
+                ("Dùng đến", _date(after["expires_at"]), "+6 tháng", f"trước: {_date(before['expires_at'])}"),
+            ],
+            cta=("Tạo môn mới ngay", f"{_app_url()}/study-plans"),
+            code=code,
+            rows=[("Gói", product["name"]), ("Đơn giá", f"{_vnd(amount // product['credits'])} / môn"), ("Tài khoản", _mask(email))],
+            amount=amount,
+            steps_title="Bắt đầu một môn trong 3 bước",
+            steps=[
+                ("Tải giáo trình lên", "PDF, Word hoặc slide, tối đa 300 trang mỗi môn."),
+                ("Chọn ngày thi và giờ học mỗi ngày", "AI chia thành các buổi học ngắn, vừa lịch của bạn."),
+                ("Học mỗi ngày, làm bài kiểm tra", "Phần sai được ôn lại đúng lúc, nhắc qua Gmail."),
+            ],
+            tip_html="<b>Mẹo:</b> bấm <b>Kiểm tra hạn mức</b> trước khi tạo môn để biết tài liệu có vừa 300 trang, 5 file, 50 buổi không. Kiểm tra không trừ lượt.",
+        )
+        text = (
+            f"Cảm ơn bạn! {product['name']} đã sẵn sàng.\n"
+            f"Lượt tạo môn: {before['credits']} -> {after['credits']}. Dùng đến: {_date(after['expires_at'])}.\n"
+            f"Mã đơn: {code}. Đã thanh toán: {_vnd(amount)}.\n"
+            f"Tạo môn mới: {_app_url()}/study-plans\n"
+        )
+        return subject, body, text
+
+    name = change["subject"]
+    before, after, addons = change["before"], change["after"], change["addons"]
+    quantity = int(order.get("quantity") or 1)
+    left = ADDON_MAX_PER_SUBJECT - addons
+    subject = f"Đã nạp thêm cho môn {name}"
+    body = _layout(
+        pill="Đã nạp thêm",
+        title_html=f"{_e(name)}<br>được nới hạn mức",
+        lead_html=f"Gói nạp đã áp dụng ngay cho môn <b>{_e(name)}</b>, không cần tạo lại môn.",
+        tiles=[
+            ("Trang", str(after["pages"]), f"+{after['pages'] - before['pages']}", f"trước: {before['pages']}"),
+            ("File", str(after["files"]), f"+{after['files'] - before['files']}", f"trước: {before['files']}"),
+            ("Buổi học", str(after["sessions"]), f"+{after['sessions'] - before['sessions']}", f"trước: {before['sessions']}"),
+        ],
+        cta=(f"Mở môn {name}", f"{_app_url()}/study-plans/{change['exam_plan_id']}"),
+        code=code,
+        rows=[("Gói", f"{quantity} gói nạp thêm"), ("Áp dụng cho", name), ("Đã nạp", f"{addons} / {ADDON_MAX_PER_SUBJECT} gói")],
+        amount=amount,
+        steps_title="Tiếp theo",
+        steps=[
+            ("Tài liệu dài hơn đã được nhận", "Môn này giờ chứa được nhiều trang, nhiều file và nhiều buổi học hơn."),
+            ("Lịch học vừa với hạn mức mới", "Các buổi học vẫn xếp trước ngày thi, giữ 20% thời gian để ôn."),
+        ],
+        tip_html=(
+            f"Mỗi file vẫn tối đa <b>100 trang và 50 MB</b>. "
+            + (f"Môn này còn nạp thêm được <b>{left} gói</b> nữa." if left > 0 else "Môn này đã nạp tối đa 2 gói.")
+        ),
+    )
+    text = (
+        f"Đã nạp thêm cho môn {name}.\n"
+        f"Trang: {before['pages']} -> {after['pages']}, File: {before['files']} -> {after['files']}, "
+        f"Buổi: {before['sessions']} -> {after['sessions']}.\n"
+        f"Mã đơn: {code}. Đã thanh toán: {_vnd(amount)}.\n"
+    )
+    return subject, body, text
+
+
+def send_receipt(order: dict, change: dict) -> None:
+    email = order.get("email")
+    if not email:
+        raise RuntimeError("Đơn không có email người mua")
+    subject, body, text = build_receipt(order, change)
+    send_email(email, subject, body, text)

@@ -204,6 +204,12 @@ def apply_payment(payload: dict) -> str:
 
     rows = supabase.table(TABLE).select("*").eq("code", code).limit(1).execute().data
     if not rows:
+        # Đơn gói môn / gói nạp (billing.py) dùng chung mã SP và webhook này
+        from billing import apply_billing_payment, find_order
+
+        billing_order = find_order(code)
+        if billing_order:
+            return apply_billing_payment(billing_order, payload)
         return f"không có đơn {code}"
     order = rows[0]
     if order["status"] == "paid":

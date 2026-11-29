@@ -15,6 +15,8 @@ from uuid import UUID, uuid4
 from typing import Literal
 from document_processor import count_text_pages, extract_text, split_into_chunks
 import plan_limits
+import billing
+from billing import router as billing_router
 from groq_client import generate_text
 from ai_text import generate_light_text
 from claude_client import generate_claude_text
@@ -342,6 +344,7 @@ app.add_middleware(
 app.include_router(notifications_router)
 app.include_router(mindmaps_router)
 app.include_router(flashcard_decks_router)
+app.include_router(billing_router)
 
 
 @app.on_event("startup")
@@ -593,6 +596,9 @@ def create_exam_plan(plan: ExamPlanCreate):
                 detail="Không tìm thấy môn học hoặc môn học không thuộc người dùng."
             )
 
+        # Hết lượt tạo môn thì chặn ngay, trước khi tải tài liệu / gọi AI
+        billing.require_credit(current_user_id())
+
         # Tạo kế hoạch ôn thi
         response = (
             supabase.table("exam_plans")
@@ -663,6 +669,7 @@ def abandon_empty_exam_plan(exam_plan_id: UUID):
     if topic_ids:
         supabase.table("topics").delete().eq("exam_plan_id", plan_id).eq("user_id", user_id).execute()
     supabase.table("exam_plans").delete().eq("id", plan_id).eq("user_id", user_id).execute()
+    billing.refund_credit(user_id, plan_id)  # tạo môn lỗi, chưa có buổi học: hoàn lượt
 
     subject_id = plan[0].get("subject_id")
     if subject_id:
@@ -3623,14 +3630,16 @@ def preview_material_outline(file: UploadFile = File(...), detect_chapters: bool
 
     if detect_chapters:
         _require_claude()
+        billing.require_credit(current_user_id())  # nhận diện chương tốn AI: hết lượt thì chặn
 
     content = file.file.read()
 
     if not content:
         raise HTTPException(status_code=400, detail="Tài liệu rỗng.")
 
-    if len(content) > 50 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Tài liệu vượt quá 50 MB.")
+    size_limit = billing.max_file_bytes(current_user_id())
+    if len(content) > size_limit:
+        raise HTTPException(status_code=400, detail=f"Tài liệu vượt quá {size_limit // (1024 * 1024)} MB.")
 
     temp_path = None
 
@@ -3779,10 +3788,11 @@ async def upload_study_material(
             50 * 1024 * 1024 + 1
         )
 
-        if len(file_content) > 50 * 1024 * 1024:
+        size_limit = billing.max_file_bytes(current_user_id(), str(exam_plan_id))
+        if len(file_content) > size_limit:
             raise HTTPException(
                 status_code=413,
-                detail="Dung lượng file không được vượt quá 50 MB."
+                detail=f"Dung lượng file không được vượt quá {size_limit // (1024 * 1024)} MB."
             )
 
         if not file_content:
@@ -5861,12 +5871,13 @@ def _material_session_cap(exam_plan_id: str, chunks: list, study_days: int) -> i
     ).data or []
     file_chars = sum(len(str(chunk.get("content") or "")) for chunk in chunks)
     plan_chars = max(file_chars, sum(len(str(row.get("content") or "")) for row in rows))
-    if not plan_limits.fits(plan_chars, study_days, daily_hours):
+    max_sessions = billing.effective_limits(current_user_id(), exam_plan_id)["sessions"]  # 50 (+25 mỗi gói nạp), dùng thử 5
+    if not plan_limits.fits(plan_chars, study_days, daily_hours, max_sessions):
         raise HTTPException(
             status_code=400,
-            detail="Tài liệu chưa vừa lịch học (tối đa 50 buổi, 4 buổi mỗi ngày). Hãy bỏ bớt file, chọn thêm ngày hoặc tăng giờ học.",
+            detail=f"Tài liệu chưa vừa lịch học (tối đa {max_sessions} buổi, 4 buổi mỗi ngày). Hãy bỏ bớt file, chọn thêm ngày hoặc tăng giờ học.",
         )
-    return max(1, plan_limits.session_cap(study_days) * file_chars // max(1, plan_chars))
+    return max(1, plan_limits.session_cap(study_days, max_sessions) * file_chars // max(1, plan_chars))
 
 
 def _check_plan_page_cap(material: dict, new_pages: int) -> None:
@@ -5892,12 +5903,19 @@ def _check_plan_page_cap(material: dict, new_pages: int) -> None:
             if row.get("page_number") is None:
                 word_text[str(row.get("material_id"))] = word_text.get(str(row.get("material_id")), "") + str(row.get("content") or "")
         used = len(numbered) + count_text_pages([{"page_number": None, "content": text} for text in word_text.values()])
-    if used + new_pages > MAX_PLAN_TEXT_PAGES:
+    limits = billing.effective_limits(current_user_id(), str(plan_id))
+    max_pages = limits["pages"]  # 300 (+100 mỗi gói nạp), dùng thử 30
+    if len(others) + 1 > limits["files"]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Môn này tối đa {limits['files']} file. Hãy bỏ bớt file hoặc mua gói nạp thêm.",
+        )
+    if used + new_pages > max_pages:
         raise HTTPException(
             status_code=400,
             detail=(
                 f"Môn này đã có {used} trang, thêm file \"{material.get('file_name') or ''}\" ({new_pages} trang) "
-                f"sẽ vượt mức {MAX_PLAN_TEXT_PAGES} trang mỗi môn. Hãy bỏ bớt file hoặc tách thành môn khác."
+                f"sẽ vượt mức {max_pages} trang mỗi môn. Hãy bỏ bớt file hoặc tách thành môn khác."
             ),
         )
 
@@ -10939,6 +10957,9 @@ def analyze_study_material(material_id: UUID, study_days: int | None = None):
         # Trần số buổi (cần study_days; mọi file của kế hoạch đã xử lý xong): chặn tài liệu không vừa lịch
         # trước khi tốn tiền AI, và chia trần cho file này theo tỉ lệ lượng chữ
         max_sessions = _material_session_cap(exam_plan_id, chunks, study_days) if study_days else None
+
+        # Trừ 1 lượt tạo môn khi AI bắt đầu soạn bài (môn nhiều file chỉ trừ một lần); hết lượt thì 402
+        billing.consume_credit(current_user_id(), exam_plan_id)
 
         # 3. Hàm gộp các mục nội dung, tránh trùng tiêu đề
         def merge_content_sections(existing_sections, new_sections):

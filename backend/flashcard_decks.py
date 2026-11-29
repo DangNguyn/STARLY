@@ -185,6 +185,11 @@ def create_flashcard_deck(
     if number_of_cards not in CARD_CHOICES:
         raise HTTPException(status_code=400, detail="Số thẻ chỉ được chọn 10, 20 hoặc 30.")
 
+    from billing import full_access  # bộ flashcard tự tải tốn AI: chỉ cho tài khoản đã mua gói (không phải dùng thử)
+
+    if not full_access(current_user_id()):
+        raise HTTPException(status_code=402, detail="Bộ flashcard tự tải chỉ có ở gói môn. Mua gói (nút gói cạnh chuông thông báo) để dùng.")
+
     content = file.file.read(MAX_FILE_BYTES + 1)
     if not content:
         raise HTTPException(status_code=400, detail="File không được để trống.")
