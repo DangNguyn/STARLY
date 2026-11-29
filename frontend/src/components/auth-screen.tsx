@@ -1,5 +1,6 @@
 "use client";
 
+import BrandMark from "@/components/brand-mark";
 import { currentLang, tx } from "@/lib/i18n";
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
@@ -480,10 +481,7 @@ function FormPage({
 
       {/* Logo */}
       <Link href="/" tabIndex={ghost ? -1 : undefined} className="flex w-fit items-center gap-3">
-        <span className="relative flex h-11 w-11 items-center justify-center rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-white shadow-[2px_2px_0_var(--sp-purple-deep)]">
-          <span className="font-[family-name:var(--font-sp-display)] text-[22px] leading-none">S</span>
-          <Sparkle size={14} className="absolute -right-2 -top-2 text-[var(--sp-pink)]" />
-        </span>
+        <BrandMark />
         <span>
           <span className="block font-[family-name:var(--font-sp-display)] text-[26px] leading-none text-[var(--sp-purple)]">
             StudyPilot

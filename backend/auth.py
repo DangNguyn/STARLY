@@ -25,7 +25,7 @@ SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").rstrip("/")
 _SUPABASE_KEY = os.getenv("SUPABASE_SECRET_KEY") or os.getenv("SUPABASE_PUBLISHABLE_KEY") or ""
 
 # Những đường dẫn không cần đăng nhập
-PUBLIC_PATHS = {"/", "/health", "/docs", "/redoc", "/openapi.json", "/api/message"}
+PUBLIC_PATHS = {"/", "/health", "/docs", "/redoc", "/openapi.json", "/api/message", "/api/payments/sepay-webhook"}
 
 _current_user: ContextVar[dict | None] = ContextVar("sp_current_user", default=None)
 _current_path: ContextVar[str] = ContextVar("sp_current_path", default="")

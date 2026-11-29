@@ -141,6 +141,33 @@ def record_ai_call(provider: str, model: str, input_tokens: int, output_tokens: 
         print("Không ghi được chi phí AI:", str(error)[:200])
 
 
+def link_preview_usage(material_id: str | None, file_name: str | None) -> None:
+    """
+    Lúc người dùng mới chọn file (xem trước mục lục), tài liệu chưa có id nên token được ghi theo
+    tên file. Khi tài liệu đã được lưu, gắn các dòng đó vào đúng tài liệu để cộng chung chi phí.
+    """
+    user = _current_user.get() or {}
+    if not material_id or not file_name or not user.get("id"):
+        return
+
+    def run() -> None:
+        try:
+            from supabase_client import supabase
+
+            (
+                supabase.table("ai_usage")
+                .update({"material_id": material_id})
+                .eq("user_id", user["id"])
+                .eq("file_name", file_name[:300])
+                .is_("material_id", "null")
+                .execute()
+            )
+        except Exception as error:
+            print("Không gắn được chi phí xem trước vào tài liệu:", str(error)[:200])
+
+    threading.Thread(target=run, daemon=True).start()
+
+
 def record_document(file_name: str, pages: int, material_id: str | None = None) -> None:
     """Ghi lại một tài liệu được đọc: tên file + số trang (để thống kê ai tải bao nhiêu trang)."""
     try:

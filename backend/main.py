@@ -40,7 +40,7 @@ from practice_questions import (
 from supabase_client import supabase
 from content_language import fill_blank_rule, language_rule, plan_language
 from auth import auth_middleware, current_user_id
-from ai_usage import record_document, set_usage_document
+from ai_usage import link_preview_usage, record_document, set_usage_document
 from score_rules import PASS_SCORE, WEAK_BELOW, is_pass, mastery_for_score, review_tier
 from email_notifications import router as notifications_router, start_scheduler
 from mindmaps import router as mindmaps_router
@@ -3990,6 +3990,8 @@ def process_study_material(material_id: UUID):
 
         material = material_response.data[0]
         set_usage_document(material.get("id"), material.get("file_name"))
+        # Token lúc xem trước mục lục (ghi theo tên file) cũng tính vào tài liệu này
+        link_preview_usage(str(material.get("id") or ""), material.get("file_name"))
 
         # 2. Chỉ xử lý giáo trình ở phiên bản này
         if material["material_type"] != "textbook":

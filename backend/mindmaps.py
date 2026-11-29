@@ -25,8 +25,11 @@ from claude_client import generate_structured, is_claude_configured
 from supabase_client import supabase
 from content_language import language_rule, plan_language
 from auth import current_user_id
+from payments import has_paid_pro, router as payments_router
 
 router = APIRouter()
+# Thanh toán Pro đi chung router gói tài khoản
+router.include_router(payments_router)
 
 BASE_DIR = Path(__file__).resolve().parent
 ACCOUNT_FILE = BASE_DIR / "account_settings.json"
@@ -48,8 +51,11 @@ def _read_account() -> dict:
 
 def get_user_plan() -> str:
     # Mỗi tài khoản một gói riêng: {"users": {"<user_id>": "pro"}}
-    plan = (_read_account().get("users") or {}).get(current_user_id()) or os.getenv("DEFAULT_PLAN", "free")
-    return "pro" if str(plan).lower() == "pro" else "free"
+    user_id = current_user_id()
+    plan = (_read_account().get("users") or {}).get(user_id) or os.getenv("DEFAULT_PLAN", "free")
+    if str(plan).lower() == "pro" or has_paid_pro(user_id):
+        return "pro"
+    return "free"
 
 
 def _can_switch_plan() -> bool:

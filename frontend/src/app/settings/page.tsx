@@ -9,6 +9,7 @@ import { notificationRequest, type NotificationSettings } from "@/components/not
 import { useAuth } from "@/components/auth-provider";
 import AvatarCropper from "@/components/avatar-cropper";
 import UserAvatar from "@/components/user-avatar";
+import PaymentPanel, { type PaymentOrder } from "@/components/payment-panel";
 import {
   IconBell,
   IconCheck,
@@ -119,6 +120,7 @@ export default function SettingsPage() {
     { id: "security", label: tx("Bảo mật & mật khẩu"), icon: <IconLock size={15} /> },
     { id: "appearance", label: tx("Giao diện & ngôn ngữ"), icon: <IconMonitor size={15} /> },
     { id: "notifications", label: tx("Thông báo"), icon: <IconBell size={15} /> },
+    { id: "billing", label: tx("Gói Pro"), icon: <Sparkle size={13} /> },
   ];
 
   return (
@@ -276,6 +278,8 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      <BillingCard onToast={showToast} />
+
       {toast && (
         <div
           role="status"
@@ -290,6 +294,172 @@ export default function SettingsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+/* ---------- Gói Pro: mua qua SePay, lịch sử thanh toán ---------- */
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+type BillingSummary = {
+  plan: "free" | "pro";
+  pro_until: string | null;
+  price: number;
+  days: number;
+  orders: { code: string; amount: number; status: "pending" | "paid"; paid_at: string | null; created_at: string }[];
+  ready: { bank_account: boolean; webhook_secret: boolean };
+};
+
+function formatDate(value: string | null) {
+  return value ? new Date(value).toLocaleDateString(currentLang() === "en" ? "en-GB" : "vi-VN") : "";
+}
+
+function formatMoney(amount: number) {
+  return `${amount.toLocaleString("vi-VN")}đ`;
+}
+
+async function fetchBillingSummary(): Promise<BillingSummary> {
+  const response = await fetch(`${API_URL}/api/payments`);
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result?.detail || tx("Chưa tải được thông tin gói."));
+  return result as BillingSummary;
+}
+
+function BillingCard({ onToast }: { onToast: (toast: Toast) => void }) {
+  const [summary, setSummary] = useState<BillingSummary | null>(null);
+  const [error, setError] = useState("");
+  const [order, setOrder] = useState<PaymentOrder | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = () =>
+    fetchBillingSummary().then(
+      (data) => {
+        setSummary(data);
+        setError("");
+      },
+      (failure: Error) => setError(failure.message),
+    );
+
+  useEffect(() => {
+    fetchBillingSummary().then(setSummary, (failure: Error) => setError(failure.message));
+  }, []);
+
+  async function buy() {
+    setBusy(true);
+    try {
+      const response = await fetch(`${API_URL}/api/payments/checkout`, { method: "POST" });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result?.detail || tx("Chưa tạo được đơn thanh toán."));
+      setOrder(result as PaymentOrder);
+      void load();
+    } catch (failure) {
+      onToast({ tone: "error", text: failure instanceof Error ? failure.message : tx("Chưa tạo được đơn thanh toán.") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const isPro = summary?.plan === "pro";
+  const planNote = !summary
+    ? ""
+    : isPro
+      ? summary.pro_until
+        ? tx("Dùng đến {0}.", [formatDate(summary.pro_until)])
+        : tx("Dùng vĩnh viễn.")
+      : tx("Mindmap cuối chương chỉ có ở gói Pro.");
+  const tableCols = "grid grid-cols-[120px_90px_100px_minmax(0,1fr)] gap-2";
+
+  return (
+    <SettingsCard id="billing" icon={<Sparkle size={20} />} title={tx("Gói Pro")} subtitle={tx("Thanh toán chuyển khoản qua SePay")} tone="blue">
+      {error && <p className="text-[14px] font-semibold text-[var(--sp-pink-dark)]">{error}</p>}
+      {summary && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="space-y-5">
+            {order ? (
+              <div className="flex justify-center">
+                <PaymentPanel
+                  order={order}
+                  onCancel={() => setOrder(null)}
+                  onPaid={() => {
+                    setOrder(null);
+                    void load();
+                    onToast({ tone: "ok", text: tx("Đã nhận tiền, gói Pro đã bật.") });
+                  }}
+                />
+              </div>
+            ) : (
+              <>
+                <SettingLine title={tx("Gói hiện tại")} description={planNote}>
+                  <StatusChip tone={isPro ? "ok" : "warn"}>{isPro ? "Pro" : tx("Miễn phí")}</StatusChip>
+                </SettingLine>
+                <SettingLine
+                  title={isPro ? tx("Gia hạn Pro") : tx("Nâng cấp Pro")}
+                  description={
+                    summary.days > 0
+                      ? tx("{0} cho {1} ngày, cộng dồn nếu còn hạn.", [formatMoney(summary.price), summary.days])
+                      : tx("{0}, dùng vĩnh viễn.", [formatMoney(summary.price)])
+                  }
+                >
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void buy()}
+                    className="sp-btn sp-btn-primary h-10 w-[150px] justify-center px-4 text-[14px] disabled:opacity-50"
+                  >
+                    {busy ? tx("Đang tạo mã…") : tx("Lấy mã QR")}
+                  </button>
+                </SettingLine>
+              </>
+            )}
+
+            {process.env.NODE_ENV === "development" && (
+              <div className="rounded-2xl border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] p-4">
+                <p className="text-[13px] font-extrabold text-[var(--sp-ink)]">{tx("Kiểm tra kết nối SePay (chỉ hiện khi phát triển)")}</p>
+                <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_70px] items-center gap-y-1.5 text-[13px]">
+                  <dt className="text-[var(--sp-text-2)]">{tx("Tài khoản nhận tiền")} · SEPAY_BANK_ACCOUNT</dt>
+                  <dd>
+                    <StatusChip tone={summary.ready.bank_account ? "ok" : "warn"}>{summary.ready.bank_account ? tx("Đã có") : tx("Thiếu")}</StatusChip>
+                  </dd>
+                  <dt className="text-[var(--sp-text-2)]">{tx("Khoá webhook")} · SEPAY_WEBHOOK_SECRET</dt>
+                  <dd>
+                    <StatusChip tone={summary.ready.webhook_secret ? "ok" : "warn"}>{summary.ready.webhook_secret ? tx("Đã có") : tx("Thiếu")}</StatusChip>
+                  </dd>
+                </dl>
+                <p className="mt-2 text-[12px] leading-5 text-[var(--sp-muted)]">
+                  {tx("Webhook trên my.sepay.vn trỏ tới")} <code className="font-bold">…/api/payments/sepay-webhook</code>
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <p className="text-[16px] font-bold text-[var(--sp-ink)]">{tx("Lịch sử thanh toán")}</p>
+            {summary.orders.length === 0 ? (
+              <p className="mt-2 text-[14px] text-[var(--sp-muted)]">{tx("Chưa có giao dịch nào.")}</p>
+            ) : (
+              <div className="mt-2 text-[13.5px]">
+                <div className={`${tableCols} border-b-2 border-[var(--sp-line)] pb-2 font-bold text-[var(--sp-muted)]`}>
+                  <span>{tx("Mã")}</span>
+                  <span className="text-right">{tx("Số tiền")}</span>
+                  <span>{tx("Trạng thái")}</span>
+                  <span>{tx("Ngày")}</span>
+                </div>
+                {summary.orders.map((item) => (
+                  <div key={item.code} className={`${tableCols} items-center border-b border-[var(--sp-line)] py-2 last:border-b-0`}>
+                    <span className="font-bold text-[var(--sp-ink)]">{item.code}</span>
+                    <span className="text-right font-semibold text-[var(--sp-ink)]">{formatMoney(item.amount)}</span>
+                    <span>
+                      <StatusChip tone={item.status === "paid" ? "ok" : "warn"}>{item.status === "paid" ? tx("Đã nhận") : tx("Chờ tiền")}</StatusChip>
+                    </span>
+                    <span className="text-[var(--sp-text-2)]">{formatDate(item.paid_at || item.created_at)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </SettingsCard>
   );
 }
 

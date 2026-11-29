@@ -109,7 +109,34 @@ function findDockTarget(): DOMRect | null {
 }
 
 type Stage = "logo" | "greet" | "dock" | "done";
-const LOGO_SIZE = 84;
+/* Pilot vẫy tay: ảnh 311×320 (thân + tay tách riêng để tay cử động) */
+const PILOT_W = 200;
+const PILOT_H = Math.round((PILOT_W * 320) / 311);
+
+/* Tuyết rơi: vị trí ngẫu nhiên tạo một lần khi màn chào mở */
+function makeFlakes() {
+  return Array.from({ length: 14 }, (_, index) => ({
+    key: index,
+    left: Math.random() * 100,
+    delay: Math.random() * 1.5,
+    size: 12 + Math.random() * 12,
+  }));
+}
+
+function WavingPilot() {
+  return (
+    <span className="sp-hello-bob absolute inset-0">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/brand/pilot-wave-body.png" alt="" className="absolute inset-0 h-full w-full" draggable={false} />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/brand/pilot-wave-hand.png" alt="" className="sp-hello-hand absolute inset-0 h-full w-full" draggable={false} />
+      <svg viewBox="0 0 311 320" className="absolute inset-0 h-full w-full" aria-hidden>
+        <ellipse className="sp-hello-lid" cx="170" cy="128" rx="31" ry="35" fill="#663e9e" />
+        <ellipse className="sp-hello-lid" cx="243" cy="121" rx="31" ry="37" fill="#663e9e" />
+      </svg>
+    </span>
+  );
+}
 
 export default function LoginSplash() {
   const active = useSplashActive();
@@ -126,6 +153,7 @@ function SplashOverlay() {
   const [dock, setDock] = useState<DOMRect | null>(null);
   const runId = useRef(0);
   const [greeting] = useState(greetingWord);
+  const [flakes] = useState(makeFlakes);
 
   function wait(ms: number, id: number) {
     return new Promise<boolean>((resolve) => window.setTimeout(() => resolve(runId.current === id), ms));
@@ -176,16 +204,17 @@ function SplashOverlay() {
   if (stage === "done") return null;
 
   const docking = stage === "dock";
-  const logoStyle: CSSProperties =
+  // Khi xong: Pilot thu nhỏ bay về chỗ logo ở thanh menu rồi mờ đi (logo Pilot thật hiện ra)
+  const pilotStyle: CSSProperties =
     docking && dock
-      ? { left: dock.left, top: dock.top, width: dock.width, height: dock.height, transform: "none", borderRadius: 14 }
+      ? { left: dock.left, top: dock.top, width: dock.width, height: dock.height, transform: "none", opacity: 0 }
       : {
           left: "50%",
-          top: "40%",
-          width: LOGO_SIZE,
-          height: LOGO_SIZE,
-          transform: `translate(-50%, -50%) scale(${popped && !docking ? 1 : docking ? 0.4 : 0})`,
-          opacity: docking ? 0 : 1,
+          top: "36%",
+          width: PILOT_W,
+          height: PILOT_H,
+          transform: "translate(-50%, -50%)",
+          opacity: docking ? 0 : popped ? 1 : 0,
         };
 
   return (
@@ -196,30 +225,47 @@ function SplashOverlay() {
         style={{ opacity: docking ? 0 : 1 }}
       />
 
-      {/* Logo S */}
+      {/* Tuyết rơi */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-300" style={{ opacity: docking ? 0 : 1 }}>
+        {flakes.map((flake) => (
+          <span
+            key={flake.key}
+            className="sp-hello-flake"
+            style={{ left: `${flake.left}%`, fontSize: flake.size, animationDelay: `${flake.delay}s` }}
+          >
+            ❄
+          </span>
+        ))}
+      </div>
+
+      {/* Pilot vẫy tay chào (thay logo S cũ) */}
       <span
-        className="fixed z-10 flex items-center justify-center border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-white"
+        className="fixed z-10"
         style={{
-          ...logoStyle,
-          borderRadius: docking && dock ? 14 : 24,
-          boxShadow: docking ? "2px 2px 0 var(--sp-purple-deep)" : "5px 5px 0 var(--sp-purple-deep)",
+          ...pilotStyle,
           transition: docking
-            ? "left .65s cubic-bezier(.6,0,.2,1), top .65s cubic-bezier(.6,0,.2,1), width .65s cubic-bezier(.6,0,.2,1), height .65s cubic-bezier(.6,0,.2,1), border-radius .65s, box-shadow .65s, transform .65s, opacity .4s"
-            : "transform .45s cubic-bezier(.3,1.5,.5,1)",
+            ? "left .65s cubic-bezier(.6,0,.2,1), top .65s cubic-bezier(.6,0,.2,1), width .65s cubic-bezier(.6,0,.2,1), height .65s cubic-bezier(.6,0,.2,1), opacity .65s ease-in"
+            : "opacity .2s",
         }}
       >
-        <span
-          className="font-[family-name:var(--font-sp-display)] leading-none transition-[font-size] duration-[650ms]"
-          style={{ fontSize: docking && dock ? 20 : 44 }}
-        >
-          S
-        </span>
-        <Sparkle size={docking ? 14 : 22} className="sp-twinkle absolute -right-2.5 -top-2.5 text-[var(--sp-pink)]" />
+        {popped && (
+          <span className="sp-hello-pop absolute inset-0">
+            <WavingPilot />
+          </span>
+        )}
+        {!docking && (
+          <span
+            aria-hidden
+            className="sp-hello-shadow absolute left-1/2 top-full -ml-[60px] -mt-3 h-3.5 w-[120px] rounded-[50%] bg-[var(--sp-purple-deep)] opacity-[.12]"
+          />
+        )}
+        <Sparkle size={22} className="sp-twinkle absolute -right-4 top-2 text-[var(--sp-yellow)]" />
+        <Sparkle size={16} className="sp-twinkle absolute -left-6 top-10 text-[var(--sp-pink)]" />
       </span>
 
       {/* Lời chào + việc hôm nay */}
       <div
-        className="absolute inset-x-0 top-[calc(40%+70px)] px-6 text-center transition-all duration-300"
+        className="absolute inset-x-0 top-[calc(36%+124px)] px-6 text-center transition-all duration-300"
         style={{
           opacity: stage === "greet" ? 1 : 0,
           transform: stage === "greet" ? "none" : "translateY(10px)",

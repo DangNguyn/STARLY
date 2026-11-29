@@ -489,6 +489,24 @@ main button[class*="bg-[#5B7FE3]"]:disabled {
 }
 .sp-splash-bg { animation: sp-splash-in 0.3s ease-out both; }
 @keyframes sp-splash-in { from { opacity: 0; } }
+
+/* Pilot chào: bật lên, vẫy tay, nhún, chớp mắt; tuyết rơi (màn hình chào) */
+.sp-hello-pop { animation: sp-hello-pop 0.7s cubic-bezier(.3,1.6,.5,1) both; }
+.sp-hello-bob { animation: sp-hello-bob 1.1s ease-in-out 0.7s 3; }
+.sp-hello-hand { transform-origin: 31.5% 61.25%; animation: sp-hello-wave 0.38s ease-in-out 0.6s 6 alternate; }
+.sp-hello-lid { transform-box: fill-box; transform-origin: 50% 0; transform: scaleY(0); animation: sp-hello-blink 0.22s ease-in-out 1.9s 1; }
+.sp-hello-shadow { animation: sp-hello-shadow 0.7s ease-out both; }
+.sp-hello-flake { position: absolute; top: -30px; color: #9fb6f0; opacity: 0; animation: sp-hello-fall 3.6s linear both; }
+@keyframes sp-hello-pop { from { opacity: 0; transform: translateY(30px) scale(.3); } }
+@keyframes sp-hello-bob { 50% { transform: translateY(-6px); } }
+@keyframes sp-hello-wave { from { transform: rotate(-12deg); } to { transform: rotate(14deg); } }
+@keyframes sp-hello-blink { 50% { transform: scaleY(1); } }
+@keyframes sp-hello-shadow { from { opacity: 0; transform: scale(.4); } }
+@keyframes sp-hello-fall { 15% { opacity: .9; } 100% { opacity: 0; transform: translateY(105vh); } }
+@media (prefers-reduced-motion: reduce) {
+  .sp-hello-pop, .sp-hello-bob, .sp-hello-hand, .sp-hello-lid, .sp-hello-shadow { animation: none !important; }
+  .sp-hello-flake { display: none; }
+}
 /*
  * Lộ trình nhỏ trong khung "Tiếp theo nên ôn gì?" (Đánh giá năng lực):
  * 4 bước chia đều cột, ô bật lên lần lượt, thanh vàng chạy tới bước hiện tại.

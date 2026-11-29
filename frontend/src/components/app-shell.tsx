@@ -13,6 +13,7 @@ import { PilotMascot } from "@/components/loading-play";
 import { useBgMotion } from "@/lib/bg-motion";
 import { useAuth } from "@/components/auth-provider";
 import LoginSplash from "@/components/login-splash";
+import BrandMark from "@/components/brand-mark";
 import { getAuthClient, isAuthPath, isAuthRedirectHeld } from "@/lib/auth";
 import NotificationBell from "@/components/notification-settings";
 import type { ComponentType, SVGProps } from "react";
@@ -87,15 +88,7 @@ function isActivePath(pathname: string, item: NavItem) {
 function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <Link href="/" className="flex items-center gap-3">
-      <span data-sp-logo className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-white shadow-[2px_2px_0_var(--sp-purple-deep)]">
-        <span className="font-[family-name:var(--font-sp-display)] text-xl leading-none">
-          S
-        </span>
-        <Sparkle
-          size={14}
-          className="sp-twinkle absolute -right-2 -top-2 text-[var(--sp-pink)]"
-        />
-      </span>
+      <BrandMark logoAttr />
 
       {!compact && (
         <span>

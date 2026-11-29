@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
+  // Ẩn nút tròn chữ "N" của Next.js khi chạy dev (lỗi biên dịch vẫn hiện bình thường)
+  devIndicators: false,
   cacheComponents: true,
   partialPrefetching: true,
   // Web cần đăng nhập nên mọi trang vẽ ở trình duyệt sau khi biết người dùng là ai.
