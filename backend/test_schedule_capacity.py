@@ -43,7 +43,8 @@ assert max(m for _, m in days) - min(m for _, m in days) <= 20, days
 # Thiếu (3 ngày × 60' cho 480'): chia đều, không dồn ngày cuối, có cảnh báo
 result, days = schedule(3, 60)
 loads = [m for _, m in days]
-assert len(loads) == 3 and max(loads) - min(loads) <= 20, loads
+# Không cắt bài sang ngày khác (29/11/2026): 8 bài 60' chia 3 ngày = 3/3/2 bài, chênh tối đa một buổi
+assert len(loads) == 3 and max(loads) - min(loads) <= 60 and loads[-1] <= max(loads), loads
 warning = result["capacity_warning"]
 assert warning and warning["need_minutes"] == 480 and warning["capacity_minutes"] == 180
 assert warning["extra_minutes_per_day"] == 100 and warning["busiest_day_minutes"] == max(loads)

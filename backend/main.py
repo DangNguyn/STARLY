@@ -2277,39 +2277,30 @@ def generate_exam_schedule(
                 )
             )
 
-        # 8. Phân bổ nội dung theo đúng thứ tự chunk trong tài liệu.
-        # Gom tất cả chunk của các chủ đề rồi sắp xếp toàn cục theo chunk_index,
-        # tránh trường hợp một chủ đề có các chunk rải rác làm đảo thứ tự chương.
+        # 8. Mỗi chủ đề (bài/buổi đã gom ở bước đọc tài liệu) là MỘT đơn vị xếp lịch: không cắt một bài
+        # sang nhiều ngày / nhiều buổi (29/11/2026: trước đây cắt theo từng đoạn, có bài thành 6 buổi
+        # mỗi buổi 1 đoạn và 6 bài kiểm tra trùng nhau). Xếp theo (thứ tự file, đoạn đầu của bài).
         ordered_assignments = []
 
         for topic in topics:
             topic_id = str(topic["id"])
-            topic_chunk_ids = topic_chunks[topic_id]
+            chunk_ids = sorted(
+                topic_chunks[topic_id],
+                key=lambda chunk_id: (file_rank_by_chunk.get(chunk_id, 0), chunk_index_by_id.get(chunk_id, 0)),
+            )
             hierarchy = str(topic.get("hierarchy") or "").strip()
             chapter_key = hierarchy.split(">")[0].strip() or topic_id
             topic["chapter_key"] = chapter_key
 
-            estimated_minutes = max(
-                1,
-                int(topic.get("estimated_minutes") or 30)
-            )
-            minutes_per_chunk = max(
-                1,
-                (
-                    estimated_minutes + len(topic_chunk_ids) - 1
-                ) // len(topic_chunk_ids)
-            )
-
-            for chunk_id in topic_chunk_ids:
-                ordered_assignments.append({
-                    "topic": topic,
-                    "topic_id": topic_id,
-                    "chunk_id": chunk_id,
-                    "chunk_index": chunk_index_by_id.get(chunk_id, 0),
-                    "file_rank": file_rank_by_chunk.get(chunk_id, 0),
-                    "minutes": min(minutes_per_chunk, daily_minutes),
-                    "chapter_key": chapter_key
-                })
+            ordered_assignments.append({
+                "topic": topic,
+                "topic_id": topic_id,
+                "chunk_ids": chunk_ids,
+                "chunk_index": chunk_index_by_id.get(chunk_ids[0], 0),
+                "file_rank": file_rank_by_chunk.get(chunk_ids[0], 0),
+                "minutes": min(max(1, int(topic.get("estimated_minutes") or 30)), daily_minutes),
+                "chapter_key": chapter_key
+            })
 
         ordered_assignments.sort(
             key=lambda item: (item["file_rank"], item["chunk_index"])
@@ -2334,10 +2325,10 @@ def generate_exam_schedule(
             }
 
             for assignment in ordered_assignments:
-                index = assignment["chunk_index"]
                 assignment["is_focus"] = any(
-                    start <= index <= end and (rank is None or rank == assignment["file_rank"])
+                    start <= chunk_index_by_id.get(chunk_id, 0) <= end and (rank is None or rank == assignment["file_rank"])
                     for start, end, rank in focus_ranges
+                    for chunk_id in assignment["chunk_ids"]
                 ) or (
                     re.sub(r"\s+", " ", assignment["chapter_key"]).strip().casefold()
                     in focus_names
@@ -2393,12 +2384,9 @@ def generate_exam_schedule(
         ):
             topic = assignment["topic"]
             topic_id = assignment["topic_id"]
-            chunk_id = assignment["chunk_id"]
+            chunk_ids = assignment["chunk_ids"]
             chunk_minutes = assignment["minutes"]
             chapter_key = assignment["chapter_key"]
-
-            if chunk_id in assigned_chunk_ids:
-                continue
 
             # Sang chương mới thì sang ngày mới, chỉ khi số ngày còn lại đủ cho mọi chương còn lại
             # (nhiều chương hơn số ngày thì chia đều như thường, không dồn phần dư vào ngày cuối).
@@ -2498,12 +2486,12 @@ def generate_exam_schedule(
                 }
 
             session_record = session_lookup[session_key]
-            session_record["source_chunk_ids"].append(chunk_id)
+            session_record["source_chunk_ids"].extend(chunk_ids)
             session_record["duration_minutes"] += chunk_minutes
             day_loads[current_day_index] += chunk_minutes
             day_assignment_counts[current_day_index] += 1
             day_weights[current_day_index] += assignment_weights[assignment_index]
-            assigned_chunk_ids.add(chunk_id)
+            assigned_chunk_ids.update(chunk_ids)
             last_chapter_key = chapter_key
 
         session_records = list(session_lookup.values())
@@ -3690,7 +3678,7 @@ def preview_material_outline(file: UploadFile = File(...), detect_chapters: bool
                 "outline_error": f"Không nhận diện được chương của tài liệu: {str(outline_error)[:300]}",
                 "data": [],
             }
-        chapters = summarize_outline_chapters(outline, original_name)
+        chapters = summarize_outline_chapters(outline, original_name, {chunk["chunk_index"]: chunk for chunk in chunks})
         page_by_chunk = {chunk["chunk_index"]: chunk["page_number"] for chunk in chunks}
 
         for chapter in chapters:
@@ -6079,6 +6067,10 @@ def _generate_quiz(request: QuizGenerateRequest):
             ).execute()
 
 
+        # Buổi học rất ít nội dung (vd. vài slide chỉ có đề mục): 5 câu, tránh câu hỏi trùng ý / bịa thêm
+        if request.study_session_id and sum(len(str(chunk.get("content") or "")) for chunk in chunks) < 1500:
+            request = request.model_copy(update={"number_of_questions": min(5, request.number_of_questions)})
+
         # 4. Chuẩn bị nội dung cho AI
         topics_text = json.dumps(
             topics,
@@ -6114,6 +6106,8 @@ Yêu cầu:
 - Câu hỏi phải dựa trên nội dung giáo trình.
 - Độ khó từ 1 đến 5.
 - Giải thích ngắn gọn đáp án đúng.
+- Nội dung gồm nhiều phần/mục thì chia ĐỀU câu hỏi cho các phần (phần nào cũng có câu hỏi),
+  mỗi câu hỏi một ý khác nhau, không hỏi lại cùng một ý bằng cách diễn đạt khác.
 - source_chunk_id phải là ID của đoạn tài liệu
   thực sự được sử dụng để tạo câu hỏi.
 
@@ -6233,9 +6227,12 @@ Chỉ trả về JSON, không thêm Markdown hoặc nội dung khác.
             else None
         )
 
+        # AI đôi khi trả thiếu 1-2 câu (vd. 9/10): vẫn nhận nếu đủ 80%, không bỏ cả bài rồi gọi AI lại (tốn gấp đôi)
+        if isinstance(questions, list):
+            questions = questions[:request.number_of_questions]
         if (
             not isinstance(questions, list)
-            or len(questions) != request.number_of_questions
+            or len(questions) < max(1, -(-request.number_of_questions * 4 // 5))
         ):
             raise HTTPException(
                 status_code=502,

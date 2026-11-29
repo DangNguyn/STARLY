@@ -120,3 +120,10 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 - Chọn file trên trang tạo kế hoạch gọi `preview-outline` với `detect_chapters=false`: chỉ đếm trang + mã nội dung (báo file trùng, scan, vượt trang), KHÔNG gọi AI. Chèn nhầm file rồi bỏ thì không mất tiền.
 - AI nhận diện chương chỉ chạy khi bấm "Xem kế hoạch dự kiến" (`openPreview`), file đã nhận diện thì không gọi lại. Chọn chương trọng tâm nằm trong hộp xem trước (`PlanPreviewDialog` nhận `focusPicker`); nút tạo khoá khi AI đang đọc (tránh trả tiền đọc lần hai) hoặc chế độ trọng tâm chưa chọn chương. Test: `test_preview_no_ai.py`.
 
+## Buổi học vừa sức (29/11/2026)
+- `document_analyzer.group_small_lessons`: sau khi AI chia bài, gom các bài liền nhau CÙNG chương tới khoảng `SESSION_TARGET_CHARS` (2.500 ký tự giáo trình), tối đa `SESSION_MAX_PARTS` (4) phần/buổi; bài lớn hơn `MAX_TOPIC_CHARS` (6.000) bị chia. Mỗi bài cũ thành một mục của bài gộp (`lesson_parts` đưa vào prompt soạn bài). `ANALYSIS_VERSION = 2`.
+- Thời lượng buổi = `_estimate_minutes` (15 + ký tự/250, 15–60 phút), không dùng số phút AI đoán. Bước xem trước (`summarize_outline_chapters(..., chunk_by_index)`) tính số buổi/phút giống hệt để cảnh báo thiếu giờ khớp lịch.
+- `generate_exam_schedule`: mỗi chủ đề là MỘT buổi (không cắt bài sang ngày khác, không tách từng đoạn ở ngày cuối); chia đều số buổi cho các ngày, giờ/ngày chỉ là mức tối đa.
+- Bài kiểm tra buổi: chia đều câu hỏi cho các phần; buổi < 1.500 ký tự giáo trình chỉ 5 câu; AI trả thiếu (≥ 80% số câu) vẫn nhận, không gọi lại. Test: `test_session_grouping.py`, `test_schedule_capacity.py`.
+- Trang học: ngày nhiều buổi hiện hàng chọn buổi, mỗi lần một buổi (nội dung, câu hỏi lồng, 1 nút bài kiểm tra); buổi đã trả lời câu hỏi lồng (`in_progress`) hiện ngay nút bài kiểm tra (`PracticeQuizPanel alreadyDone`).
+
