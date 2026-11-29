@@ -3660,7 +3660,25 @@ def preview_material_outline(file: UploadFile = File(...)):
                 detail="Không đọc được nội dung chữ trong tài liệu (có thể là bản scan)."
             )
 
-        outline = build_outline(chunks)
+        import hashlib
+
+        # Mã nội dung (cùng cách so với _check_duplicate_material) để trang tạo kế hoạch báo file trùng ngay lúc chọn
+        content_hash = hashlib.sha256("\x00".join(chunk["content"] for chunk in chunks).encode("utf-8")).hexdigest()
+        text_pages = len(pages or [])
+
+        try:
+            outline = build_outline(chunks)
+        except Exception as outline_error:
+            # AI chưa nhận diện được chương: vẫn trả số trang + mã nội dung (để cộng tổng trang, báo file trùng)
+            return {
+                "message": "Chưa nhận diện được chương.",
+                "file_name": original_name,
+                "total_chunks": len(chunks),
+                "text_pages": text_pages,
+                "content_hash": content_hash,
+                "outline_error": f"Không nhận diện được chương của tài liệu: {str(outline_error)[:300]}",
+                "data": [],
+            }
         chapters = summarize_outline_chapters(outline, original_name)
         page_by_chunk = {chunk["chunk_index"]: chunk["page_number"] for chunk in chunks}
 
@@ -3673,7 +3691,8 @@ def preview_material_outline(file: UploadFile = File(...)):
             "file_name": original_name,
             "total_chunks": len(chunks),
             # Số trang/slide có chữ (đã bỏ trang chỉ có ảnh) để trang tạo kế hoạch cộng tổng trang của môn
-            "text_pages": len(pages or []),
+            "text_pages": text_pages,
+            "content_hash": content_hash,
             "data": chapters
         }
 

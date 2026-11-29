@@ -277,7 +277,9 @@ export default function StudyPlansPage() {
     user?.user_metadata?.sp_content_language === "en" ? "en" : "vi",
   );
   // Kết quả AI nhận diện chương của từng file (khoá = fileKey) + chương trọng tâm theo id "file#chương"
-  const [fileOutlines, setFileOutlines] = useState<Record<string, { state: OutlineState; pages: number | null }>>({});
+  const [fileOutlines, setFileOutlines] = useState<
+    Record<string, { state: OutlineState; pages: number | null; hash?: string }>
+  >({});
   const [focusIds, setFocusIds] = useState<Set<string>>(new Set());
 
   const [message, setMessage] = useState("");
@@ -471,10 +473,16 @@ export default function StudyPlansPage() {
         tx("Chưa nhận diện được chương của tài liệu.")
       );
       const chapters = getDataList(result);
-      const pages = Number((result as { text_pages?: number }).text_pages);
+      const extra = result as { text_pages?: number; content_hash?: string; outline_error?: string };
+      const pages = Number(extra.text_pages);
       setFileOutlines((current) => ({
         ...current,
-        [key]: { state: { status: "done", chapters }, pages: Number.isFinite(pages) ? pages : null },
+        [key]: {
+          // AI chưa nhận diện được chương: vẫn có số trang + mã nội dung để cộng tổng trang và báo file trùng
+          state: extra.outline_error ? { status: "error", message: extra.outline_error } : { status: "done", chapters },
+          pages: Number.isFinite(pages) ? pages : null,
+          hash: extra.content_hash,
+        },
       }));
       setFocusIds((current) => {
         const next = new Set(current);
@@ -497,14 +505,32 @@ export default function StudyPlansPage() {
     }
   }, []);
 
+  /* File trùng nội dung với một file đứng trước (dù khác tên): báo ngay, không tính trang/chương, chặn tạo */
+  const duplicateOf = useMemo(() => {
+    const firstByHash = new Map<string, string>();
+    const result: Record<string, string> = {};
+    for (const file of selectedFiles) {
+      const hash = fileOutlines[fileKey(file)]?.hash;
+      if (!hash) continue;
+      const first = firstByHash.get(hash);
+      if (first) result[fileKey(file)] = first;
+      else firstByHash.set(hash, file.name);
+    }
+    return result;
+  }, [selectedFiles, fileOutlines]);
+  const usableFiles = useMemo(
+    () => selectedFiles.filter((file) => !duplicateOf[fileKey(file)]),
+    [selectedFiles, duplicateOf]
+  );
+
   /* Chương của cả môn: nối chương các file theo thứ tự file */
   const outline = useMemo<OutlineState>(() => {
-    const states = selectedFiles.map((file) => fileOutlines[fileKey(file)]?.state ?? { status: "loading" as const });
+    const states = usableFiles.map((file) => fileOutlines[fileKey(file)]?.state ?? { status: "loading" as const });
     if (states.length === 0) return { status: "idle" };
     const failedAt = states.findIndex((state) => state.status === "error");
     if (failedAt >= 0) {
       const failed = states[failedAt] as { status: "error"; message: string };
-      return { status: "error", message: selectedFiles.length > 1 ? `${selectedFiles[failedAt].name}: ${failed.message}` : failed.message };
+      return { status: "error", message: usableFiles.length > 1 ? `${usableFiles[failedAt].name}: ${failed.message}` : failed.message };
     }
     if (states.some((state) => state.status !== "done")) return { status: "loading" };
     return {
@@ -513,28 +539,28 @@ export default function StudyPlansPage() {
         (state as { status: "done"; chapters: OutlineChapter[] }).chapters.map((chapter) => ({
           ...chapter,
           file_index: fileIndex,
-          file_name: selectedFiles[fileIndex].name,
+          file_name: usableFiles[fileIndex].name,
         }))
       ),
     };
-  }, [selectedFiles, fileOutlines]);
+  }, [usableFiles, fileOutlines]);
   const chapterIds = useMemo(
     () =>
-      selectedFiles.flatMap((file) => {
+      usableFiles.flatMap((file) => {
         const state = fileOutlines[fileKey(file)]?.state;
         return state?.status === "done" ? state.chapters.map((_, index) => `${fileKey(file)}#${index}`) : [];
       }),
-    [selectedFiles, fileOutlines]
+    [usableFiles, fileOutlines]
   );
   const focusChapters = useMemo(
     () => new Set(chapterIds.flatMap((id, index) => (focusIds.has(id) ? [index] : []))),
     [chapterIds, focusIds]
   );
-  // Tổng trang có chữ của các file đã nhận diện xong (null khi chưa biết file nào)
+  // Tổng trang có chữ của các file đã đọc được (kể cả file AI chưa nhận diện được chương; bỏ file trùng)
   const totalPages = useMemo(() => {
-    const known = selectedFiles.map((file) => fileOutlines[fileKey(file)]?.pages).filter((pages): pages is number => typeof pages === "number");
+    const known = usableFiles.map((file) => fileOutlines[fileKey(file)]?.pages).filter((pages): pages is number => typeof pages === "number");
     return known.length ? known.reduce((sum, pages) => sum + pages, 0) : null;
-  }, [selectedFiles, fileOutlines]);
+  }, [usableFiles, fileOutlines]);
 
   const changeFiles = (files: File[]) => {
     setSelectedFiles(files);
@@ -798,6 +824,16 @@ export default function StudyPlansPage() {
         tx("Vui lòng tải tài liệu ôn tập lên trước khi tạo kế hoạch."),
         "error"
       );
+      return;
+    }
+
+    const duplicateNames = selectedFiles.filter((file) => duplicateOf[fileKey(file)]).map((file) => file.name);
+    if (duplicateNames.length > 0) {
+      setFeedback(tx("Bỏ file trùng nội dung trước khi tạo kế hoạch: {0}", [duplicateNames.join(", ")]), "error");
+      return;
+    }
+    if (totalPages !== null && totalPages > 300) {
+      setFeedback(tx("Môn này có {0} trang có chữ, vượt mức 300 trang. Hãy bỏ bớt file.", [totalPages]), "error");
       return;
     }
 
@@ -1294,6 +1330,14 @@ export default function StudyPlansPage() {
   const fileOutlineStatus = (file: File) => {
     const entry = fileOutlines[fileKey(file)];
     const state = entry?.state;
+    const sameAs = duplicateOf[fileKey(file)];
+    if (sameAs) {
+      return (
+        <span className="font-semibold text-[var(--sp-red-dark)]">
+          {tx("Trùng nội dung với {0} · bấm × để bỏ", [sameAs])}
+        </span>
+      );
+    }
     if (!state || state.status === "loading") {
       return (
         <span className="flex items-center gap-1.5 font-semibold text-[var(--sp-peri-dark)]">
@@ -1313,15 +1357,21 @@ export default function StudyPlansPage() {
         </>
       );
     }
-    if (state.status === "error" && state.message.startsWith("AI chính (Claude)")) {
-      // Claude lỗi: tạo kế hoạch cũng sẽ bị chặn, nói rõ thay vì hứa "AI sẽ chia sau"
+    if (
+      state.status === "error" &&
+      (state.message.startsWith("AI chính (Claude)") || entry?.pages === null)
+    ) {
+      // Claude lỗi, hoặc không đọc được chữ (bản scan, file hỏng, vượt 200 trang): tạo kế hoạch cũng sẽ lỗi, nói rõ
       return <span className="break-words font-semibold text-[var(--sp-red-dark)]">{state.message}</span>;
     }
     if (state.status === "error") {
       return (
-        <span className="font-semibold text-[var(--sp-amber-dark)]">
-          {tx("Chưa nhận diện trước được chương — AI sẽ chia khi tạo kế hoạch")}
-        </span>
+        <>
+          {entry.pages !== null && <span>{tx("{0} trang có chữ", [entry.pages])}</span>}
+          <span className="font-semibold text-[var(--sp-amber-dark)]">
+            {tx("Chưa nhận diện trước được chương — AI sẽ chia khi tạo kế hoạch")}
+          </span>
+        </>
       );
     }
     return null;
