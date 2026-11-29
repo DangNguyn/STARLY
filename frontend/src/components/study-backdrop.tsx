@@ -3,6 +3,7 @@
 import { currentLocale, tx } from "@/lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import { HOME_PLAN_EVENT, orderPlans, pickPlan, readHomePlan } from "@/lib/home-plan";
 
 /*
  * Nền chuyển động của web:
@@ -80,24 +81,39 @@ async function loadList<T>(path: string): Promise<T[]> {
   return Array.isArray(list) ? list : [];
 }
 
-/* Kế hoạch đang học: ngày thi gần nhất chưa qua (giống trang chủ). Tải lại khi chuyển trang. */
+/* Kế hoạch đang học: kế hoạch đang chọn ở trang chủ, mặc định cùng thứ tự với trang chủ (lib/home-plan).
+   Tải lại khi chuyển trang hoặc đổi kế hoạch. */
 function useActiveRoute(): Route | null {
   const pathname = usePathname();
   const [route, setRoute] = useState<Route | null>(null);
+  const [chosen, setChosen] = useState<string | null>(readHomePlan);
+  useEffect(() => {
+    const onChange = (event: Event) => setChosen((event as CustomEvent<string>).detail);
+    window.addEventListener(HOME_PLAN_EVENT, onChange);
+    return () => window.removeEventListener(HOME_PLAN_EVENT, onChange);
+  }, []);
   useEffect(() => {
     let alive = true;
     Promise.all([
-      loadList<{ id: string; exam_date?: string }>("/api/exam-plans"),
+      loadList<{ id: string; exam_date?: string; created_at?: string }>("/api/exam-plans"),
       loadList<{ id: string; exam_plan_id?: string }>("/api/topics"),
-      loadList<{ topic_id?: string; status?: string }>("/api/study-sessions"),
+      loadList<{ topic_id?: string; status?: string; scheduled_start?: string }>("/api/study-sessions"),
     ])
       .then(([plans, topics, sessions]) => {
         if (!alive) return;
         const today = todayKey();
-        const upcoming = plans
-          .filter((plan) => !plan.exam_date || plan.exam_date.slice(0, 10) >= today)
-          .sort((a, b) => String(a.exam_date || "9999").localeCompare(String(b.exam_date || "9999")));
-        const plan = upcoming[0];
+        const planOfTopic = new Map(topics.map((topic) => [topic.id, topic.exam_plan_id]));
+        const next = new Map<string, string>();
+        for (const session of sessions) {
+          const planId = session.topic_id ? planOfTopic.get(session.topic_id) : undefined;
+          if (!planId || session.status === "completed" || !session.scheduled_start) continue;
+          const key = session.scheduled_start.slice(0, 10);
+          if (!next.has(planId) || key < (next.get(planId) as string)) next.set(planId, key);
+        }
+        const upcoming = orderPlans(plans, today, (id) => next.get(id) || null).filter(
+          (plan) => !plan.exam_date || plan.exam_date.slice(0, 10) >= today
+        );
+        const plan = pickPlan(upcoming, chosen);
         if (!plan) return setRoute(null);
         const topicIds = new Set(topics.filter((topic) => topic.exam_plan_id === plan.id).map((topic) => topic.id));
         const planSessions = sessions.filter((session) => session.topic_id && topicIds.has(session.topic_id));
@@ -112,7 +128,7 @@ function useActiveRoute(): Route | null {
     return () => {
       alive = false;
     };
-  }, [pathname]);
+  }, [pathname, chosen]);
   return route;
 }
 

@@ -107,7 +107,6 @@ export const EN: Record<string, string> = {
   "Tạo kế hoạch đầu tiên": "Create your first plan",
   "{0}/{1} buổi": "{0}/{1} sessions",
   "Kế hoạch đang chạy": "Active plan",
-  "· +{0} kế hoạch khác": "· +{0} other plans",
   "Ngày thi": "Exam date",
   "Còn lại": "Remaining",
   "{0} ngày": "{0} days",
@@ -2033,4 +2032,8 @@ export const EN: Record<string, string> = {
   "{0} buổi học · {1} phút": "{0} sessions · {1} min",
   "Bạn đã trả lời câu hỏi ôn nhanh của buổi này": "You already answered this session's quick check",
   "Làm lại câu hỏi ôn nhanh": "Redo the quick check",
+  "Chọn kế hoạch": "Choose a plan",
+  "Chưa có ngày thi": "No exam date",
+  "{0} mục": "{0} items",
+  "Thi {0} · còn {1} ngày": "Exam {0} · {1} days left",
 };

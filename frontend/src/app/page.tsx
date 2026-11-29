@@ -16,6 +16,7 @@ import {
   IconCheck,
   IconClock,
   IconFile,
+  IconFlag,
   IconLock,
   IconPen,
   IconPlay,
@@ -31,6 +32,7 @@ import {
   firstRequiredFinal,
 } from "@/lib/lesson-status";
 import { PASS_SCORE, WEAK_BELOW, isPass } from "@/lib/score-rules";
+import { orderPlans, readHomePlan, saveHomePlan } from "@/lib/home-plan";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -40,6 +42,7 @@ type Subject = { id: string; name?: string };
 
 type ExamPlan = {
   id: string;
+  created_at?: string;
   title?: string;
   subject_id?: string;
   exam_date?: string;
@@ -216,7 +219,32 @@ export default function Home() {
   }, [apply]);
 
   const todayKey = toKey(new Date());
-  const view = useMemo(() => buildView(data, todayKey), [data, todayKey]);
+  // Nhiều kế hoạch: thẻ tím + thanh "Bạn ở đây" theo kế hoạch đang chọn; "Hôm nay học gì?" và điểm yếu gom mọi kế hoạch
+  // AppShell chỉ vẽ trang sau khi hydrate nên đọc localStorage ngay được
+  const [chosenPlan, setChosenPlan] = useState<string | null>(readHomePlan);
+  const allViews = useMemo(
+    () => orderedPlans(data, todayKey).map((item) => buildView(data, todayKey, item.id)),
+    [data, todayKey]
+  );
+  const view = useMemo(() => {
+    const selected = allViews.find((item) => item.plan?.id === chosenPlan) || allViews[0] || buildView(data, todayKey);
+    if (allViews.length < 2) return selected;
+    const label = (item: View) => item.planName;
+    const weak = allViews.flatMap((item) =>
+      item.weak.map((entry) => ({ ...entry, key: `${item.plan?.id}:${entry.key}`, kicker: `${label(item)} · ${entry.kicker}` }))
+    );
+    return {
+      ...selected,
+      today: allViews.flatMap((item) => item.today.map((task) => ({ ...task, key: `${item.plan?.id}:${task.key}`, planLabel: label(item) }))),
+      weak,
+      weakCount: tx("{0} mục", [weak.length]),
+      weakTotal: allViews.reduce((sum, item) => sum + item.weakTotal, 0),
+    };
+  }, [allViews, chosenPlan, data, todayKey]);
+  const choosePlan = (planId: string) => {
+    setChosenPlan(planId);
+    saveHomePlan(planId);
+  };
   const todayLabel = (() => {
     const label = new Date(`${todayKey}T00:00:00`).toLocaleDateString(currentLocale(), {
       weekday: "long",
@@ -320,7 +348,7 @@ export default function Home() {
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
         {/* ---------- Cột trái ---------- */}
         <div className="min-w-0 space-y-6">
-          <PlanHero view={view} percent={percent} loading={loading} />
+          <PlanHero view={view} percent={percent} loading={loading} todayKey={todayKey} onChoosePlan={choosePlan} />
           <TodayCard view={view} todayKey={todayKey} loading={loading} allDone={allDone} minutesText={minutesText} openCount={open.length} />
           <QuickLinks />
         </div>
@@ -383,6 +411,8 @@ type TodayItem = {
   action: string;
   /* Kế hoạch đang khoá chờ bài tổng hợp */
   locked?: boolean;
+  /* Nhiều kế hoạch: tên môn của việc này */
+  planLabel?: string;
 };
 
 type WeakItem = {
@@ -399,16 +429,27 @@ type WeakItem = {
 
 type WeekDay = { key: string; label: string; learn: number; learnDone: number; reviews: number };
 
-function buildView(data: Dashboard, todayKey: string) {
+/* Thứ tự kế hoạch (nhiều kế hoạch): ngày thi gần nhất → có việc sớm nhất → tạo mới hơn */
+function orderedPlans(data: Dashboard, todayKey: string) {
+  const planOfTopic = new Map(data.topics.map((topic) => [topic.id, topic.exam_plan_id]));
+  const next = new Map<string, string>();
+  for (const session of data.sessions) {
+    const planId = planOfTopic.get(String(session.topic_id));
+    if (!planId || session.status === "completed" || !session.scheduled_start) continue;
+    const key = toKey(session.scheduled_start);
+    if (!next.has(planId) || key < (next.get(planId) as string)) next.set(planId, key);
+  }
+  return orderPlans(data.plans, todayKey, (id) => next.get(id) || null);
+}
+
+function buildView(data: Dashboard, todayKey: string, planId?: string) {
   const topicById = new Map(data.topics.map((topic) => [topic.id, topic]));
   const subjectName = (plan?: ExamPlan) =>
     data.subjects.find((subject) => subject.id === plan?.subject_id)?.name || plan?.title || tx("Kế hoạch ôn thi");
 
   // Kế hoạch đang chạy: ngày thi gần nhất chưa qua
-  const upcomingPlans = data.plans
-    .filter((plan) => !plan.exam_date || plan.exam_date.slice(0, 10) >= todayKey)
-    .sort((a, b) => String(a.exam_date || "9999").localeCompare(String(b.exam_date || "9999")));
-  const plan = upcomingPlans[0] || data.plans[0];
+  const upcomingPlans = orderedPlans(data, todayKey);
+  const plan = upcomingPlans.find((item) => item.id === planId) || upcomingPlans[0] || data.plans[0];
   const planTopicIds = new Set(data.topics.filter((topic) => topic.exam_plan_id === plan?.id).map((topic) => topic.id));
   const planSessions = data.sessions
     .filter((session) => planTopicIds.has(String(session.topic_id)))
@@ -716,6 +757,7 @@ function buildView(data: Dashboard, todayKey: string) {
   return {
     plan,
     planName: subjectName(plan),
+    plans: upcomingPlans.map((item) => ({ id: item.id, name: subjectName(item), examKey: item.exam_date?.slice(0, 10) || null })),
     otherPlans: Math.max(0, upcomingPlans.length - 1),
     examKey,
     daysLeft: examKey ? Math.max(0, daysBetween(todayKey, examKey)) : null,
@@ -745,7 +787,19 @@ type View = ReturnType<typeof buildView>;
 
 /* ================= Thẻ kế hoạch đang chạy ================= */
 
-function PlanHero({ view, percent, loading }: { view: View; percent: number; loading: boolean }) {
+function PlanHero({
+  view,
+  percent,
+  loading,
+  todayKey,
+  onChoosePlan,
+}: {
+  view: View;
+  percent: number;
+  loading: boolean;
+  todayKey: string;
+  onChoosePlan: (planId: string) => void;
+}) {
   const { plan } = view;
 
   return (
@@ -774,6 +828,47 @@ function PlanHero({ view, percent, loading }: { view: View; percent: number; loa
           )}
         </div>
       ) : (
+        <>
+        {view.plans.length > 1 && (
+          /* Nhiều kế hoạch: chọn kế hoạch hiện trên thẻ (nhớ cho lần sau) */
+          <div role="tablist" aria-label={tx("Chọn kế hoạch")} className="mb-6 grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3">
+            {view.plans.map((item) => {
+              const active = item.id === plan.id;
+              const left = item.examKey ? Math.max(0, daysBetween(todayKey, item.examKey)) : null;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  title={item.name}
+                  onClick={() => onChoosePlan(item.id)}
+                  className={`grid h-[64px] min-w-0 grid-cols-[40px_minmax(0,1fr)] items-center gap-3 rounded-2xl border-2 px-3 text-left transition ${
+                    active
+                      ? "border-[var(--sp-purple-deep)] bg-white text-[var(--sp-purple)] shadow-[4px_4px_0_var(--sp-pink)]"
+                      : "border-white/25 bg-white/[0.08] text-white hover:-translate-y-0.5 hover:border-[var(--sp-pink)] hover:bg-white/[0.14]"
+                  }`}
+                >
+                  <span
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                      active ? "bg-[var(--sp-pink)] text-white" : "bg-white/15 text-[#ffd3e2]"
+                    }`}
+                  >
+                    <IconFlag size={18} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-[15px] font-extrabold leading-5">{item.name}</span>
+                    <span className={`mt-0.5 block truncate text-[12.5px] font-semibold leading-4 ${active ? "text-[var(--sp-pink-dark)]" : "text-white/70"}`}>
+                      {item.examKey
+                        ? tx("Thi {0} · còn {1} ngày", [dayMonth(item.examKey), left ?? 0])
+                        : tx("Chưa có ngày thi")}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-[150px_minmax(0,1fr)] lg:grid-cols-[150px_minmax(0,1fr)_110px] lg:gap-7">
           {/* Vòng tiến độ */}
           <div className="relative h-[150px] w-[150px] justify-self-center">
@@ -802,7 +897,6 @@ function PlanHero({ view, percent, loading }: { view: View; percent: number; loa
             <p className="sp-accent text-[18px] text-[#ffd3e2]">
 
               {tx("Kế hoạch đang chạy")}
-              {view.otherPlans > 0 && <span className="ml-2 text-[14px] text-white/60">{tx("· +{0} kế hoạch khác", [view.otherPlans])}</span>}
             </p>
             <h2 className="truncate text-[30px] font-extrabold leading-tight text-white">{view.planName}</h2>
 
@@ -838,6 +932,7 @@ function PlanHero({ view, percent, loading }: { view: View; percent: number; loa
           {/* Chỗ Pilot ngồi trong thẻ */}
           <div className="hidden h-[120px] self-end lg:block" data-pilot-perch="hero" />
         </div>
+        </>
       )}
     </section>
   );
@@ -927,9 +1022,16 @@ function TodayCard({
                   <p className="mt-0.5 text-[12px] text-[var(--sp-muted)]">{tx("phút")}</p>
                 </div>
                 <div className="min-w-0">
-                  <span className={`sp-chip flex w-fit items-center gap-1 bg-white ${style.chip}`}>
-                    <Icon size={13} />
-                    {item.chip}
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className={`sp-chip flex w-fit items-center gap-1 bg-white ${style.chip}`}>
+                      <Icon size={13} />
+                      {item.chip}
+                    </span>
+                    {item.planLabel && (
+                      <span className="sp-chip max-w-[200px] truncate bg-[var(--sp-lav)] text-[var(--sp-purple)]" title={item.planLabel}>
+                        {item.planLabel}
+                      </span>
+                    )}
                   </span>
                   <p className="mt-1 line-clamp-2 text-[15px] font-bold leading-snug text-[var(--sp-ink)] sm:text-[16px]">{item.title}</p>
                   <p className={`mt-0.5 text-[13px] font-semibold ${style.note}`}>{item.note}</p>
