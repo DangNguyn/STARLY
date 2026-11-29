@@ -8,13 +8,12 @@ load_dotenv()
 
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 
-# Hai mức model, đổi trong file .env:
-# CLAUDE_MODEL_HEAVY: việc nặng, chạy một lần mỗi tài liệu (nhận diện chương, viết tóm tắt)
-# CLAUDE_MODEL_LIGHT: việc lặp lại hằng ngày (câu hỏi lồng, quiz, kiểm tra lại, đánh giá, mindmap)
-# CLAUDE_MODEL cũ vẫn được đọc làm model nặng cho tương thích.
-CLAUDE_MODEL_HEAVY = os.getenv("CLAUDE_MODEL_HEAVY") or os.getenv("CLAUDE_MODEL") or "claude-sonnet-5-5"
-CLAUDE_MODEL_LIGHT = os.getenv("CLAUDE_MODEL_LIGHT") or "claude-haiku-5-5"
-CLAUDE_MODEL = CLAUDE_MODEL_HEAVY
+# Chủ dự án chốt (29/11/2026): MỌI tính năng chỉ dùng Haiku, không dùng Sonnet/Opus dưới bất kỳ hình thức nào.
+# Cố định trong code, không đọc model từ .env (CLAUDE_MODEL / CLAUDE_MODEL_HEAVY / CLAUDE_MODEL_LIGHT bị bỏ qua).
+# tier vẫn giữ để việc nặng (nhận diện chương, soạn bài) suy nghĩ kỹ hơn việc nhẹ (effort low).
+CLAUDE_MODEL_LIGHT = "claude-haiku-5-5"
+CLAUDE_MODEL_HEAVY = CLAUDE_MODEL_LIGHT
+CLAUDE_MODEL = CLAUDE_MODEL_LIGHT
 
 
 def model_for(tier: str) -> str:

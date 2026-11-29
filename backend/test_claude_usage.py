@@ -29,6 +29,7 @@ except Exception:
 
 assert [m for m, _, _ in recorded] == [cc.CLAUDE_MODEL_LIGHT, cc.CLAUDE_MODEL_HEAVY, cc.CLAUDE_MODEL_LIGHT], recorded
 assert [m for m, _, _ in recorded] == calls, (recorded, calls)
+assert set(calls) == {"claude-haiku-5-5"}, calls  # chủ dự án chốt: mọi tính năng chỉ dùng Haiku
 # Soạn bài bật cache_system: hướng dẫn gửi dạng khối có cache_control; mặc định gửi chuỗi thường
 try:
     cc.generate_structured(system="s", prompt="p", input_schema={"type": "object", "properties": {}}, cache_system=True)

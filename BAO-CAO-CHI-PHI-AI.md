@@ -2,6 +2,8 @@
 
 *Cập nhật 28/11/2026, theo code trên nhánh `main` (commit `daef716`).*
 
+> **Cập nhật 29/11/2026:** mọi bước gọi Claude nay **chỉ dùng Haiku** (`claude-haiku-5-5`, giá $0,10/$0,50 mỗi triệu token), không còn dùng Sonnet. Các số tiền của bước dùng Sonnet bên dưới là số cũ; với Haiku, các bước đó rẻ hơn khoảng 20 lần.
+
 Tài liệu này mô tả web chạy qua những bước nào, bước nào gọi AI (tốn tiền) và bước nào không, mỗi bước tốn khoảng bao nhiêu, cùng các cơ chế giảm chi phí đã có.
 
 > **Ký hiệu độ tin cậy của số liệu**
