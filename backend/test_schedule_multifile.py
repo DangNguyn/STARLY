@@ -66,4 +66,17 @@ new = [{"hierarchy": "Chapter 1 > Basics"}, {"hierarchy": "Chapter 2 > More"}]
 with acting_as("u1"):
     main._separate_same_name_chapters(new, {"id": "mB", "exam_plan_id": "p1", "file_name": "Slide tuan 2.pptx"})
 assert new[0]["hierarchy"] == "Chapter 1 (Slide tuan 2) > Basics" and new[1]["hierarchy"] == "Chapter 2 > More", new
+
+# File trùng nội dung (khác tên) trong cùng môn bị chặn; khác nội dung thì được
+db = {"study_materials": [{"id": "mA", "user_id": "u1", "exam_plan_id": "p1", "file_name": "Chuong 1.pdf"}],
+      "material_chunks": [{"id": "a", "user_id": "u1", "material_id": "mA", "chunk_index": 1, "content": "hai"},
+                          {"id": "b", "user_id": "u1", "material_id": "mA", "chunk_index": 0, "content": "một"}]}
+main.supabase = FakeSupabase(db)
+with acting_as("u1"):
+    main._check_duplicate_material({"id": "mB", "exam_plan_id": "p1", "file_name": "khac.pdf"}, ["một", "ba"])
+    try:
+        main._check_duplicate_material({"id": "mB", "exam_plan_id": "p1", "file_name": "ban sao.pdf"}, ["một", "hai"])
+        raise AssertionError("phải chặn file trùng nội dung")
+    except HTTPException as error:
+        assert error.status_code == 400 and "Chuong 1.pdf" in error.detail
 print("OK: schedule multi-file")

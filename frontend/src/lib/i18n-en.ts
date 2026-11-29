@@ -806,6 +806,7 @@ export const EN: Record<string, string> = {
   "Phạm vi mindmap": "Mindmap scope",
   "Chương trước": "Previous chapter",
   "Chương sau": "Next chapter",
+  "{0} tài liệu": "{0} files",
   "File {0}/{1} · {2}: ": "File {0}/{1} · {2}: ",
   "{0} file": "{0} files",
   "File {0} · {1}": "File {0} · {1}",

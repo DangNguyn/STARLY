@@ -756,7 +756,12 @@ function MaterialReader({
         if (!cancelled) {
           setTopics(topicList);
           setSessions(sessionList);
-          setMaterials(materialList);
+          // Thứ tự tải lên = thứ tự học (môn nhiều file)
+          setMaterials(
+            [...materialList].sort((a, b) =>
+              String((a as { created_at?: string }).created_at || "").localeCompare(String((b as { created_at?: string }).created_at || ""))
+            )
+          );
         }
       } catch (loadError) {
         if (!cancelled) {
@@ -1078,7 +1083,10 @@ function MaterialReader({
     );
   }
 
-  const fileName = materials[0]?.file_name;
+  // Môn nhiều file: ghi "N tài liệu", rê chuột xem tên từng file
+  const fileName =
+    materials.length > 1 ? tx("{0} tài liệu", [materials.length]) : materials[0]?.file_name;
+  const fileTitle = materials.map((material) => material.file_name).filter(Boolean).join("\n");
   const examKey = plan?.exam_date ? toDateKey(plan.exam_date) : null;
   const isToday = day.dateKey === todayKey;
   const dayTitle = getDayTitle(day);
@@ -1446,7 +1454,7 @@ function MaterialReader({
         {chapterSel < 0 && (
           <span className="mr-1 hidden shrink-0 items-center gap-1.5 text-sm text-[var(--sp-muted)] sm:flex">
             <IconFile size={16} />
-            <span className="max-w-[160px] truncate" title={fileName}>
+            <span className="max-w-[160px] truncate" title={fileTitle || fileName}>
               {fileName || tx("Bài giảng")}
             </span>
             · {days.length}  {tx("ngày học")}

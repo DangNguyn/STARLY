@@ -4059,6 +4059,8 @@ def process_study_material(material_id: UUID):
                 "Tài liệu không có nội dung phù hợp để chia nhỏ."
             )
 
+        _check_duplicate_material(material, [record["content"] for record in chunk_records])
+
         # 9. Chỉ thay thế chunks cũ sau khi xử lý nội dung mới thành công
         supabase.table("material_chunks").delete().eq(
             "material_id", str(material_id)
@@ -5774,6 +5776,34 @@ def _separate_same_name_chapters(topics: list[dict], material: dict) -> None:
         root, sep, rest = str(topic.get("hierarchy") or "").partition(" > ")
         if root.strip() and root.strip().casefold() in taken:
             topic["hierarchy"] = f"{root.strip()} ({label})" + sep + rest
+
+
+def _check_duplicate_material(material: dict, contents: list[str]) -> None:
+    """Môn nhiều file: file trùng nội dung với file khác trong cùng kế hoạch (dù khác tên) → 400, tránh học lặp."""
+    plan_id = material.get("exam_plan_id")
+    if not plan_id:
+        return
+    others = {
+        str(row["id"]): row.get("file_name") or ""
+        for row in (
+            supabase.table("study_materials").select("id, file_name").eq("exam_plan_id", str(plan_id)).eq("user_id", current_user_id()).execute()
+        ).data or []
+        if str(row["id"]) != str(material.get("id"))
+    }
+    if not others:
+        return
+    rows = (
+        supabase.table("material_chunks").select("material_id, chunk_index, content").in_("material_id", list(others)).eq("user_id", current_user_id()).execute()
+    ).data or []
+    by_material: dict[str, list] = {}
+    for row in rows:
+        by_material.setdefault(str(row.get("material_id")), []).append((int(row.get("chunk_index") or 0), str(row.get("content") or "")))
+    for material_id, items in by_material.items():
+        if [content for _, content in sorted(items)] == list(contents):
+            raise HTTPException(
+                status_code=400,
+                detail=f"File \"{material.get('file_name') or ''}\" trùng nội dung với file \"{others[material_id]}\" đã có trong môn này.",
+            )
 
 
 MAX_PLAN_TEXT_PAGES = 300
