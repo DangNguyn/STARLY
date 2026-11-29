@@ -59,6 +59,18 @@ with acting_as("u1"):
     except HTTPException as error:
         assert error.status_code == 400 and "250 trang" in error.detail
 
+# File Word trong môn (đoạn không có số trang) đếm theo ký tự: 250 trang Word + PDF 60 trang bị chặn
+db = {"study_materials": [{"id": "mW", "user_id": "u1", "exam_plan_id": "p1"}, {"id": "mNew", "user_id": "u1", "exam_plan_id": "p1"}],
+      "material_chunks": [{"id": f"w{i}", "user_id": "u1", "material_id": "mW", "page_number": None, "content": "x" * 1250} for i in range(500)]}
+main.supabase = FakeSupabase(db)
+with acting_as("u1"):
+    main._check_plan_page_cap({"id": "mNew", "exam_plan_id": "p1", "file_name": "x.pdf"}, 50)
+    try:
+        main._check_plan_page_cap({"id": "mNew", "exam_plan_id": "p1", "file_name": "x.pdf"}, 60)
+        raise AssertionError("phải chặn khi file Word + PDF vượt 300 trang")
+    except HTTPException as error:
+        assert "250 trang" in error.detail, error.detail
+
 # Chương trùng tên giữa 2 file: file mới thêm tên file vào sau, file cũ giữ nguyên
 db = {"topics": [{"id": "x", "user_id": "u1", "exam_plan_id": "p1", "is_active": True, "source_material_id": "mA", "hierarchy": "Chapter 1 > Intro"}]}
 main.supabase = FakeSupabase(db)

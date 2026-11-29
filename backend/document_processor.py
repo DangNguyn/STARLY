@@ -245,9 +245,10 @@ def extract_text(file_path: str):
         )
 
     pages = strip_running_lines(pages)
-    if len(pages) > MAX_TEXT_PAGES:
+    page_count = count_text_pages(pages)
+    if page_count > MAX_TEXT_PAGES:
         raise ValueError(
-            f"Tài liệu có {len(pages)} trang/slide có chữ, vượt mức tối đa {MAX_TEXT_PAGES} cho một lần tải. "
+            f"Tài liệu có {page_count} trang/slide có chữ, vượt mức tối đa {MAX_TEXT_PAGES} cho một lần tải. "
             "Hãy tách thành các file nhỏ hơn (ví dụ theo chương)."
         )
     return pages
@@ -255,7 +256,21 @@ def extract_text(file_path: str):
 
 # Trần chi phí AI cho một file (chỉ đếm trang/slide có chữ; slide chỉ có ảnh không tính).
 # shortcut: mức cố định cho mọi người; khi có gói trả tiền thì lấy theo quota gói.
-MAX_TEXT_PAGES = 200
+MAX_TEXT_PAGES = 100
+
+# Word không lưu số trang: ước lượng theo số ký tự (một trang A4 chữ thường ~2.000–3.000 ký tự).
+CHARS_PER_WORD_PAGE = 2500
+
+
+def count_text_pages(pages) -> int:
+    """Số trang có chữ để tính mức giới hạn: PDF/PPTX mỗi trang/slide là 1; Word (page_number rỗng) tính theo ký tự."""
+    total = 0
+    for page in pages or []:
+        if page.get("page_number") is None:
+            total += max(1, -(-len(str(page.get("content") or "")) // CHARS_PER_WORD_PAGE))
+        else:
+            total += 1
+    return total
 
 _EDGE_LINES = 3
 _PAGE_NUMBER = re.compile(r"^(?:page|trang|slide)?\s*\d{1,4}(?:\s*(?:/|of|trên)\s*\d{1,4})?$", re.IGNORECASE)

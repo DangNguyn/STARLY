@@ -44,7 +44,7 @@ Tài liệu này mô tả web chạy qua những bước nào, bước nào gọ
 flowchart TD
     A[Tạo kế hoạch] --> B["Kiểm tra AI còn chạy<br/>GET /api/ai-status · 0đ"]
     B --> C["Xem trước mục lục chương<br/>Sonnet · lưu lại theo nội dung file"]
-    C --> D["Tải file lên + trích chữ trên máy chủ<br/>0đ · bỏ đầu/chân trang · trần 200 trang"]
+    C --> D["Tải file lên + trích chữ trên máy chủ<br/>0đ · bỏ đầu/chân trang · trần 100 trang/file, 300 trang/môn"]
     D --> E{"File này đã có người tải?<br/>(cùng nội dung + ngôn ngữ)"}
     E -- Có --> F["Dùng lại kết quả đã lưu · 0đ"]
     E -- Chưa --> G["Soạn nội dung từng bài<br/>Sonnet · lưu đệm phần hướng dẫn"]
@@ -69,7 +69,7 @@ flowchart TD
 |---|---|---|---|---|
 | Kiểm tra AI còn chạy | `GET /api/ai-status` → `claude_health()` | gọi `models.retrieve` | **0đ** | Kết quả được nhớ 10 phút |
 | Xem trước mục lục chương | `POST /api/study-materials/preview-outline` → `build_outline` | Sonnet | khoảng $0,03–0,04 cho 16 trang (ước tính) | Lưu theo nội dung file (`.outline_cache/`), nên bước đọc chính **không phải trả lại** khoản này |
-| Tải file lên, trích chữ | `upload` → `process` → `extract_text` | không dùng AI | **0đ** | pypdf / python-docx / python-pptx. Bỏ đầu trang, chân trang lặp lại. Vượt **200 trang hoặc slide có chữ** thì báo lỗi trước khi gọi AI |
+| Tải file lên, trích chữ | `upload` → `process` → `extract_text` | không dùng AI | **0đ** | pypdf / python-docx / python-pptx. Bỏ đầu trang, chân trang lặp lại. Vượt **100 trang hoặc slide có chữ mỗi file** (Word tính 2.500 ký tự là 1 trang), hoặc **300 trang mỗi môn**, thì báo lỗi trước khi gọi AI |
 | **Soạn nội dung từng bài** | `POST /api/study-materials/{id}/analyze` → `analyze_document_with_claude` → `_write_lesson` | **Sonnet** | **Bài đầu khoảng $0,034, mỗi bài sau khoảng $0,019** (đo) | Phần hướng dẫn cố định (3.975 token) được lưu đệm: bài đầu chạy một mình để ghi đệm, các bài sau chạy song song 4 bài một lúc và đọc lại |
 | ↳ Tài liệu trùng nội dung | như trên | không gọi AI | **0đ** | Thư viện dùng chung (`.outline_cache/analysis/`) |
 | Xếp lịch | `generate_exam_schedule` | không dùng AI | **0đ** | |
@@ -110,7 +110,7 @@ Một buổi tương ứng một bài (hoặc một phần của bài). Theo s�
 |---|---|---|---|---|
 | Mindmap kiến thức (gói Pro) | `POST /api/exam-plans/{id}/chapter-mindmap` → `mindmaps.py` | Haiku | khoảng $0,002 mỗi chương (ước tính) | Tạo **1 lần mỗi chương** rồi lưu. Gói miễn phí chỉ nhận khung mờ, không gọi AI. "Cả môn" ghép từ mindmap các chương |
 | Flashcard theo bài | `generate_flashcards` | **Groq trước** (miễn phí); chất lượng chưa đạt thì Haiku | 0đ đến khoảng $0,0015 mỗi lần tạo | |
-| Bộ flashcard tự tải tài liệu | `POST /api/flashcard-decks` → `flashcard_decks.py` | Groq trước, rồi Haiku | 0đ đến khoảng $0,002 | Cùng trần 200 trang |
+| Bộ flashcard tự tải tài liệu | `POST /api/flashcard-decks` → `flashcard_decks.py` | Groq trước, rồi Haiku | 0đ đến khoảng $0,002 | Cùng trần 100 trang |
 | Tổng quan, danh sách, lịch, kết quả bài làm | các API GET | không dùng AI | **0đ** | Có bộ nhớ đệm đọc (`read_cache.py`) nên nhanh và nhẹ cho cơ sở dữ liệu |
 | Email nhắc học | `email_notifications.py` | không dùng AI | **0đ** | Gửi qua Gmail |
 
@@ -122,7 +122,7 @@ Một buổi tương ứng một bài (hoặc một phần của bài). Theo s�
 |---|---|---|
 | Trích chữ trên máy chủ, không gửi file cho AI | `document_processor.py` | Chỉ trả tiền cho chữ; slide chỉ có ảnh **không tốn tiền** |
 | Bỏ đầu trang, chân trang lặp lại | `strip_running_lines` | khoảng −7% chữ gửi vào (đo) |
-| Trần 200 trang hoặc slide có chữ mỗi file | `MAX_TEXT_PAGES` | Chặn file quá lớn trước khi gọi AI |
+| Trần 100 trang hoặc slide có chữ mỗi file (Word: 2.500 ký tự = 1 trang), 300 trang mỗi môn | `MAX_TEXT_PAGES`, `count_text_pages`, `MAX_PLAN_TEXT_PAGES` | Chặn file quá lớn trước khi gọi AI |
 | Lưu mục lục theo nội dung file | `build_outline`, `.outline_cache/` | Bước xem trước và bước đọc chính chỉ trả tiền một lần |
 | **Thư viện tài liệu dùng chung** | `analyze_document_with_claude`, `.outline_cache/analysis/` | Tài liệu trùng nội dung: người sau 0đ cho bước đọc |
 | Lưu đệm hướng dẫn soạn bài | `cache_system=True` trong `_write_lesson` | khoảng −20% tiền soạn bài (đo trên 2 bài) |
@@ -166,7 +166,7 @@ Lưu ý: web chưa đọc được chữ **trong hình ảnh** (3 file có 595 h
 
 | Rủi ro | Mức độ | Hướng xử lý |
 |---|---|---|
-| Người dùng tải tài liệu dày liên tục | Trung bình | Đã có trần 200 trang mỗi file. Khi bán gói thì thêm quota trang cho mỗi gói |
+| Người dùng tải tài liệu dày liên tục | Trung bình | Đã có trần 100 trang mỗi file, 300 trang mỗi môn. Khi bán gói thì thêm quota trang cho mỗi gói |
 | Tạo kế hoạch rồi xoá đi để tạo lại cùng tài liệu | Thấp | Thư viện dùng chung giúp lần đọc sau gần như 0đ |
 | Thư viện lưu trên ổ đĩa một máy chủ | Thấp | Đổi máy chủ thì mất, AI chỉ đọc lại lần đầu. Khi chạy nhiều máy chủ thì chuyển sang bảng Supabase |
 | Giá API hoặc tỷ giá thay đổi | Trung bình | Theo dõi bảng `ai_usage`, chỉnh `DEFAULT_PRICES` và giá gói |

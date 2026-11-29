@@ -1361,7 +1361,7 @@ export default function StudyPlansPage() {
       state.status === "error" &&
       (state.message.startsWith("AI chính (Claude)") || entry?.pages === null)
     ) {
-      // Claude lỗi, hoặc không đọc được chữ (bản scan, file hỏng, vượt 200 trang): tạo kế hoạch cũng sẽ lỗi, nói rõ
+      // Claude lỗi, hoặc không đọc được chữ (bản scan, file hỏng, vượt 100 trang): tạo kế hoạch cũng sẽ lỗi, nói rõ
       return <span className="break-words font-semibold text-[var(--sp-red-dark)]">{state.message}</span>;
     }
     if (state.status === "error") {

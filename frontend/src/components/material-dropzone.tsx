@@ -220,7 +220,7 @@ export default function MaterialDropzone({
                 <span className="block text-[14px] font-bold text-[var(--sp-ink)]">
                   {tx("Thêm file")} <span className="font-semibold text-[var(--sp-muted)]">· {tx("chọn hoặc kéo thả nhiều file cùng lúc")}</span>
                 </span>
-                <span className="block text-[12px] text-[var(--sp-muted)]">{tx("PDF, DOCX, PPTX · tối đa 50 MB, 200 trang")}</span>
+                <span className="block text-[12px] text-[var(--sp-muted)]">{tx("PDF, DOCX, PPTX · tối đa 50 MB, 100 trang")}</span>
               </span>
             </label>
           )}
@@ -249,7 +249,7 @@ export default function MaterialDropzone({
             <span className="block text-[14.5px] font-bold text-[var(--sp-ink)]">
               {isDragging ? tx("Thả tài liệu vào đây") : tx("Kéo thả hoặc bấm để chọn tài liệu")}
             </span>
-            <span className="mt-0.5 block text-[12.5px] text-[var(--sp-muted)]">{tx("PDF, DOCX, PPTX · tối đa 50 MB, 200 trang")}</span>
+            <span className="mt-0.5 block text-[12.5px] text-[var(--sp-muted)]">{tx("PDF, DOCX, PPTX · tối đa 50 MB, 100 trang")}</span>
           </span>
           <span className="text-[13px] font-extrabold text-[var(--sp-peri-dark)]">{tx("Chọn tệp")}</span>
         </label>
@@ -310,7 +310,7 @@ export default function MaterialDropzone({
             </span>
             <span className="rounded-lg bg-white px-2 py-0.5 text-[11px] font-bold text-[var(--sp-muted)]">
 
-              {tx("Tối đa 50 MB, 200 trang")}
+              {tx("Tối đa 50 MB, 100 trang")}
             </span>
           </div>
         </label>

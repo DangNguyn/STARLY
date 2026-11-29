@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID, uuid4
 from typing import Literal
-from document_processor import extract_text, split_into_chunks
+from document_processor import count_text_pages, extract_text, split_into_chunks
 from groq_client import generate_text
 from ai_text import generate_light_text
 from claude_client import generate_claude_text
@@ -3664,7 +3664,7 @@ def preview_material_outline(file: UploadFile = File(...)):
 
         # Mã nội dung (cùng cách so với _check_duplicate_material) để trang tạo kế hoạch báo file trùng ngay lúc chọn
         content_hash = hashlib.sha256("\x00".join(chunk["content"] for chunk in chunks).encode("utf-8")).hexdigest()
-        text_pages = len(pages or [])
+        text_pages = count_text_pages(pages)
 
         try:
             outline = build_outline(chunks)
@@ -4042,10 +4042,11 @@ def process_study_material(material_id: UUID):
 
         # 7. Trích xuất nội dung
         pages = _extract_pages(temp_path)
-        _check_plan_page_cap(material, len(pages))
+        text_pages = count_text_pages(pages)
+        _check_plan_page_cap(material, text_pages)
         record_document(
             material.get("file_name") or "",
-            max((page.get("page_number") or 0 for page in pages), default=len(pages)),
+            max(text_pages, max((page.get("page_number") or 0 for page in pages), default=0)),
             material_id=str(material.get("id") or ""),
         )
 
@@ -5843,9 +5844,14 @@ def _check_plan_page_cap(material: dict, new_pages: int) -> None:
     used = 0
     if others:
         rows = (
-            supabase.table("material_chunks").select("material_id, page_number").in_("material_id", others).eq("user_id", current_user_id()).execute()
+            supabase.table("material_chunks").select("material_id, page_number, content").in_("material_id", others).eq("user_id", current_user_id()).execute()
         ).data or []
-        used = len({(str(row.get("material_id")), row.get("page_number")) for row in rows})
+        numbered = {(str(row.get("material_id")), row.get("page_number")) for row in rows if row.get("page_number") is not None}
+        word_text = {}  # Word: các đoạn không có số trang, gộp theo file rồi đếm theo ký tự
+        for row in rows:
+            if row.get("page_number") is None:
+                word_text[str(row.get("material_id"))] = word_text.get(str(row.get("material_id")), "") + str(row.get("content") or "")
+        used = len(numbered) + count_text_pages([{"page_number": None, "content": text} for text in word_text.values()])
     if used + new_pages > MAX_PLAN_TEXT_PAGES:
         raise HTTPException(
             status_code=400,

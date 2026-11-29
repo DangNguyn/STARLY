@@ -1237,7 +1237,7 @@ function UploadDeckDialog({ onClose, onCreated }: { onClose: () => void; onCreat
             {file ? file.name : tx("Kéo thả hoặc bấm để chọn tài liệu")}
           </span>
           <span className="mt-1 text-[12.5px] text-[var(--sp-muted)]">
-            {file ? tx("Bấm để đổi file khác") : tx("PDF, DOCX, PPTX · tối đa 50 MB, 200 trang")}
+            {file ? tx("Bấm để đổi file khác") : tx("PDF, DOCX, PPTX · tối đa 50 MB, 100 trang")}
           </span>
         </button>
         <input ref={inputRef} type="file" accept={ACCEPTED_FILES} className="hidden" onChange={(event) => pick(event.target.files?.[0])} />

@@ -31,3 +31,19 @@ except ValueError as error:
     assert "vượt mức tối đa 5" in str(error)
 dp.MAX_TEXT_PAGES = old
 print("OK: max pages")
+
+# Word không có số trang: đếm 2.500 ký tự = 1 trang; PDF/PPTX mỗi trang/slide là 1
+from document_processor import count_text_pages
+assert dp.MAX_TEXT_PAGES == 100
+assert count_text_pages([{"page_number": None, "content": "a" * 120_000}]) == 48
+assert count_text_pages([{"page_number": None, "content": "ngắn"}]) == 1
+assert count_text_pages([{"page_number": n, "content": "x" * 9_000} for n in (1, 2, 3)]) == 3
+dp._extract_docx_content = lambda _path: [{"page_number": None, "content": "chữ " * 70_000}]  # 280.000 ký tự = 112 trang
+try:
+    dp.extract_text("dai.docx")
+    raise AssertionError("phải chặn file Word vượt 100 trang")
+except ValueError as error:
+    assert "112 trang" in str(error), error
+dp._extract_docx_content = lambda _path: [{"page_number": None, "content": "chữ " * 50_000}]  # 80 trang: được
+assert count_text_pages(dp.extract_text("vua.docx")) == 80
+print("OK: word pages")
