@@ -2397,6 +2397,9 @@ def generate_exam_schedule(
                 and chapter_key != last_chapter_key
                 and day_assignment_counts[current_day_index] > 0
                 and len(study_dates) - current_day_index - 1 >= chapter_starts_from[assignment_index]
+                # và các ngày còn lại vẫn chia đều được phần còn lại (không dồn chương cuối vào ngày cuối)
+                and (len(study_dates) - current_day_index - 1) * -(-len(ordered_assignments) // len(study_dates))
+                >= len(ordered_assignments) - assignment_index
             ):
                 current_day_index += 1
 
@@ -2458,11 +2461,13 @@ def generate_exam_schedule(
                 break
 
             study_date = study_dates[current_day_index]
+            # Buổi sau trong ngày bắt đầu nối tiếp buổi trước: giữ đúng thứ tự bài trong ngày
+            # (trước đây mọi buổi cùng 00:00 nên thứ tự / số "Buổi N" bị xếp theo mã ngẫu nhiên)
             scheduled_start = datetime.combine(
                 study_date,
                 datetime.min.time(),
                 tzinfo=timezone.utc
-            )
+            ) + timedelta(minutes=day_loads[current_day_index])
 
             session_key = (
                 topic_id,

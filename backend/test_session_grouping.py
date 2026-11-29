@@ -66,4 +66,21 @@ for session in sessions:
     per_day.setdefault(session["scheduled_start"][:10], []).append(session["duration_minutes"])
 counts = [len(v) for _, v in sorted(per_day.items())]
 assert max(counts) <= 2 and max(counts) - min(counts) <= 1, per_day
+# Chương lệch nhau (3, 3, 1, 4 buổi như môn Lịch sử Đảng thật): chương cuối không bị dồn vào ngày cuối
+chapter_of = [1, 1, 1, 2, 2, 2, 3, 4, 4, 4, 4]
+for topic, chapter in zip(topics, chapter_of):
+    topic["hierarchy"] = f"Chương {chapter} > Mục"
+db["study_sessions"] = []
+db["exam_plans"][0]["exam_date"] = str(TODAY + timedelta(days=6))  # 6 ngày học như kế hoạch thật
+with acting_as("u1"):
+    main.generate_exam_schedule("p1")
+per_day = {}
+for session in db["study_sessions"]:
+    per_day.setdefault(session["scheduled_start"][:10], []).append(session["topic_id"])
+counts = [len(v) for _, v in sorted(per_day.items())]
+assert len(counts) == 6 and max(counts) <= 2, per_day
+# Trong một ngày, buổi theo đúng thứ tự bài (giờ bắt đầu tăng dần), cùng ngày theo giờ Việt Nam
+ordered = sorted(db["study_sessions"], key=lambda s: s["scheduled_start"])
+assert [s["topic_id"] for s in ordered] == [f"t{i}" for i in range(11)], [s["topic_id"] for s in ordered]
+assert len({s["scheduled_start"] for s in db["study_sessions"]}) == 11  # trước khi sửa: 2-1-2-1-1-4
 print("OK: session grouping")
