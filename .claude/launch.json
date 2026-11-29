@@ -1,0 +1,32 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "backend-main",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/huy/Downloads/StudyPilot-main/backend && exec .venv-macos/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --reload"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "frontend",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/huy/Downloads/StudyPilot-main/frontend && exec npm run dev"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "pilot-demo",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/huy/Downloads/StudyPilot-main/demo-video/pilot-demo && exec npx vite --port 5180 --strictPort"
+      ],
+      "port": 5180
+    }
+  ]
+}
