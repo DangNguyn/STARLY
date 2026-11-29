@@ -43,6 +43,7 @@ from auth import auth_middleware, current_user_id
 from ai_usage import link_preview_usage, record_document, set_usage_document
 from score_rules import PASS_SCORE, WEAK_BELOW, is_pass, mastery_for_score, review_tier
 from email_notifications import router as notifications_router, start_scheduler
+from keep_alive import start_keep_alive
 from mindmaps import router as mindmaps_router
 from flashcard_decks import router as flashcard_decks_router
 
@@ -345,6 +346,7 @@ app.include_router(flashcard_decks_router)
 @app.on_event("startup")
 def start_email_notifications():
     start_scheduler()
+    start_keep_alive()
 
 
 def _require_claude():
