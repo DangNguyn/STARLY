@@ -3612,11 +3612,11 @@ def update_study_session(
 
 
 @app.post("/api/study-materials/preview-outline")
-def preview_material_outline(file: UploadFile = File(...)):
+def preview_material_outline(file: UploadFile = File(...), detect_chapters: bool = Form(True)):
     """
-    AI nhận diện chương ngay khi người dùng chọn tài liệu (trước khi tạo kế hoạch).
-    Mục lục được lưu tạm theo nội dung tài liệu, nên lúc tạo kế hoạch bước phân tích
-    dùng lại kết quả này, không đọc lại từ đầu.
+    detect_chapters=false (lúc chọn file): chỉ đếm trang + mã nội dung, KHÔNG gọi AI (chèn nhầm file không tốn tiền).
+    detect_chapters=true (lúc bấm "Xem kế hoạch dự kiến"): AI nhận diện chương. Mục lục được lưu tạm theo nội dung
+    tài liệu, nên lúc tạo kế hoạch bước phân tích dùng lại kết quả này, không đọc lại từ đầu.
     """
     original_name = file.filename or "tai-lieu"
     set_usage_document(None, original_name)
@@ -3625,7 +3625,8 @@ def preview_material_outline(file: UploadFile = File(...)):
     if extension not in [".pdf", ".doc", ".docx", ".ppt", ".pptx"]:
         raise HTTPException(status_code=400, detail="Chỉ hỗ trợ PDF, DOC, DOCX, PPT và PPTX.")
 
-    _require_claude()
+    if detect_chapters:
+        _require_claude()
 
     content = file.file.read()
 
@@ -3665,6 +3666,16 @@ def preview_material_outline(file: UploadFile = File(...)):
         # Mã nội dung (cùng cách so với _check_duplicate_material) để trang tạo kế hoạch báo file trùng ngay lúc chọn
         content_hash = hashlib.sha256("\x00".join(chunk["content"] for chunk in chunks).encode("utf-8")).hexdigest()
         text_pages = count_text_pages(pages)
+
+        if not detect_chapters:
+            return {
+                "message": "Đã đọc tài liệu.",
+                "file_name": original_name,
+                "total_chunks": len(chunks),
+                "text_pages": text_pages,
+                "content_hash": content_hash,
+                "data": [],
+            }
 
         try:
             outline = build_outline(chunks)

@@ -1,7 +1,7 @@
 "use client";
 
 import { tx } from "@/lib/i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconCheck, IconLayers, IconTarget, IconX, Sparkle } from "@/components/icons";
 import { PilotMascot } from "@/components/loading-play";
 import { stripOutlineNumbers } from "@/lib/content-titles";
@@ -468,7 +468,9 @@ export function FocusChapterChips({
         </div>
       ) : (
         <p className="mt-2 text-[13px] text-[var(--sp-muted)]">
-          {hasFile ? tx("Đang chuẩn bị…") : tx("Tải tài liệu lên để AI nhận diện chương và gợi ý phần trọng tâm.")}
+          {hasFile
+            ? tx("Chọn chương trọng tâm ở bước \"Xem kế hoạch dự kiến\": AI đọc tài liệu khi bấm nút đó.")
+            : tx("Tải tài liệu lên, rồi bấm \"Xem kế hoạch dự kiến\" để AI nhận diện chương và gợi ý phần trọng tâm.")}
         </p>
       )}
     </div>
@@ -503,7 +505,10 @@ export function PlanPreviewDialog({
   onRaiseHours,
   onPickDays,
   onFocusMode,
+  focusPicker,
 }: {
+  /* Chế độ trọng tâm: ô chọn chương (chương chỉ có sau khi bấm xem kế hoạch) */
+  focusPicker?: ReactNode;
   capacity?: CapacityCheck | null;
   onRaiseHours?: (hours: number) => void;
   onPickDays?: () => void;
@@ -612,6 +617,8 @@ export function PlanPreviewDialog({
           </div>
         )}
 
+        {mode === "focus" && focusPicker && <div className="mt-4">{focusPicker}</div>}
+
         <div className="mt-5">
           <p className="text-[14.5px] font-bold text-[var(--sp-ink)]">
 
@@ -692,12 +699,12 @@ export function PlanPreviewDialog({
           </button>
           <button
             type="button"
-            disabled={submitting}
+            disabled={submitting || outline.status === "loading" || (mode === "focus" && chapters.length > 0 && focus.size === 0)}
             onClick={onConfirm}
             className="sp-btn sp-btn-primary h-[46px] text-sm !bg-[var(--sp-pink)] disabled:opacity-60"
           >
             <Sparkle size={15} />
-            {capacity ? tx("Vẫn tạo kế hoạch") : tx("Tạo kế hoạch theo dự kiến")}
+            {outline.status === "loading" ? tx("AI đang đọc tài liệu…") : capacity ? tx("Vẫn tạo kế hoạch") : tx("Tạo kế hoạch theo dự kiến")}
           </button>
         </div>
       </div>

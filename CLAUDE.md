@@ -115,3 +115,8 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 ## Thiếu thời gian khi tạo kế hoạch (P5, 28/11/2026)
 - `generate_exam_schedule`: cần học > ngày học × giờ/ngày thì nâng giới hạn mỗi ngày vừa đủ để CHIA ĐỀU (không dồn ngày cuối, không ngắt ngày theo chương), trả `capacity_warning` {need_minutes, capacity_minutes, extra_minutes_per_day, busiest_day_minutes}. Chia đều tính cả phần đã xếp trong ngày đang xét. Sang chương mới chỉ tách ngày khi số ngày còn lại đủ cho mọi chương còn lại (nhiều chương hơn ngày thì chia đều, không dồn ngày cuối). Test: `test_schedule_capacity.py`.
 - Bước nhận diện chương trả `estimated_minutes` mỗi chương; trang tạo kế hoạch so với thời gian có → `CapacityWarning` (gọn cạnh nút, đủ trong hộp xem trước: tăng giờ / chọn thêm ngày / chia theo trọng tâm, nút "Vẫn tạo kế hoạch"). Trang kế hoạch nhắc khi ngày học còn lại vượt giờ đã chọn.
+
+## AI chỉ đọc tài liệu khi bấm nút (29/11/2026)
+- Chọn file trên trang tạo kế hoạch gọi `preview-outline` với `detect_chapters=false`: chỉ đếm trang + mã nội dung (báo file trùng, scan, vượt trang), KHÔNG gọi AI. Chèn nhầm file rồi bỏ thì không mất tiền.
+- AI nhận diện chương chỉ chạy khi bấm "Xem kế hoạch dự kiến" (`openPreview`), file đã nhận diện thì không gọi lại. Chọn chương trọng tâm nằm trong hộp xem trước (`PlanPreviewDialog` nhận `focusPicker`); nút tạo khoá khi AI đang đọc (tránh trả tiền đọc lần hai) hoặc chế độ trọng tâm chưa chọn chương. Test: `test_preview_no_ai.py`.
+
