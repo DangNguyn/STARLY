@@ -2,7 +2,7 @@
 
 import { tx } from "@/lib/i18n";
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
-import { IconBulb, IconCheck, IconFile, IconRepeat, IconX, Sparkle } from "@/components/icons";
+import { IconBulb, IconFile, IconX, Sparkle } from "@/components/icons";
 
 /* Màu cho từng định dạng tài liệu */
 const FILE_TYPES: Record<string, { label: string; bg: string; text: string }> = {
@@ -23,48 +23,77 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+export const fileKey = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;
+
+/*
+ * Tài liệu của một môn: một hoặc nhiều file (tối đa maxFiles), thứ tự trong danh sách = thứ tự học.
+ * Chưa có file: khu kéo thả. Có file: danh sách (đổi thứ tự, bỏ file) + ô "Thêm file" + thanh tổng trang.
+ */
 export default function MaterialDropzone({
-  file,
+  files,
   inputKey,
   validate,
   onChange,
   onError,
-  status,
+  fileStatus,
+  totalPages = null,
+  maxTotalPages = 300,
+  maxFiles = 5,
   showTips = true,
   compact = false,
 }: {
-  status?: ReactNode;
+  /* trạng thái riêng của từng file (đang nhận diện chương, số chương, lỗi…) */
+  fileStatus?: (file: File) => ReactNode;
+  /* tổng trang có chữ của các file đã nhận diện xong (null = chưa biết) */
+  totalPages?: number | null;
+  maxTotalPages?: number;
+  maxFiles?: number;
   showTips?: boolean;
   /* khu tải lên một hàng, dùng trong biểu mẫu 2 cột */
   compact?: boolean;
-  file: File | null;
+  files: File[];
   inputKey: number;
   validate: (file: File) => string | null;
-  onChange: (file: File | null) => void;
+  onChange: (files: File[]) => void;
   onError: (message: string) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState("");
 
-  const accept = (next: File | null) => {
-    if (!next) return;
-    const validationError = validate(next);
-    if (validationError) {
-      setError(validationError);
-      onError(validationError);
-      if (inputRef.current) inputRef.current.value = "";
-      return;
+  const accept = (picked: FileList | null | undefined) => {
+    const incoming = Array.from(picked || []);
+    if (inputRef.current) inputRef.current.value = "";
+    if (incoming.length === 0) return;
+    const keys = new Set(files.map(fileKey));
+    const added: File[] = [];
+    const problems: string[] = [];
+    for (const next of incoming) {
+      const validationError = validate(next);
+      if (validationError) problems.push(`${next.name}: ${validationError}`);
+      else if (keys.has(fileKey(next))) problems.push(tx("File trùng: {0}", [next.name]));
+      else if (files.length + added.length >= maxFiles) problems.push(tx("Tối đa {0} file mỗi môn, đã bỏ {1}", [maxFiles, next.name]));
+      else {
+        keys.add(fileKey(next));
+        added.push(next);
+      }
     }
-    setError("");
-    onError("");
+    const message = problems.join(" · ");
+    setError(message);
+    onError(message);
+    if (added.length) onChange([...files, ...added]);
+  };
+
+  const move = (index: number, step: number) => {
+    const next = [...files];
+    [next[index], next[index + step]] = [next[index + step], next[index]];
     onChange(next);
   };
 
   const handleDrop = (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
     setIsDragging(false);
-    accept(event.dataTransfer.files?.[0] || null);
+    accept(event.dataTransfer.files);
   };
 
   const dragProps = {
@@ -78,7 +107,7 @@ export default function MaterialDropzone({
     onDrop: handleDrop,
   };
 
-  const fileType = file ? getType(file.name) : null;
+  const overPages = totalPages !== null && totalPages > maxTotalPages;
 
   return (
     <div>
@@ -88,75 +117,113 @@ export default function MaterialDropzone({
         id="study-material"
         type="file"
         accept=".pdf,.doc,.docx,.ppt,.pptx"
+        multiple
         className="sr-only"
-        onChange={(event) => accept(event.target.files?.[0] || null)}
+        onChange={(event) => accept(event.target.files)}
       />
 
-      {file && fileType ? (
-        /* ---------- Đã chọn file ---------- */
+      {files.length > 0 ? (
+        /* ---------- Danh sách file của môn ---------- */
         <div
           {...dragProps}
-          className={`sp-task-expand relative overflow-hidden border-2 transition ${compact ? "rounded-[18px] p-4" : "rounded-[22px] p-5 sm:p-6"} ${
-            isDragging
-              ? "border-[var(--sp-peri)] bg-[var(--sp-lav)]"
-              : "border-[var(--sp-purple)] bg-white shadow-[5px_5px_0_var(--sp-lav-line)]"
+          className={`@container sp-task-expand rounded-[18px] border-2 p-4 transition ${
+            isDragging ? "border-[var(--sp-peri)] bg-[var(--sp-lav)]" : "border-[var(--sp-purple)] bg-white shadow-[5px_5px_0_var(--sp-lav-line)]"
           }`}
         >
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-            <div className="relative h-[72px] w-[60px] shrink-0">
-              <span className="absolute inset-0 rounded-xl border-2 border-[var(--sp-line)] bg-[var(--sp-surface-2)]" />
-              <span className="absolute right-0 top-0 h-4 w-4 rounded-bl-lg border-b-2 border-l-2 border-[var(--sp-line)] bg-white" />
-              <span className="absolute left-2 right-3 top-4 h-1 rounded bg-[var(--sp-line)]" />
-              <span className="absolute left-2 right-5 top-7 h-1 rounded bg-[var(--sp-line)]" />
-              <span
-                className={`absolute -bottom-1.5 -left-2 rounded-lg px-1.5 py-0.5 text-[11px] font-extrabold ${fileType.bg} ${fileType.text}`}
-              >
-                {fileType.label}
-              </span>
-            </div>
-
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[16px] font-bold text-[var(--sp-ink)]" title={file.name}>
-                {file.name}
-              </p>
-              <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[var(--sp-muted)]">
-                <span>{formatSize(file.size)}</span>
-                {status ?? (
-                  <span className="flex items-center gap-1 font-semibold text-emerald-700">
-                    <IconCheck size={15} />
-
-                    {tx("Sẵn sàng để AI phân tích")}
-                  </span>
-                )}
-              </p>
-              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-[var(--sp-surface-2)]">
-                <div className="sp-fill-bar h-full rounded-full bg-[var(--sp-peri)]" />
+          <div className="mb-1 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p className="text-[15px] font-bold text-[var(--sp-ink)]">
+              {tx("Tài liệu ôn tập · {0}/{1} file", [files.length, maxFiles])}
+            </p>
+            {totalPages !== null && (
+              <div className="min-w-[180px] flex-1">
+                <div className="h-2 overflow-hidden rounded-full bg-[var(--sp-surface-2)]">
+                  <div
+                    className={`h-full rounded-full transition-all ${overPages ? "bg-[var(--sp-pink)]" : "bg-[var(--sp-peri)]"}`}
+                    style={{ width: `${Math.min(100, (totalPages / maxTotalPages) * 100)}%` }}
+                  />
+                </div>
+                <p className={`mt-1 flex justify-between text-[12px] ${overPages ? "font-bold text-[var(--sp-pink-dark)]" : "text-[var(--sp-muted)]"}`}>
+                  <span>{tx("{0} trang có chữ", [totalPages])}</span>
+                  <span>{tx("tối đa {0} trang mỗi môn", [maxTotalPages])}</span>
+                </p>
               </div>
-            </div>
-
-            <div className="flex shrink-0 gap-2">
-              <button
-                type="button"
-                onClick={() => inputRef.current?.click()}
-                className="sp-btn sp-btn-secondary px-4 py-2 text-sm"
-              >
-                <IconRepeat size={15} />
-
-                {tx("Đổi file")}
-              </button>
-              <button
-                type="button"
-                aria-label={tx("Xóa tài liệu")}
-                onClick={() => {
-                  setError("");
-                  onChange(null);
-                }}
-                className="sp-btn border-2 border-[var(--sp-pink-line)] bg-white px-3 py-2 text-sm text-[var(--sp-pink-dark)] hover:bg-[var(--sp-pink-bg)]"
-              >
-                <IconX size={15} />
-              </button>
-            </div>
+            )}
           </div>
+
+          {files.map((item, index) => {
+            const type = getType(item.name);
+            return (
+              <div
+                key={fileKey(item)}
+                className="grid grid-cols-[44px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-t border-dashed border-[var(--sp-line)] py-3 @sm:grid-cols-[44px_minmax(0,1fr)_auto] @md:grid-cols-[26px_44px_minmax(0,1fr)_auto]"
+              >
+                <span className="hidden h-[26px] w-[26px] items-center justify-center rounded-full bg-[var(--sp-lav)] text-[12px] font-extrabold text-[var(--sp-peri-dark)] @md:flex">
+                  {index + 1}
+                </span>
+                <span className="relative h-[52px] w-[44px] rounded-[10px] border-2 border-[var(--sp-line)] bg-[var(--sp-surface-2)]">
+                  <span className={`absolute -bottom-1.5 -left-1.5 rounded-md px-1 py-px text-[10px] font-extrabold ${type.bg} ${type.text}`}>
+                    {type.label}
+                  </span>
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-[14.5px] font-bold text-[var(--sp-ink)]" title={item.name}>
+                    {item.name}
+                  </p>
+                  <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-[var(--sp-muted)]">
+                    <span>{formatSize(item.size)}</span>
+                    {fileStatus?.(item)}
+                  </p>
+                </div>
+                <div className="col-start-2 flex gap-1 @sm:col-start-auto @md:gap-1.5">
+                  {[
+                    { label: "↑", aria: tx("Học trước"), disabled: index === 0, onClick: () => move(index, -1) },
+                    { label: "↓", aria: tx("Học sau"), disabled: index === files.length - 1, onClick: () => move(index, 1) },
+                  ].map((button) => (
+                    <button
+                      key={button.label}
+                      type="button"
+                      aria-label={button.aria}
+                      disabled={button.disabled}
+                      onClick={button.onClick}
+                      className="h-8 w-8 rounded-xl border-2 border-[var(--sp-line)] bg-white text-[14px] font-bold text-[var(--sp-purple-deep)] disabled:opacity-30 @md:h-9 @md:w-9"
+                    >
+                      {button.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    aria-label={tx("Xóa tài liệu")}
+                    onClick={() => {
+                      setError("");
+                      onError("");
+                      onChange(files.filter((_, position) => position !== index));
+                    }}
+                    className="flex h-8 w-8 items-center justify-center rounded-xl border-2 border-[var(--sp-pink-line)] bg-white text-[var(--sp-pink-dark)] hover:bg-[var(--sp-pink-bg)] @md:h-9 @md:w-9"
+                  >
+                    <IconX size={14} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
+          {files.length < maxFiles && (
+            <label
+              htmlFor="study-material"
+              className="mt-1 grid cursor-pointer grid-cols-[44px_minmax(0,1fr)] items-center gap-3 rounded-2xl border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-lav)] p-3 @md:grid-cols-[26px_44px_minmax(0,1fr)]"
+            >
+              <span className="hidden @md:block" />
+              <span className="flex h-[44px] w-[44px] items-center justify-center rounded-xl border-2 border-[var(--sp-lav-line)] bg-white text-[22px] font-bold text-[var(--sp-peri-dark)]">
+                +
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[14px] font-bold text-[var(--sp-ink)]">
+                  {tx("Thêm file")} <span className="font-semibold text-[var(--sp-muted)]">· {tx("chọn hoặc kéo thả nhiều file cùng lúc")}</span>
+                </span>
+                <span className="block text-[12px] text-[var(--sp-muted)]">{tx("PDF, DOCX, PPTX · tối đa 50 MB, 100 trang")}</span>
+              </span>
+            </label>
+          )}
         </div>
       ) : compact ? (
         /* ---------- Khu kéo thả gọn: một hàng ---------- */
@@ -182,7 +249,7 @@ export default function MaterialDropzone({
             <span className="block text-[14.5px] font-bold text-[var(--sp-ink)]">
               {isDragging ? tx("Thả tài liệu vào đây") : tx("Kéo thả hoặc bấm để chọn tài liệu")}
             </span>
-            <span className="mt-0.5 block text-[12.5px] text-[var(--sp-muted)]">{tx("PDF, DOCX, PPTX · tối đa 50 MB")}</span>
+            <span className="mt-0.5 block text-[12.5px] text-[var(--sp-muted)]">{tx("PDF, DOCX, PPTX · tối đa 50 MB, 100 trang")}</span>
           </span>
           <span className="text-[13px] font-extrabold text-[var(--sp-peri-dark)]">{tx("Chọn tệp")}</span>
         </label>
@@ -243,7 +310,7 @@ export default function MaterialDropzone({
             </span>
             <span className="rounded-lg bg-white px-2 py-0.5 text-[11px] font-bold text-[var(--sp-muted)]">
 
-              {tx("Tối đa 50 MB")}
+              {tx("Tối đa 50 MB, 100 trang")}
             </span>
           </div>
         </label>
@@ -277,7 +344,7 @@ export default function MaterialDropzone({
             <li className="flex gap-1.5">
               <IconFile size={13} className="mt-1 shrink-0 text-[var(--sp-peri-dark)]" />
 
-              {tx("Một file gồm đủ các chương sẽ thi")}
+              {tx("Đủ các chương sẽ thi (một hoặc nhiều file)")}
             </li>
             <li className="flex gap-1.5">
               <IconFile size={13} className="mt-1 shrink-0 text-[var(--sp-peri-dark)]" />

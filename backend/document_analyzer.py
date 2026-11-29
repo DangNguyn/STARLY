@@ -29,7 +29,13 @@ from claude_client import (
 OUTLINE_WINDOW_CHARS = int(os.getenv("CLAUDE_OUTLINE_WINDOW_CHARS", "200000"))
 
 # Một bài học không nên vượt quá lượng chữ này (khoảng 10-15 trang).
-MAX_TOPIC_CHARS = int(os.getenv("CLAUDE_MAX_TOPIC_CHARS", "30000"))
+MAX_TOPIC_CHARS = int(os.getenv("CLAUDE_MAX_TOPIC_CHARS", "6000"))
+# Buổi học vừa sức (29/11/2026): bài nhỏ liền nhau trong cùng chương được gom tới khoảng SESSION_TARGET_CHARS
+# ký tự giáo trình (~25 phút: đọc tóm tắt + câu hỏi lồng + bài kiểm tra). Bài lớn hơn MAX_TOPIC_CHARS bị chia.
+SESSION_TARGET_CHARS = 2500
+# Tối đa số bài nhỏ trong một buổi: slide rất ít chữ (cả chương ~3.800 ký tự) không bị gom thành 1 buổi 12 phần,
+# và 10 câu bài kiểm tra vẫn phủ được mọi phần
+SESSION_MAX_PARTS = 4
 
 # Số bài được Claude biên soạn song song.
 MAX_CONCURRENCY = max(1, int(os.getenv("CLAUDE_MAX_CONCURRENCY", "4")))
@@ -577,27 +583,44 @@ def build_outline(chunks):
     return outline
 
 
-def summarize_outline_chapters(outline):
-    """Gom mục lục thành danh sách chương (kèm dải chunk) để hiển thị và chọn trọng tâm."""
+def _document_label(document_name: str) -> str:
+    return os.path.splitext(os.path.basename(document_name or ""))[0].strip() or "Giáo trình"
+
+
+def fill_missing_chapters(items, document_name: str = ""):
+    """
+    Tên chương cho từng bài. AI để trống chương thì lấy chương của bài liền trước (bài đầu: chương có tên đầu tiên);
+    cả tài liệu không có chương thì dùng tên tài liệu. Không lấy tên mục làm chương (mỗi mục thành một "chương" giả).
+    """
+    names = [_clean_text(item.get("chapter"), 150).replace("\n", " ") for item in items]
+    last = next((name for name in names if name), "") or _document_label(document_name)
+    filled = []
+    for name in names:
+        last = name or last
+        filled.append(last)
+    return filled
+
+
+def summarize_outline_chapters(outline, document_name: str = "", chunk_by_index=None):
+    """
+    Gom mục lục thành danh sách chương (kèm dải chunk) để hiển thị và chọn trọng tâm.
+    Có chunk_by_index: số buổi và số phút tính giống hệt lúc tạo kế hoạch (gom bài nhỏ, thời lượng theo độ dài),
+    để cảnh báo thiếu thời gian khớp với lịch thật.
+    """
     chapters = []
-    for item in outline:
-        if item.get("kind") == "non_learning":
-            continue
+    learning = [item for item in outline if item.get("kind") != "non_learning"]
+    for item, chapter in zip(learning, fill_missing_chapters(learning, document_name)):
         indices = [int(index) for index in item.get("source_chunk_indices") or []]
         if not indices:
             continue
-        chapter = (
-            _clean_text(item.get("chapter"), 150).replace("\n", " ")
-            or _clean_text(item.get("section"), 150).replace("\n", " ")
-            or _clean_text(item.get("name"), 150).replace("\n", " ")
-            or "Nội dung khác"
-        )
         if not chapters or chapters[-1]["name"] != chapter:
             chapters.append({
                 "name": chapter,
                 "lesson_count": 0,
                 "chunk_count": 0,
                 "difficulty_sum": 0,
+                # Tổng phút học ước tính (cùng nguồn với lịch: estimated_minutes của từng bài, thiếu thì 30)
+                "estimated_minutes": 0,
                 "start_chunk": min(indices),
                 "end_chunk": max(indices),
             })
@@ -605,11 +628,30 @@ def summarize_outline_chapters(outline):
         current["lesson_count"] += 1
         current["chunk_count"] += len(indices)
         current["difficulty_sum"] += max(1, min(5, _to_int(item.get("difficulty_level"), 3)))
+        current["estimated_minutes"] += max(5, _to_int(item.get("estimated_minutes"), 30) or 30)
         current["start_chunk"] = min(current["start_chunk"], min(indices))
         current["end_chunk"] = max(current["end_chunk"], max(indices))
 
     for chapter in chapters:
         chapter["difficulty"] = round(chapter.pop("difficulty_sum") / max(1, chapter["lesson_count"]), 1)
+
+    if chunk_by_index:
+        planned = []
+        for item, chapter in zip(learning, fill_missing_chapters(learning, document_name)):
+            indices = [int(index) for index in item.get("source_chunk_indices") or [] if int(index) in chunk_by_index]
+            if indices:
+                planned.extend(_split_oversized({
+                    "chapter": chapter, "section": "", "name": str(item.get("name") or ""), "description": "",
+                    "difficulty_level": item.get("difficulty_level"), "source_chunk_indices": indices,
+                }, chunk_by_index))
+        sessions = group_small_lessons(planned, chunk_by_index)
+        for chapter in chapters:
+            mine = [topic for topic in sessions if topic["chapter"] == chapter["name"]]
+            if mine:
+                chapter["lesson_count"] = len(mine)
+                chapter["estimated_minutes"] = sum(
+                    _estimate_minutes([chunk_by_index[index] for index in topic["source_chunk_indices"]]) for topic in mine
+                )
 
     # Gợi ý trọng tâm: chương khó và nhiều nội dung nhất (khoảng 1/3 số chương, tối đa 3)
     if len(chapters) >= 3:
@@ -879,7 +921,14 @@ def _write_lesson(topic, chunks, document_title, language: str = "vi"):
         f"TÀI LIỆU: {document_title}\n"
         f"VỊ TRÍ TRONG GIÁO TRÌNH: {location or 'Không rõ'}\n"
         f"TÊN BÀI HỌC: {topic.get('name')}\n\n"
-        "NỘI DUNG GIÁO TRÌNH CỦA BÀI:\n"
+        + (
+            "BÀI NÀY GỘP CÁC PHẦN SAU (mỗi phần là MỘT mục riêng trong content_sections, đúng thứ tự):\n"
+            + "\n".join(f"- {part}" for part in topic["lesson_parts"])
+            + "\n\n"
+            if topic.get("lesson_parts")
+            else ""
+        )
+        + "NỘI DUNG GIÁO TRÌNH CỦA BÀI:\n"
         + _format_chunks(chunks)
         + "\n\nHãy biên soạn nội dung học cho bài này và trả về JSON "
         "theo đúng schema."
@@ -894,6 +943,7 @@ def _write_lesson(topic, chunks, document_title, language: str = "vi"):
                 tool_description="Lưu nội dung học đã biên soạn của bài.",
                 input_schema=LESSON_SCHEMA,
                 max_tokens=max_tokens,
+                cache_system=True,
             )
         except ClaudeOutputTruncated:
             continue
@@ -902,8 +952,70 @@ def _write_lesson(topic, chunks, document_title, language: str = "vi"):
 
 
 def _estimate_minutes(chunks) -> int:
-    # Khoảng 250 ký tự giáo trình cho mỗi phút đọc hiểu và ghi nhớ.
-    return max(10, min(120, round(_chunk_chars(chunks) / 250)))
+    # Thời lượng buổi tính từ độ dài thật (AI hay đoán 30-40 phút cho bài chỉ 1 slide):
+    # ~250 ký tự giáo trình mỗi phút đọc + ~15 phút câu hỏi lồng và bài kiểm tra.
+    return max(15, min(60, 15 + round(_chunk_chars(chunks) / 250)))
+
+
+def group_small_lessons(planned, chunk_by_index, target_chars: int = SESSION_TARGET_CHARS):
+    """
+    Gom các bài liền nhau CÙNG chương cho tới khi đủ khoảng target_chars ký tự giáo trình, để mỗi buổi học
+    đủ nội dung (tài liệu slide hay bị AI chia vụn mỗi bài 1 slide). Không gộp hai chương; phần cuối chương
+    còn ít (< nửa mục tiêu) nhập vào nhóm trước. Mỗi bài cũ thành một phần (lesson_parts) của bài gộp.
+    """
+    def chars(topic):
+        return _chunk_chars([chunk_by_index[index] for index in topic["source_chunk_indices"]])
+
+    groups = []
+    for topic in planned:
+        last = groups[-1] if groups else None
+        if (
+            last
+            and last["chapter"] == topic["chapter"]
+            and last["chars"] < target_chars
+            and last["chars"] + chars(topic) <= MAX_TOPIC_CHARS
+            and len(last["items"]) < SESSION_MAX_PARTS
+        ):
+            last["items"].append(topic)
+            last["chars"] += chars(topic)
+        else:
+            groups.append({"chapter": topic["chapter"], "items": [topic], "chars": chars(topic)})
+
+    # Đuôi chương quá ngắn: nhập vào nhóm trước cùng chương (nếu không quá to)
+    merged = []
+    for group in groups:
+        prev = merged[-1] if merged else None
+        if (
+            prev
+            and prev["chapter"] == group["chapter"]
+            and group["chars"] < target_chars / 2
+            and prev["chars"] + group["chars"] <= MAX_TOPIC_CHARS
+            and len(prev["items"]) + len(group["items"]) <= SESSION_MAX_PARTS
+        ):
+            prev["items"].extend(group["items"])
+            prev["chars"] += group["chars"]
+        else:
+            merged.append(group)
+
+    result = []
+    for group in merged:
+        items = group["items"]
+        if len(items) == 1:
+            result.append(items[0])
+            continue
+        names = list(dict.fromkeys(item["name"] for item in items))
+        sections = list(dict.fromkeys(item["section"] for item in items if item.get("section")))
+        result.append({
+            "chapter": group["chapter"],
+            "section": "; ".join(sections)[:150],
+            "name": " · ".join(names)[:140],
+            "description": " ".join(item["description"] for item in items if item.get("description"))[:500],
+            "difficulty_level": max(_to_int(item.get("difficulty_level"), 3) for item in items),
+            "estimated_minutes": None,
+            "source_chunk_indices": [index for item in items for index in item["source_chunk_indices"]],
+            "lesson_parts": names,
+        })
+    return result
 
 
 def _make_unique_names(topics):
@@ -923,7 +1035,55 @@ def _make_unique_names(topics):
 # HÀM CHÍNH
 # ==============================
 
+# Thư viện tài liệu dùng chung: cùng nội dung file (cùng chữ, cùng cách chia đoạn) + cùng ngôn ngữ thì
+# chỉ cho AI đọc một lần; người tải sau dùng lại kết quả (họ đã có đúng file đó nên không lộ gì thêm).
+# Tăng ANALYSIS_VERSION khi đổi prompt/schema soạn bài để không dùng kết quả cũ.
+# shortcut: lưu trên đĩa của một máy chủ (mất khi đổi máy); nhiều máy chủ thì chuyển sang bảng Supabase.
+ANALYSIS_VERSION = 2  # 2: gom bài nhỏ thành buổi (group_small_lessons), thời lượng theo độ dài
+_ANALYSIS_CACHE_DIR = os.path.join(_OUTLINE_CACHE_DIR, "analysis")
+
+
 def analyze_document_with_claude(chunks, document_name: str = "", language: str = "vi"):
+    """Như _analyze_document_uncached, nhưng tài liệu trùng nội dung thì trả kết quả đã có (không gọi AI)."""
+    import copy
+    import hashlib
+    import json as _json
+
+    ordered = sorted(chunks or [], key=lambda chunk: _to_int(chunk.get("chunk_index"), -1))
+    key = hashlib.sha256(
+        f"v{ANALYSIS_VERSION}:{language}:{_outline_cache_key(ordered)}".encode()
+    ).hexdigest()
+    cache_path = os.path.join(_ANALYSIS_CACHE_DIR, key + ".json")
+    label = _document_label(document_name)
+
+    try:
+        with open(cache_path, encoding="utf-8") as cache_file:
+            cached = _json.load(cache_file)
+        topics = copy.deepcopy(cached["topics"])
+        # Tài liệu không có chương thì chương mang tên file: đổi sang tên file của người đang tải
+        old_label = cached.get("label")
+        if old_label and old_label != label:
+            for topic in topics:
+                root, sep, rest = str(topic.get("hierarchy") or "").partition(" > ")
+                if root == old_label:
+                    topic["hierarchy"] = label + sep + rest
+        return topics
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
+    topics = _analyze_document_uncached(chunks, document_name, language)
+
+    try:
+        os.makedirs(_ANALYSIS_CACHE_DIR, exist_ok=True)
+        with open(cache_path, "w", encoding="utf-8") as cache_file:
+            _json.dump({"label": label, "topics": topics}, cache_file, ensure_ascii=False)
+    except OSError as error:
+        print("Không lưu được kết quả đọc tài liệu:", str(error))
+
+    return topics
+
+
+def _analyze_document_uncached(chunks, document_name: str = "", language: str = "vi"):
     """
     Phân tích toàn bộ tài liệu và trả về danh sách chủ đề theo định dạng:
     hierarchy, name, description, difficulty_level, estimated_minutes,
@@ -958,8 +1118,8 @@ def analyze_document_with_claude(chunks, document_name: str = "", language: str 
 
     planned_topics = []
 
-    for lesson in lessons:
-        chapter = _clean_text(lesson.get("chapter"), 150).replace("\n", " ")
+    # Cùng cách đặt tên chương với bước xem trước (summarize_outline_chapters) để chọn trọng tâm khớp
+    for lesson, chapter in zip(lessons, fill_missing_chapters(lessons, document_name)):
         section = _clean_text(lesson.get("section"), 150).replace("\n", " ")
         name = _clean_text(lesson.get("name"), 140).replace("\n", " ")
 
@@ -973,6 +1133,7 @@ def analyze_document_with_claude(chunks, document_name: str = "", language: str 
             "source_chunk_indices": list(lesson["source_chunk_indices"]),
         }, chunk_by_index))
 
+    planned_topics = group_small_lessons(planned_topics, chunk_by_index)
     document_title = document_name or "Giáo trình"
 
     # 2. Biên soạn nội dung từng bài (song song)
@@ -1008,9 +1169,8 @@ def analyze_document_with_claude(chunks, document_name: str = "", language: str 
         ]
 
         difficulty = max(1, min(5, _to_int(topic.get("difficulty_level"), 3)))
-        minutes = _to_int(topic.get("estimated_minutes"), 0)
-        if minutes <= 0:
-            minutes = _estimate_minutes(topic_chunks)
+        # Thời lượng theo độ dài giáo trình thật, không dùng số phút AI đoán
+        minutes = _estimate_minutes(topic_chunks)
 
         return {
             "hierarchy": " > ".join(hierarchy_parts) or document_title,
@@ -1029,6 +1189,9 @@ def analyze_document_with_claude(chunks, document_name: str = "", language: str 
     with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as executor:
         # Giữ thông tin người dùng / tài liệu cho từng luồng (để ghi chi phí AI đúng người)
         parent_context = contextvars.copy_context()
-        topics = list(executor.map(lambda item: parent_context.copy().run(build_topic, item), planned_topics))
+        # Bài đầu chạy một mình để ghi bộ nhớ đệm hướng dẫn soạn bài; các bài sau chạy song song và đọc lại
+        # (nếu cả loạt chạy cùng lúc thì không lượt nào đọc được phần lượt khác đang ghi)
+        first = [parent_context.copy().run(build_topic, item) for item in planned_topics[:1]]
+        topics = first + list(executor.map(lambda item: parent_context.copy().run(build_topic, item), planned_topics[1:]))
 
     return _make_unique_names(topics)

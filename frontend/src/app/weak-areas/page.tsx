@@ -2,6 +2,7 @@
 
 import { currentLocale, tx } from "@/lib/i18n";
 import { useEffect, useMemo, useRef, useState, Suspense } from "react";
+import LessonPath from "@/components/lesson-path";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { SmartLoading } from "@/components/loading-play";
@@ -15,6 +16,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconClock,
+  IconLock,
   IconFile,
   IconFlag,
   IconPlay,
@@ -22,7 +24,14 @@ import {
   IconTarget,
   Sparkle,
 } from "@/components/icons";
-import { buildLessonStatuses, lessonLinksFor, type LessonStatus } from "@/lib/lesson-status";
+import {
+  buildLessonStatuses,
+  compareRequiredFinal,
+  firstRequiredFinal,
+  lessonHref as sharedLessonHref,
+  lessonLinksFor,
+  type LessonStatus,
+} from "@/lib/lesson-status";
 import { PASS_SCORE, isPass, levelLabel, scoreLevel } from "@/lib/score-rules";
 
 const API_URL =
@@ -398,10 +407,11 @@ function WeakAreasPageContent() {
       return chapter;
     };
 
-    for (const topic of topics) ensureChapter(topic);
+    // Thứ tự + số chương theo lịch học (giống Tổng quan); API trả bài mới tạo trước nên không dựa vào thứ tự topics
     for (const session of orderedSessions) {
       ensureChapter(topicById.get(session.topic_id)).sessions.push(session);
     }
+    for (const topic of topics) ensureChapter(topic);
     for (const row of rows) ensureChapter(row.topic).attempts.push(row);
 
     for (const chapter of chapters) {
@@ -628,8 +638,7 @@ function WeakAreasPageContent() {
     : null;
   const lastStudy = analysis.lastSessionDate ? formatDate(analysis.lastSessionDate).slice(0, 5) : "";
 
-  const lessonHref = (lesson: LessonScore, mode: "review" | "revisit") =>
-    `/materials?subject=${encodeURIComponent(subject.id)}&session=${encodeURIComponent(lesson.session.id)}&mode=${mode}`;
+  const lessonHref = (lesson: LessonScore, mode: "review" | "revisit") => sharedLessonHref(subject.id, lesson.session.id, mode);
 
   /* Trạng thái bài ôn của một bài học: cùng nút "việc tiếp theo" với mọi trang (L7) */
   const reviewFor = (lesson: LessonScore): ReviewInfo => {
@@ -641,7 +650,16 @@ function WeakAreasPageContent() {
       return { text: tx("Chưa có bài ôn cho bài này"), tone: "muted", rank: 3, primary: { label: tx("Xem lại"), href } };
     }
     if (next.kind === "final") {
-      return { text: tx("Cần làm bài tổng hợp 20 câu"), tone: "red", rank: 0, primary: { label: next.label, href } };
+      return { text: tx("Bắt buộc: làm bài tổng hợp 20 câu"), tone: "red", rank: -1, primary: { label: next.label, href } };
+    }
+    // Kế hoạch đang khoá chờ bài tổng hợp: việc này chưa làm được, xếp sau các việc làm được
+    if (next.locked) {
+      return {
+        text: key && key < todayKey ? tx("Quá hạn từ {0} · mở sau bài tổng hợp", [formatDayMonth(key)]) : tx("Mở sau bài tổng hợp"),
+        tone: "muted",
+        rank: 2.5,
+        primary: { label: tx("Mở sau bài tổng hợp"), href, locked: true },
+      };
     }
     if (next.kind === "pick_date") {
       return { text: tx("Chưa chọn ngày ôn"), tone: "pink", rank: 1, primary: { label: next.label, href } };
@@ -676,11 +694,29 @@ function WeakAreasPageContent() {
   const resultsHref = (lesson: LessonScore) =>
     lesson.latest ? `/quiz-results/${lesson.latest.attempt.attempt_id}` : null;
 
+  /* Thứ tự ưu tiên chung: việc gấp trước, buổi phải làm bài tổng hợp theo số buổi, rồi điểm thấp */
+  const byPriority = (a: { lesson: LessonScore; review: ReviewInfo }, b: { lesson: LessonScore; review: ReviewInfo }) =>
+    a.review.rank - b.review.rank ||
+    compareRequiredFinal(a.lesson.status, b.lesson.status) ||
+    (a.lesson.current as number) - (b.lesson.current as number) ||
+    a.lesson.order - b.lesson.order;
+  // Kế hoạch khoá chờ bài tổng hợp: buổi số nhỏ nhất làm trước, ở mọi trang
+  const lockedLesson = lessonBySession.get(firstRequiredFinal(lessons.map((lesson) => lesson.status))?.sessionId || "");
+  const hasLocked = (chapter: ChapterStat) => chapter.sessions.some((session) => session.id === lockedLesson?.session.id);
+  // Chương chứa buổi đó đứng đầu để "1 · Ôn lại" và nút chính chỉ cùng một chỗ
+  // (kể cả khi trung bình chương đã ≥ 80% nên không nằm trong needWork)
+  const lockedChapter = chapters.find(hasLocked);
+  const chapterOrder = lockedChapter
+    ? [lockedChapter, ...needWork.filter((chapter) => chapter.key !== lockedChapter.key)]
+    : needWork;
+
   const weakItems: WeakItem[] = byChapter
-    ? needWork.slice(0, 2).map((chapter) => {
+    ? chapterOrder.slice(0, 2).map((chapter) => {
         const all = chapterLessons(chapter);
         const done = all.filter((lesson) => lesson.current !== null);
         const weakest = [...done].sort((a, b) => (a.current as number) - (b.current as number))[0];
+        // Nút của thẻ: việc ưu tiên nhất trong chương (có thể khác bài điểm thấp nhất)
+        const todo = done.map((lesson) => ({ lesson, review: reviewFor(lesson) })).sort(byPriority)[0];
         return {
           key: chapter.key,
           kicker: tx("{0} · {1}/{2} bài đã kiểm tra", [chapter.code.replace(/^C/, tx("Chương") + " "), done.length, all.length]),
@@ -690,20 +726,15 @@ function WeakAreasPageContent() {
             weakest ? { label: tx("Bài yếu nhất"), value: `${lessonName(weakest)} (${weakest.current}%)` } : null,
             weakest && missFor(weakest) ? { label: tx("Sai nhiều ở"), value: missFor(weakest) as string } : null,
           ].filter((line): line is { label: string; value: string } => Boolean(line)),
-          review: weakest ? reviewFor(weakest) : null,
-          resultsHref: weakest ? resultsHref(weakest) : null,
+          review: todo ? todo.review : null,
+          resultsHref: todo ? resultsHref(todo.lesson) : null,
           stepLabel: chapter.code,
           stepText: chapter.shortTitle,
         };
       })
     : weakLessons
         .map((lesson) => ({ lesson, review: reviewFor(lesson) }))
-        .sort(
-          (a, b) =>
-            a.review.rank - b.review.rank ||
-            (a.lesson.current as number) - (b.lesson.current as number) ||
-            a.lesson.order - b.lesson.order
-        )
+        .sort(byPriority)
         .map(({ lesson, review }) => {
           const miss = missFor(lesson);
           return {
@@ -726,19 +757,22 @@ function WeakAreasPageContent() {
   const nextChapter = analysis.nextLessonChapter || analysis.nextChapter;
   const learnStep = byChapter
     ? nextChapter && { label: nextChapter.code, text: nextChapter.shortTitle }
-    : nextLesson && { label: tx("Buổi {0}", [nextLesson.order]), text: lessonName(nextLesson) };
+    : nextLesson && {
+        label: tx("Buổi {0}", [nextLesson.order]),
+        // Kế hoạch đang khoá thì buổi kế tiếp chỉ mở sau các bài tổng hợp
+        text: nextLesson.status?.next.locked ? tx("{0} (mở sau bài tổng hợp)", [lessonName(nextLesson)]) : lessonName(nextLesson),
+      };
   const reviewStep = shownWeak[0] && { label: shownWeak[0].stepLabel, text: shownWeak[0].stepText };
   const shortStep = (label?: string) => label || "—";
 
   /* Tiếp tục luyện tập → Tài liệu học tập của môn này, mở đúng bài tiếp theo */
-  // Kế hoạch đang khoá chờ bài tổng hợp: nút chính đưa về buổi cần ôn (L4)
-  const lockedLesson = lessons.find((lesson) => lesson.status?.next.kind === "final");
+  // Kế hoạch đang khoá chờ bài tổng hợp: nút chính đưa về buổi cần ôn (L4), lockedLesson ở trên
   const learnHref = `/study-materials?subject=${encodeURIComponent(subject.id)}${
     analysis.nextLesson ? `&session=${encodeURIComponent(analysis.nextLesson.id)}` : ""
   }`;
   const continueHref = lockedLesson?.status?.next.href || learnHref;
   const continueLabel = lockedLesson
-    ? tx("Ôn lại ngay · Buổi {0}", [lockedLesson.order])
+    ? tx("Ôn câu sai · Buổi {0}", [lockedLesson.order])
     : learnStep
       ? tx("Tiếp tục luyện tập · {0}", [shortStep(learnStep.label)])
       : tx("Tiếp tục luyện tập");
@@ -1075,7 +1109,7 @@ function WeakAreasPageContent() {
 
         <div className="col-span-2 grid grid-cols-1 gap-3 border-t border-white/15 pt-4 sm:grid-cols-3 xl:col-start-2">
           <Link
-            href={`/materials?subject=${encodeURIComponent(subject.id)}`}
+            href={`/study-materials?subject=${encodeURIComponent(subject.id)}`}
             className="sp-btn h-[42px] whitespace-nowrap border-2 border-white/25 px-3 text-[13.5px] text-white hover:bg-white/10"
           >
             <IconFile size={16} />
@@ -1264,6 +1298,7 @@ function GroupCard({
   defaultOpen: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const todayKey = toDateKey(new Date());
   const score = average(lessons.filter((lesson) => lesson.current !== null).map((lesson) => lesson.current as number));
   const level = getLevel(score);
   const stripe = tint === "peri" ? "bg-[var(--sp-peri)]" : "bg-[var(--sp-pink)]";
@@ -1316,25 +1351,20 @@ function GroupCard({
                 className="grid grid-cols-[minmax(0,1fr)_58px] items-center gap-x-3.5 py-3 pl-[26px] pr-[18px] sm:grid-cols-[minmax(0,1fr)_58px_112px_118px] sm:pl-[96px]"
               >
                 <div className="min-w-0">
-                  <p className="text-[11.5px] font-extrabold uppercase tracking-wide text-[var(--sp-purple)]">
-                    {tx("Buổi {0} · {1}", [lesson.order, formatDayMonth(lesson.dateKey)])}
-                  </p>
-                  <p className="mt-0.5 text-[14.5px] font-semibold leading-snug text-[var(--sp-ink)]">
+                  <p className="truncate text-[14.5px] font-semibold leading-snug text-[var(--sp-ink)]">
+                    <span className="mr-1.5 text-[11.5px] font-extrabold uppercase tracking-wide text-[var(--sp-purple)]">
+                      {tx("Buổi {0} · {1}", [lesson.order, formatDayMonth(lesson.dateKey)])}
+                    </span>
                     {lesson.topic ? getMainTopicTitle(lesson.topic.name) : tx("Bài học")}
                   </p>
-                  {(lesson.main || lesson.retake) && (
-                    <p className="mt-1.5 flex flex-wrap gap-1.5 text-[12px]">
-                      {lesson.main && (
-                        <span className="whitespace-nowrap rounded-full border border-[var(--sp-line)] bg-white px-2 py-0.5 font-semibold text-[var(--sp-text-2)]">
-                          {tx("Lần đầu {0}%", [lesson.main.percent])}</span>
-                      )}
-                      {lesson.retake && (
-                        <span className="whitespace-nowrap rounded-full border border-[var(--sp-pink-line)] bg-[var(--sp-pink-bg)] px-2 py-0.5 font-semibold text-[var(--sp-pink-dark)]">
-                          {tx("Kiểm tra lại {0}%", [lesson.retake.percent])}</span>
-                      )}
-                    </p>
+                  {lesson.status ? (
+                    // Đường đi 5 bước cỡ gọn: các bước của mọi buổi nằm đúng cột
+                    <div className="mt-2 overflow-x-auto">
+                      <LessonPath status={lesson.status} todayKey={todayKey} size="compact" />
+                    </div>
+                  ) : (
+                    <ScoreBar percent={lesson.current} small />
                   )}
-                  <ScoreBar percent={lesson.current} small />
                 </div>
                 <p className={`text-right text-lg font-extrabold ${lesson.current === null ? "text-[var(--sp-soft)]" : lessonLevel.text}`}>
                   {lesson.current === null ? "–" : `${lesson.current}%`}
@@ -1342,27 +1372,47 @@ function GroupCard({
                 <span className={`sp-chip hidden w-full justify-center px-1.5 text-[12px] sm:inline-flex ${lessonLevel.chip}`}>
                   {lessonLevel.label}
                 </span>
-                {lesson.latest ? (
-                  <Link
-                    href={`/quiz-results/${lesson.latest.attempt.attempt_id}`}
-                    className="sp-btn sp-btn-secondary hidden h-[34px] w-full text-[13px] !text-[var(--sp-peri-dark)] sm:inline-flex"
-                  >
-
-                    {tx("Xem bài")}
-                    <IconArrowRight size={14} />
-                  </Link>
-                ) : (
-                  <span className="sp-btn hidden h-[34px] w-full cursor-default border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] text-[13px] text-[var(--sp-soft)] sm:inline-flex">
-
-                    {tx("Chưa làm")}
-                  </span>
-                )}
+                <LessonAction lesson={lesson} />
               </li>
             );
           })}
         </ul>
       )}
     </article>
+  );
+}
+
+/* Một nút việc tiếp theo, cùng bề rộng 118px; khoá thì ghi rõ */
+function LessonAction({ lesson }: { lesson: LessonScore }) {
+  const next = lesson.status?.next;
+  const base = "sp-btn hidden h-[34px] w-full justify-center px-1 text-[12.5px] sm:inline-flex";
+  if (next?.locked) {
+    return (
+      <span
+        title={next.lockReason || undefined}
+        className={`${base} cursor-not-allowed border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] text-[var(--sp-soft)]`}
+      >
+        <IconLock size={13} />
+        {tx("Mở sau")}
+      </span>
+    );
+  }
+  const href = next?.href || (lesson.latest ? `/quiz-results/${lesson.latest.attempt.attempt_id}` : null);
+  if (!href) {
+    return (
+      <span className={`${base} cursor-default border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] text-[var(--sp-soft)]`}>
+        {tx("Chưa làm")}
+      </span>
+    );
+  }
+  const primary = next && next.kind !== "revisit";
+  return (
+    <Link
+      href={href}
+      className={`${base} ${primary ? "sp-btn-primary" : "sp-btn-secondary !text-[var(--sp-peri-dark)]"} ${next?.kind === "final" ? "!bg-[var(--sp-pink)]" : ""}`}
+    >
+      {next ? next.label : tx("Xem bài")}
+    </Link>
   );
 }
 
@@ -1427,17 +1477,23 @@ function WeakCard({ item, rank }: { item: WeakItem; rank: number }) {
       </ul>
 
       {(item.review || item.resultsHref) && (
-        <div className="mt-auto grid grid-cols-2 gap-2.5 pt-3.5">
-          {item.review && (
-            <Link href={item.review.primary.href} className="sp-btn sp-btn-primary h-10 !bg-[var(--sp-pink)] text-[13px]">
-              <IconPlay size={14} />
-              {item.review.primary.label}
-            </Link>
-          )}
+        <div className="mt-auto grid grid-cols-1 gap-2 pt-3.5">
+          {item.review &&
+            (item.review.primary.locked ? (
+              <span className="sp-btn h-10 cursor-not-allowed justify-center border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] text-[13px] text-[var(--sp-soft)]">
+                <IconLock size={14} />
+                {item.review.primary.label}
+              </span>
+            ) : (
+              <Link href={item.review.primary.href} className="sp-btn sp-btn-primary h-10 justify-center whitespace-nowrap !bg-[var(--sp-pink)] text-[13px]">
+                <IconPlay size={14} />
+                {item.review.primary.label}
+              </Link>
+            ))}
           {item.resultsHref && (
             <Link
               href={item.resultsHref}
-              className={`sp-btn sp-btn-secondary h-10 text-[13px] !text-[var(--sp-peri-dark)] ${item.review ? "" : "col-span-2"}`}
+              className="sp-btn sp-btn-secondary h-10 justify-center whitespace-nowrap text-[13px] !text-[var(--sp-peri-dark)]"
             >
               <IconCheck size={14} />
 
@@ -1478,9 +1534,9 @@ function NextStep({
 type ReviewInfo = {
   text: string;
   tone: "red" | "amber" | "pink" | "muted";
-  /* thứ tự ưu tiên: đến hạn/quá hạn → chưa chọn ngày → đã hẹn → chưa có bài ôn */
+  /* thứ tự ưu tiên: bài tổng hợp bắt buộc → đến hạn/quá hạn → chưa chọn ngày → đã hẹn → đang khoá → chưa có bài ôn */
   rank: number;
-  primary: { label: string; href: string };
+  primary: { label: string; href: string; locked?: boolean };
 };
 
 type WeakItem = {

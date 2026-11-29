@@ -2,42 +2,67 @@
 
 import { tx } from "@/lib/i18n";
 /*
- * Lịch tháng của kế hoạch: ô ngày có góc màu khi có lịch, rê chuột (hoặc chạm,
- * hoặc Enter) để mở khung chi tiết gắn cạnh ô, giống bình luận trong bảng tính.
+ * Lịch tháng của kế hoạch (27/11/2026):
+ * - ô ngày ghi việc bằng chữ có màu (Học B3 · 40%, Ôn B2 · trễ, Tổng hợp B3), gồm cả ngày ôn đã chọn;
+ * - bấm ngày → khung "Chi tiết ngày" bên phải: sơ đồ đường đi Học → Quiz gốc → Ôn câu sai →
+ *   Kiểm tra lại → Bài tổng hợp của từng buổi (điểm bấm được) và một nút việc tiếp theo;
+ * - chuyển tháng không giới hạn ("‹ Tháng 10", "Tháng 12 ›", "Về tháng này").
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import { IconChevronLeft, IconChevronRight, IconLock, IconX } from "@/components/icons";
+import { IconChevronDown, IconLock } from "@/components/icons";
+import { lessonPath, type LessonStatus, type PathNode } from "@/lib/lesson-status";
+import { scoreLevel } from "@/lib/score-rules";
 import {
   buildMonth,
   monthKey,
-  monthsBetween,
+  shiftMonth,
   type CalendarDay,
   type CalendarEntry,
+  type CalendarPillTone,
   type CalendarResult,
 } from "@/lib/study-calendar";
 
 const WEEKDAYS = [tx("Thứ 2"), tx("Thứ 3"), tx("Thứ 4"), tx("Thứ 5"), tx("Thứ 6"), tx("Thứ 7"), "CN"];
 const WEEKDAY_LONG = [tx("Thứ Hai"), tx("Thứ Ba"), tx("Thứ Tư"), tx("Thứ Năm"), tx("Thứ Sáu"), tx("Thứ Bảy"), tx("Chủ Nhật")];
 
-const ACTION = {
-  learn: { label: tx("Vào học"), className: "sp-btn-primary" },
-  review: {
-    label: tx("Vào ôn"),
-    className:
-      "border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] text-white shadow-[3px_3px_0_var(--sp-purple-deep)] hover:-translate-x-px hover:-translate-y-px hover:bg-[var(--sp-pink-dark)]",
-  },
-  revisit: { label: tx("Xem lại"), className: "sp-btn-secondary" },
-} as const;
-
-const BAR = {
+/* Màu từng dòng việc trong ô ngày (viền trái + nền) */
+const PILL: Record<CalendarPillTone, string> = {
+  learn: "border-[var(--sp-peri)] bg-[var(--sp-lav)] text-[var(--sp-peri-dark)]",
+  learn_ok: "border-emerald-500 bg-emerald-50 text-emerald-700",
+  learn_warn: "border-[var(--sp-amber-dark)] bg-[var(--sp-amber-bg)] text-[var(--sp-amber-dark)]",
+  learn_todo: "border-[var(--sp-muted)] bg-[var(--sp-surface-2)] text-[var(--sp-muted)]",
+  review: "border-[var(--sp-pink)] bg-[var(--sp-pink-bg)] text-[var(--sp-pink-dark)]",
+  review_late: "border-[var(--sp-red)] bg-[var(--sp-red-bg)] text-[var(--sp-red-dark)]",
+  review_done: "border-emerald-500 bg-emerald-50 text-emerald-700",
+  final: "border-[var(--sp-red-dark)] bg-[var(--sp-red)] text-white",
+  attention: "border-[var(--sp-yellow)] bg-[var(--sp-amber-bg)] text-[var(--sp-amber-dark)]",
+  exam: "border-[var(--sp-purple-deep)] bg-white text-[var(--sp-purple-deep)]",
+};
+const DOT: Record<CalendarPillTone, string> = {
   learn: "bg-[var(--sp-peri)]",
+  learn_ok: "bg-emerald-500",
+  learn_warn: "bg-[var(--sp-amber-dark)]",
+  learn_todo: "bg-[var(--sp-muted)]",
   review: "bg-[var(--sp-pink)]",
+  review_late: "bg-[var(--sp-red)]",
+  review_done: "bg-emerald-500",
+  final: "bg-[var(--sp-red-dark)]",
+  attention: "bg-[var(--sp-yellow)]",
   exam: "bg-[var(--sp-purple-deep)]",
 };
+const LEGEND: { tone: CalendarPillTone; label: string }[] = [
+  { tone: "learn_ok", label: tx("Học · đạt") },
+  { tone: "learn_warn", label: tx("Học · cần ôn") },
+  { tone: "learn_todo", label: tx("Học · chưa xong") },
+  { tone: "review", label: tx("Ôn") },
+  { tone: "review_late", label: tx("Ôn · trễ") },
+  { tone: "final", label: tx("Chờ bài tổng hợp") },
+  { tone: "attention", label: tx("Xong · cần chú ý") },
+];
 
-/* Màu dấu X theo kết quả ngày (L5) */
+/* Dấu X góc ô: ngày đã nộp mọi quiz gốc, màu theo kết quả (L5) */
 const STAMP: Record<CalendarResult, { bg: string; stroke: string; label: string }> = {
   passed: { bg: "#22c55e", stroke: "#065f46", label: tx("Đã xong · Đạt") },
   pending_review: { bg: "var(--sp-pink)", stroke: "var(--sp-purple-deep)", label: tx("Đã xong · còn buổi ôn") },
@@ -45,17 +70,15 @@ const STAMP: Record<CalendarResult, { bg: string; stroke: string; label: string 
   final_required: { bg: "var(--sp-red)", stroke: "var(--sp-purple-deep)", label: tx("Cần làm bài tổng hợp") },
 };
 
-function DoneStamp({ small = false, result = null }: { small?: boolean; result?: CalendarResult | null }) {
+function DoneStamp({ result }: { result: CalendarResult | null }) {
   const tone = result ? STAMP[result] : null;
   return (
     <span
       title={tone?.label || tx("Đã xong")}
-      className={`grid shrink-0 -rotate-12 place-items-center rounded-full border-2 border-[var(--sp-purple)] shadow-[2px_2px_0_var(--sp-purple-deep)] ${
-        small ? "h-6 w-6" : "h-[34px] w-[34px]"
-      }`}
+      className="grid h-5 w-5 shrink-0 -rotate-12 place-items-center rounded-full border-2 border-[var(--sp-purple)]"
       style={{ background: tone?.bg || "var(--sp-yellow)" }}
     >
-      <svg viewBox="0 0 16 16" className={small ? "h-3 w-3" : "h-4 w-4"} aria-hidden>
+      <svg viewBox="0 0 16 16" className="h-2.5 w-2.5" aria-hidden>
         <path d="M3 3l10 10M13 3L3 13" stroke={tone?.stroke || "var(--sp-purple)"} strokeWidth="3" strokeLinecap="round" />
       </svg>
       <span className="sr-only">{tone?.label || tx("Đã xong")}</span>
@@ -63,27 +86,7 @@ function DoneStamp({ small = false, result = null }: { small?: boolean; result?:
   );
 }
 
-/* Chú giải màu dưới lịch: mỗi ý một dòng ngang hàng */
-function CalendarLegend() {
-  const items: CalendarResult[] = ["passed", "pending_review", "needs_attention", "final_required"];
-  return (
-    <ul className="mt-4 grid grid-cols-1 gap-2 text-[12.5px] font-semibold text-[var(--sp-text-2)] sm:grid-cols-2 lg:grid-cols-4">
-      {items.map((item) => (
-        <li key={item} className="flex items-center gap-2">
-          <DoneStamp small result={item} />
-          <span>{STAMP[item].label}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function cornerColor(day: CalendarDay) {
-  if (day.isExam) return "var(--sp-purple-deep)";
-  if (day.hasLate) return "var(--sp-red)";
-  if (day.entries.some((entry) => entry.kind === "review")) return "var(--sp-pink)";
-  return "var(--sp-peri)";
-}
+const shortDate = (dateKey: string) => `${dateKey.slice(8, 10)}/${dateKey.slice(5, 7)}`;
 
 export default function StudyCalendar({
   entries,
@@ -96,147 +99,101 @@ export default function StudyCalendar({
   firstKey: string;
   lastKey: string;
 }) {
-  const months = useMemo(() => monthsBetween(firstKey, lastKey), [firstKey, lastKey]);
-  const [monthIndex, setMonthIndex] = useState(() =>
-    Math.max(0, months.indexOf(monthKey(todayKey)))
-  );
-  const month = months[Math.min(monthIndex, months.length - 1)] || monthKey(todayKey);
+  // Mở ở tháng hiện tại nếu hôm nay nằm trong kế hoạch, không thì tháng của buổi đầu
+  const homeMonth = monthKey(todayKey >= firstKey && todayKey <= lastKey ? todayKey : firstKey);
+  const [month, setMonth] = useState(homeMonth);
+  const [selected, setSelected] = useState(todayKey >= firstKey && todayKey <= lastKey ? todayKey : firstKey);
   const weeks = useMemo(() => buildMonth(month, entries, todayKey), [month, entries, todayKey]);
-  const [openKey, setOpenKey] = useState<string | null>(null);
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const learnDays = new Set(entries.filter((e) => e.kind === "learn").map((e) => e.dateKey)).size;
   const reviewCount = entries.filter((e) => e.kind === "review").length;
   const exam = entries.find((e) => e.kind === "exam");
   const [year, monthNumber] = month.split("-").map(Number);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpenKey(null);
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
-
-  const open = (key: string) => {
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    setOpenKey(key);
-  };
-  const closeSoon = () => {
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => setOpenKey(null), 180);
-  };
+  const prevMonth = Number(shiftMonth(month, -1).slice(5));
+  const nextMonth = Number(shiftMonth(month, 1).slice(5));
+  const hasWork = weeks.flat().some((day) => day && day.entries.length > 0);
+  const selectedEntries = entries.filter((entry) => entry.dateKey === selected);
 
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="sp-accent text-[17px] text-[var(--sp-pink)]">
-            {tx("{0} ngày học · {1} buổi ôn{2}", [learnDays, reviewCount, exam ? ` · thi ${exam.dateKey.slice(8, 10)}/${exam.dateKey.slice(5, 7)}` : ""])}
+            {tx("{0} ngày học · {1} buổi ôn{2}", [learnDays, reviewCount, exam ? ` · thi ${shortDate(exam.dateKey)}` : ""])}
           </p>
-          <h3 className="text-[28px] font-extrabold text-[var(--sp-ink)]">
-            {tx("Tháng {0}, {1}", [monthNumber, year])}
-          </h3>
+          <h3 className="text-[28px] font-extrabold text-[var(--sp-ink)]">{tx("Tháng {0}, {1}", [monthNumber, year])}</h3>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            aria-label={tx("Tháng trước")}
-            disabled={monthIndex <= 0}
-            onClick={() => setMonthIndex((value) => value - 1)}
-            className="sp-btn sp-btn-secondary h-10 w-10 p-0"
-          >
-            <IconChevronLeft size={18} />
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => setMonth(shiftMonth(month, -1))} className="sp-btn sp-btn-secondary h-10 px-4 text-sm">
+            ‹ {tx("Tháng {0}", [prevMonth])}
           </button>
-          <button
-            type="button"
-            onClick={() => setMonthIndex(Math.max(0, months.indexOf(monthKey(todayKey))))}
-            className="sp-btn sp-btn-secondary h-10 px-4 text-sm"
-          >
-
-            {tx("Hôm nay")}
-          </button>
-          <button
-            type="button"
-            aria-label={tx("Tháng sau")}
-            disabled={monthIndex >= months.length - 1}
-            onClick={() => setMonthIndex((value) => value + 1)}
-            className="sp-btn sp-btn-secondary h-10 w-10 p-0"
-          >
-            <IconChevronRight size={18} />
+          {month !== homeMonth && (
+            <button type="button" onClick={() => setMonth(homeMonth)} className="sp-btn sp-btn-secondary h-10 px-4 text-sm">
+              {tx("Về tháng này")}
+            </button>
+          )}
+          <button type="button" onClick={() => setMonth(shiftMonth(month, 1))} className="sp-btn sp-btn-primary h-10 px-4 text-sm">
+            {tx("Tháng {0}", [nextMonth])} ›
           </button>
         </div>
       </div>
 
-      <ul className="mb-5 flex flex-wrap gap-2 text-[12.5px] font-bold">
-        <li className="sp-chip bg-[var(--sp-lav)] text-[var(--sp-peri-dark)]">{tx("● Học mới")}</li>
-        <li className="sp-chip bg-[var(--sp-pink-bg)] text-[var(--sp-pink-dark)]">{tx("● Ôn lại")}</li>
-        <li className="sp-chip bg-[var(--sp-red-bg)] text-[var(--sp-red-dark)]">{tx("● Trễ lịch ôn")}</li>
-        <li className="sp-chip bg-[var(--sp-yellow)] text-[var(--sp-purple-deep)]">{tx("⚑ Ngày thi")}</li>
-        <li className="sp-chip border-2 border-[var(--sp-purple)] bg-white text-[var(--sp-purple)]">{tx("✕ Đã xong")}</li>
-        <li className="sp-chip bg-[var(--sp-red)] text-white">{tx("Hôm nay")}</li>
+      <ul className="mb-4 flex flex-wrap gap-2 text-[12px] font-bold">
+        {LEGEND.map((item) => (
+          <li key={item.tone} className={`rounded-lg border-l-4 px-2 py-0.5 ${PILL[item.tone]}`}>
+            {item.label}
+          </li>
+        ))}
       </ul>
 
-      <div className="grid grid-cols-7 gap-1.5 sm:gap-2.5" role="grid" aria-label={tx("Lịch tháng {0}", [monthNumber])}>
-        {WEEKDAYS.map((label, index) => (
-          <div
-            key={label}
-            className={`pb-0.5 text-center text-[11px] font-extrabold uppercase tracking-[0.08em] sm:text-xs ${
-              index > 4 ? "text-[var(--sp-pink)]" : "text-[var(--sp-muted)]"
-            }`}
-          >
-            {label}
+      <div className="grid grid-cols-1 items-start gap-5 2xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div>
+          <div className="grid grid-cols-7 gap-1.5 sm:gap-2" role="grid" aria-label={tx("Lịch tháng {0}", [monthNumber])}>
+            {WEEKDAYS.map((label, index) => (
+              <div
+                key={label}
+                className={`pb-0.5 text-center text-[11px] font-extrabold uppercase tracking-[0.08em] sm:text-xs ${
+                  index > 4 ? "text-[var(--sp-pink)]" : "text-[var(--sp-muted)]"
+                }`}
+              >
+                {label}
+              </div>
+            ))}
+            {weeks.flat().map((day, index) =>
+              day ? (
+                <DayCell key={day.dateKey} day={day} selected={selected === day.dateKey} onSelect={() => setSelected(day.dateKey)} />
+              ) : (
+                <div
+                  key={`empty-${index}`}
+                  aria-hidden
+                  className="min-h-[56px] rounded-xl border-2 border-dashed border-[var(--sp-line)] sm:min-h-[104px] sm:rounded-[16px]"
+                />
+              )
+            )}
           </div>
-        ))}
+          {!hasWork && (
+            <p className="mt-3 text-center text-sm text-[var(--sp-muted)]">
+              {month > monthKey(lastKey)
+                ? tx("Sau ngày thi: tháng này không có lịch học hay buổi ôn.")
+                : month < monthKey(firstKey)
+                  ? tx("Trước khi bắt đầu kế hoạch: tháng này chưa có lịch.")
+                  : tx("Tháng này không có lịch học hay buổi ôn.")}
+            </p>
+          )}
+        </div>
 
-        {weeks.flat().map((day, index) =>
-          day ? (
-            <DayCell
-              key={day.dateKey}
-              day={day}
-              isOpen={openKey === day.dateKey}
-              onOpen={() => open(day.dateKey)}
-              onLeave={closeSoon}
-              onClose={() => setOpenKey(null)}
-            />
-          ) : (
-            <div
-              key={`empty-${index}`}
-              aria-hidden
-              className="min-h-[60px] rounded-xl border-2 border-dashed border-[var(--sp-line)] sm:min-h-[112px] sm:rounded-[18px]"
-            />
-          )
-        )}
+        <DayDetail dateKey={selected} entries={selectedEntries} todayKey={todayKey} />
       </div>
-      <CalendarLegend />
     </div>
   );
 }
 
-function DayCell({
-  day,
-  isOpen,
-  onOpen,
-  onLeave,
-  onClose,
-}: {
-  day: CalendarDay;
-  isOpen: boolean;
-  onOpen: () => void;
-  onLeave: () => void;
-  onClose: () => void;
-}) {
+function DayCell({ day, selected, onSelect }: { day: CalendarDay; selected: boolean; onSelect: () => void }) {
   const has = day.entries.length > 0;
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const [flip, setFlip] = useState(day.column >= 4);
-  useLayoutEffect(() => {
-    if (!isOpen || !wrapRef.current) return;
-    const rect = wrapRef.current.getBoundingClientRect();
-    setFlip(rect.right + 14 + 380 > window.innerWidth - 8);
-  }, [isOpen]);
-  const learn = day.entries.filter((entry) => entry.kind === "learn").length;
-  const review = day.entries.filter((entry) => entry.kind === "review").length;
-
+  const pills = day.entries.filter((entry) => entry.pill);
+  const shown = pills.slice(0, 3);
   const tone = day.isToday
-    ? "border-[var(--sp-red)] bg-[var(--sp-red-bg)] shadow-[4px_4px_0_var(--sp-red-line)]"
+    ? "border-[var(--sp-red)] bg-[var(--sp-red-bg)]"
     : day.isExam
       ? "border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)]"
       : day.isPast && !has
@@ -244,213 +201,207 @@ function DayCell({
         : "border-[var(--sp-line)] bg-white";
 
   return (
-    <div
-      ref={wrapRef}
-      className={`relative ${isOpen ? "z-30" : "z-0"}`}
-      onMouseEnter={has ? onOpen : undefined}
-      onMouseLeave={has ? onLeave : undefined}
+    <button
+      type="button"
+      disabled={!has}
+      aria-pressed={selected}
+      aria-label={`${WEEKDAY_LONG[day.column]} ${day.day}${has ? tx(", xem chi tiết") : ""}`}
+      onClick={onSelect}
+      className={`relative flex min-h-[56px] min-w-0 flex-col gap-1 rounded-xl border-2 p-1.5 text-left transition sm:min-h-[104px] sm:rounded-[16px] sm:p-2 ${tone} ${
+        has ? "cursor-pointer hover:border-[var(--sp-purple)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sp-peri)]" : "cursor-default"
+      } ${selected ? "!border-[var(--sp-purple)] shadow-[4px_4px_0_var(--sp-purple-deep)]" : ""}`}
     >
-      <div
-        role={has ? "button" : undefined}
-        tabIndex={has ? 0 : undefined}
-        aria-expanded={has ? isOpen : undefined}
-        aria-label={`${WEEKDAY_LONG[day.column]} ${day.day}${has ? tx(", xem chi tiết") : ""}`}
-        onClick={has ? onOpen : undefined}
-        onFocus={has ? onOpen : undefined}
-        onKeyDown={(event) => {
-          if (has && (event.key === "Enter" || event.key === " ")) {
-            event.preventDefault();
-            onOpen();
-          }
-        }}
-        className={`relative flex min-h-[60px] flex-col gap-1 overflow-hidden rounded-xl border-2 p-1.5 transition sm:min-h-[112px] sm:rounded-[18px] sm:p-2.5 ${tone} ${
-          has
-            ? `cursor-pointer outline-none hover:-translate-x-0.5 hover:-translate-y-0.5 hover:border-[var(--sp-purple)] hover:shadow-[5px_5px_0_var(--sp-purple-deep)] focus-visible:border-[var(--sp-purple)] focus-visible:shadow-[5px_5px_0_var(--sp-purple-deep)] ${
-                isOpen ? "-translate-x-0.5 -translate-y-0.5 border-[var(--sp-purple)] shadow-[5px_5px_0_var(--sp-purple-deep)]" : ""
-              }`
-            : ""
-        }`}
-      >
-        {has && (
-          <span
-            aria-hidden
-            className="absolute right-0 top-0 h-0 w-0 border-l-[14px] border-t-[14px] border-l-transparent sm:border-l-[16px] sm:border-t-[16px]"
-            style={{ borderTopColor: cornerColor(day) }}
-          />
-        )}
-        <div className="flex items-center justify-between gap-1 pr-3">
-          <span
-            className={`font-[family-name:var(--font-sp-display)] text-[17px] leading-none sm:text-2xl ${
-              day.isToday
-                ? "text-[var(--sp-red-dark)]"
-                : day.isPast && !has
-                  ? "text-[var(--sp-soft)]"
-                  : "text-[var(--sp-purple)]"
-            }`}
-          >
-            {day.day}
+      <span className="flex items-center justify-between gap-1">
+        <span
+          className={`font-[family-name:var(--font-sp-display)] text-[17px] leading-none sm:text-[22px] ${
+            day.isToday ? "text-[var(--sp-red-dark)]" : day.isPast && !has ? "text-[var(--sp-soft)]" : "text-[var(--sp-purple)]"
+          }`}
+        >
+          {day.day}
+        </span>
+        {day.isToday ? (
+          <span className="hidden whitespace-nowrap rounded-full bg-[var(--sp-red)] px-1.5 py-0.5 text-[10px] font-extrabold text-white lg:inline">
+            {tx("Hôm nay")}
           </span>
-          {day.isToday && (
-            <span className="hidden whitespace-nowrap rounded-full bg-[var(--sp-red)] px-2 py-0.5 text-[10.5px] font-extrabold text-white lg:inline">
-
-              {tx("Hôm nay")}
-            </span>
-          )}
-        </div>
-
-        <div className="flex flex-wrap gap-1 sm:flex-col">
-          {learn > 0 && (
-            <Tag className="bg-[var(--sp-lav)] text-[var(--sp-peri-dark)]" dot="bg-[var(--sp-peri)]">
-              {tx("{0} bài học", [learn])}</Tag>
-          )}
-          {review > 0 && (
-            <Tag
-              className={day.hasLate ? "bg-[var(--sp-red-bg)] text-[var(--sp-red-dark)]" : "bg-[var(--sp-pink-bg)] text-[var(--sp-pink-dark)]"}
-              dot={day.hasLate ? "bg-[var(--sp-red)]" : "bg-[var(--sp-pink)]"}
-            >
-              {review}  {tx("buổi ôn")}{day.hasLate ? tx(" · trễ") : ""}
-            </Tag>
-          )}
-          {day.finalRequired && (
-            <Tag className="bg-[var(--sp-red)] text-white" dot="bg-white">
-              {tx("Bài tổng hợp")}
-            </Tag>
-          )}
-          {day.missed && (
-            <Tag className="bg-[var(--sp-amber-bg)] text-[var(--sp-amber-dark)]" dot="bg-[var(--sp-amber-dark)]">
-
-              {tx("Chưa học")}
-            </Tag>
-          )}
-          {day.isExam && (
-            <Tag className="bg-white text-[var(--sp-purple-deep)]" dot="bg-[var(--sp-purple-deep)]">
-
-              {tx("⚑ Ngày thi")}
-            </Tag>
-          )}
-        </div>
-
-        {day.done && (
-          <span className="absolute bottom-1 right-1 sm:bottom-2 sm:right-2">
-            <span className="sm:hidden"><DoneStamp small result={day.result} /></span>
-            <span className="hidden sm:inline"><DoneStamp result={day.result} /></span>
-          </span>
-        )}
-      </div>
-
-      {isOpen && <DayPopover day={day} flip={flip} onClose={onClose} />}
-    </div>
-  );
-}
-
-function Tag({ children, className, dot }: { children: React.ReactNode; className: string; dot: string }) {
-  return (
-    <>
-      {/* Điện thoại: chỉ hiện chấm màu cho gọn */}
-      <span aria-hidden className={`h-2 w-2 rounded-full sm:hidden ${dot}`} />
-      <span className={`hidden max-w-full items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-[11.5px] font-bold sm:flex ${className}`}>
-        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
-        <span className="truncate whitespace-nowrap">{children}</span>
+        ) : day.done ? (
+          <DoneStamp result={day.result} />
+        ) : null}
       </span>
-    </>
-  );
-}
-
-function DayPopover({ day, flip, onClose }: { day: CalendarDay; flip: boolean; onClose: () => void }) {
-  const title = day.isExam
-    ? tx("Ngày thi")
-    : day.done
-      ? tx("Đã hoàn thành")
-      : day.isPast
-        ? tx("Chưa hoàn thành")
-        : tx("Lịch trong ngày");
-
-  return (
-    <div
-      role="dialog"
-      aria-label={tx("Chi tiết {0} {1}", [WEEKDAY_LONG[day.column], day.day])}
-      className={`sp-task-expand max-sm:fixed max-sm:inset-x-3 max-sm:bottom-3 max-sm:z-50 sm:absolute sm:top-[-8px] sm:w-[380px] ${
-        flip ? "sm:right-[calc(100%+14px)]" : "sm:left-[calc(100%+14px)]"
-      } rounded-[20px] border-2 border-[var(--sp-purple)] bg-white p-4 shadow-[6px_6px_0_var(--sp-purple-deep)]`}
-    >
-      <span
-        aria-hidden
-        className={`absolute top-[22px] hidden h-3.5 w-3.5 rotate-45 border-2 border-[var(--sp-purple)] bg-white sm:block ${
-          flip ? "-right-[9px] border-b-0 border-l-0" : "-left-[9px] border-r-0 border-t-0"
-        }`}
-      />
-      <div className="mb-2 flex items-start justify-between gap-3">
-        <div>
-          <p className={`sp-accent ${day.isToday ? "text-[var(--sp-red)]" : "text-[var(--sp-pink)]"}`}>
-            {day.isToday ? tx("Hôm nay · ") : ""}
-            {WEEKDAY_LONG[day.column]}, {day.dateKey.slice(8, 10)}/{day.dateKey.slice(5, 7)}
-          </p>
-          <p className="text-lg font-extrabold text-[var(--sp-ink)]">{title}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          {day.done && (
-            <span className="sp-chip border-2 border-[var(--sp-purple)] bg-white text-[var(--sp-purple)]">{tx("✕ Đã xong")}</span>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={tx("Đóng")}
-            className="rounded-lg p-1 text-[var(--sp-muted)] hover:bg-[var(--sp-surface-2)] sm:hidden"
-          >
-            <IconX size={18} />
-          </button>
-        </div>
-      </div>
-
-      <ul className="max-h-[60vh] overflow-y-auto">
-        {day.entries.map((entry) => (
-          <EntryRow key={entry.key} entry={entry} />
+      {/* Điện thoại: chấm màu; màn rộng: mỗi việc một dòng chữ */}
+      <span className="flex flex-wrap gap-1 sm:hidden">
+        {pills.map((entry) => (
+          <span key={entry.key} className={`h-2 w-2 rounded-full ${DOT[entry.pill!.tone]}`} />
         ))}
-      </ul>
-    </div>
-  );
-}
-
-function EntryRow({ entry }: { entry: CalendarEntry }) {
-  const action = entry.action ? ACTION[entry.action.kind] : null;
-  return (
-    <li className="grid grid-cols-[4px_minmax(0,1fr)_92px] items-center gap-3 border-t-2 border-dashed border-[var(--sp-line)] py-2.5">
-      <span className={`self-stretch rounded ${entry.late ? "bg-[var(--sp-red)]" : BAR[entry.kind]}`} />
-      <div className="min-w-0">
-        <p className="text-[13.5px] font-bold leading-snug text-[var(--sp-ink)]">
-          {entry.kind === "review" ? tx("Ôn lại: ") : ""}
-          {entry.title}
-        </p>
-        {entry.lines.map((line, index) => (
-          <p
-            key={index}
-            className={`text-xs leading-relaxed ${
-              line.tone === "weak"
-                ? "font-bold text-[var(--sp-red-dark)]"
-                : line.tone === "mid"
-                  ? "font-bold text-[var(--sp-amber-dark)]"
-                  : "text-[var(--sp-muted)]"
-            }`}
+      </span>
+      <span className="hidden min-w-0 flex-col gap-[3px] sm:flex">
+        {shown.map((entry) => (
+          <span
+            key={entry.key}
+            className={`block truncate rounded-md border-l-4 px-1.5 py-[1px] text-[11px] font-bold ${PILL[entry.pill!.tone]}`}
+            title={`${entry.pill!.text} · ${entry.title}`}
           >
-            {line.text}
-          </p>
-        ))}
-      </div>
-      {entry.action && action ? (
-        entry.action.locked ? (
-          <span className="sp-btn sp-btn-secondary w-[92px] cursor-not-allowed px-0 py-2 text-[12.5px] text-[var(--sp-soft)]" title={entry.action.lockReason || tx("Nộp bài kiểm tra của các ngày trước để mở")}>
-            <IconLock size={13} />
-
-            {tx("Khóa")}
+            {entry.pill!.text}
           </span>
-        ) : (
-          <Link href={entry.action.href} className={`sp-btn ${action.className} w-[92px] px-0 py-2 text-[12.5px]`}>
-            {action.label}
-          </Link>
-        )
-      ) : (
-        <span />
+        ))}
+        {pills.length > shown.length && (
+          <span className="text-[11px] font-bold text-[var(--sp-muted)]">{tx("+{0} việc", [pills.length - shown.length])}</span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+const NODE_TONE: Record<PathNode["state"], string> = {
+  ok: "border-[var(--sp-peri)] bg-[var(--sp-peri)] text-white",
+  mid: "border-[var(--sp-amber-dark)] bg-[var(--sp-amber-bg)] text-[var(--sp-amber-dark)]",
+  bad: "border-[var(--sp-red)] bg-[var(--sp-red-bg)] text-[var(--sp-red-dark)]",
+  now: "border-[var(--sp-pink)] bg-[var(--sp-pink)] text-white shadow-[0_0_0_4px_var(--sp-pink-bg)]",
+  todo: "border-dashed border-[var(--sp-lav-line)] bg-white text-[var(--sp-soft)]",
+  skip: "border-dashed border-[var(--sp-line)] bg-[var(--sp-surface-2)] text-[var(--sp-soft)]",
+};
+const NODE_ICON: Record<PathNode["state"], string> = { ok: "✓", mid: "!", bad: "!", now: "●", todo: "", skip: "–" };
+
+const scoreTone = (score: number) => {
+  const level = scoreLevel(score);
+  return level === "pass"
+    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+    : level === "mid"
+      ? "border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] text-[var(--sp-amber-dark)]"
+      : "border-[var(--sp-red-line)] bg-[var(--sp-red-bg)] text-[var(--sp-red-dark)]";
+};
+
+/* Khung chi tiết ngày: mỗi buổi một sơ đồ đường đi + một nút việc tiếp theo */
+function DayDetail({ dateKey, entries, todayKey }: { dateKey: string; entries: CalendarEntry[]; todayKey: string }) {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const weekday = WEEKDAY_LONG[(new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7];
+  const lessons = [...new Map(entries.filter((entry) => entry.lesson).map((entry) => [entry.lesson!.sessionId, entry])).values()].sort(
+    (a, b) => a.lesson!.order - b.lesson!.order
+  );
+  const exam = entries.find((entry) => entry.kind === "exam");
+
+  return (
+    <aside
+      aria-live="polite"
+      className="grid gap-4 rounded-[20px] border-2 border-[var(--sp-purple)] bg-white p-4 shadow-[5px_5px_0_var(--sp-purple-deep)] 2xl:sticky 2xl:top-4"
+    >
+      <div>
+        <p className={`sp-accent ${dateKey === todayKey ? "text-[var(--sp-red)]" : "text-[var(--sp-pink)]"}`}>
+          {dateKey === todayKey ? tx("Hôm nay · ") : ""}
+          {weekday}, {shortDate(dateKey)}
+        </p>
+        <p className="text-[13px] font-semibold text-[var(--sp-muted)]">
+          {entries.filter((entry) => entry.pill).map((entry) => entry.pill!.text).join(" · ") || tx("Không có việc")}
+        </p>
+      </div>
+
+      {exam && <p className="rounded-xl bg-[var(--sp-yellow)] px-3 py-2 text-sm font-bold text-[var(--sp-purple-deep)]">⚑ {exam.title}</p>}
+
+      {lessons.length === 0 && !exam && (
+        <p className="text-sm text-[var(--sp-muted)]">{tx("Bấm vào một ngày có lịch để xem đường đi của từng buổi.")}</p>
       )}
-    </li>
+
+      {lessons.map((entry) => (
+        <LessonPath key={entry.lesson!.sessionId} title={entry.title} lesson={entry.lesson!} todayKey={todayKey} fallbackHref={entry.action?.href} />
+      ))}
+    </aside>
+  );
+}
+
+function LessonPath({
+  title,
+  lesson,
+  todayKey,
+  fallbackHref,
+}: {
+  title: string;
+  lesson: LessonStatus;
+  todayKey: string;
+  fallbackHref?: string;
+}) {
+  const nodes = lessonPath(lesson, todayKey);
+  // Mặc định chỉ hiện bước hiện tại; bấm để xem đủ đường đi
+  const [open, setOpen] = useState(false);
+  const current = nodes.find((node) => node.here) || [...nodes].reverse().find((node) => node.state !== "skip") || nodes[0];
+  const shown = open ? nodes : [current];
+  const next = lesson.next;
+  const href = next.href || fallbackHref || null;
+  return (
+    <section className="grid gap-3 border-t-2 border-dashed border-[var(--sp-line)] pt-3 first-of-type:border-t-0 first-of-type:pt-0">
+      <div className="min-w-0">
+        <p className="font-[family-name:var(--font-sp-display)] text-lg leading-tight text-[var(--sp-purple)]">{tx("Buổi {0}", [lesson.order])}</p>
+        <p className="truncate text-[13px] font-semibold text-[var(--sp-ink)]" title={title}>
+          {title}
+        </p>
+      </div>
+      <ol id={`path-${lesson.sessionId}`} className="grid">
+        {shown.map((node, index) => (
+          <li key={node.key} className="relative grid grid-cols-[28px_minmax(0,1fr)] gap-2.5 pb-3 last:pb-0">
+            {index < shown.length - 1 && (
+              <span
+                aria-hidden
+                className={`absolute bottom-0 left-[13px] top-7 w-0.5 ${node.state === "ok" ? "bg-[var(--sp-peri)]" : "bg-[var(--sp-line)]"}`}
+              />
+            )}
+            <span className={`relative z-10 grid h-7 w-7 place-items-center rounded-full border-2 text-[12px] font-bold ${NODE_TONE[node.state]}`}>
+              {NODE_ICON[node.state] || nodes.indexOf(node) + 1}
+            </span>
+            <span className="grid min-w-0 gap-1 pt-0.5">
+              {node.here && (
+                <span className="w-fit rounded-full bg-[var(--sp-pink)] px-2 py-[1px] text-[10.5px] font-extrabold text-white">
+                  {tx("Bạn đang ở đây")}
+                </span>
+              )}
+              <span className={`text-[13.5px] font-bold ${node.state === "now" ? "text-[var(--sp-pink-dark)]" : "text-[var(--sp-ink)]"}`}>
+                {node.label}
+                <span className="font-medium text-[var(--sp-muted)]"> · {node.caption}</span>
+              </span>
+              {node.attempts && node.attempts.length > 0 && (
+                <span className="flex flex-wrap gap-1">
+                  {node.attempts.map((attempt) => (
+                    <Link
+                      key={attempt.attemptId}
+                      href={`/quiz-results/${attempt.attemptId}`}
+                      title={tx("Xem kết quả và câu sai")}
+                      className={`rounded-lg border-2 px-1.5 py-[1px] text-[11.5px] font-bold tabular-nums hover:underline ${scoreTone(attempt.score)}`}
+                    >
+                      {attempt.score}%
+                      {attempt.submittedAt ? ` · ${shortDate(attempt.submittedAt.slice(0, 10))}` : ""}
+                    </Link>
+                  ))}
+                </span>
+              )}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`path-${lesson.sessionId}`}
+        onClick={() => setOpen(!open)}
+        className="flex w-fit items-center gap-1 text-[12.5px] font-bold text-[var(--sp-peri-dark)] hover:underline"
+      >
+        {open ? tx("Thu gọn") : tx("Xem cả đường đi · bước {0}/{1}", [nodes.indexOf(current) + 1, nodes.length])}
+        <IconChevronDown size={14} className={open ? "rotate-180" : ""} />
+      </button>
+      {next.locked ? (
+        <span
+          title={next.lockReason || undefined}
+          className="flex h-10 items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[var(--sp-lav-line)] text-[13px] font-bold text-[var(--sp-muted)]"
+        >
+          <IconLock size={14} />
+          {tx("Mở sau bài tổng hợp")}
+        </span>
+      ) : href ? (
+        <Link
+          href={href}
+          className={`sp-btn h-10 justify-center text-[13.5px] ${next.kind === "revisit" ? "sp-btn-secondary" : "sp-btn-primary"} ${
+            next.kind === "final" ? "!bg-[var(--sp-pink)]" : ""
+          }`}
+        >
+          {next.label}
+        </Link>
+      ) : null}
+    </section>
   );
 }

@@ -108,24 +108,20 @@ function NotificationPanel({
 }) {
   const { user } = useAuth();
   const accountEmail = user?.email || "";
-  const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<Notice>(null);
 
-  const run = async (key: string, action: () => Promise<void>) => {
-    setBusy(key);
+  const run = async (action: () => Promise<void>) => {
     setNotice(null);
     try {
       await action();
     } catch (error) {
       setNotice({ tone: "error", text: error instanceof Error ? error.message : tx("Có lỗi xảy ra.") });
-    } finally {
-      setBusy("");
     }
   };
 
   // Thư luôn gửi tới Gmail của tài khoản đang đăng nhập (đã xác thực lúc đăng ký)
   const update = (changes: Partial<Settings>) =>
-    run("save", async () => {
+    run(async () => {
       const result = await request<{ data: Settings }>("/settings", {
         method: "PUT",
         body: JSON.stringify({ ...changes, email: accountEmail || undefined }),
@@ -143,18 +139,6 @@ function NotificationPanel({
       .then((result) => onChange(result.data))
       .catch(() => undefined);
   }, [settings, accountEmail, onChange]);
-
-  const sendTest = (kind: "schedule" | "weak") =>
-    run(`test-${kind}`, async () => {
-      if (accountEmail) {
-        await request("/settings", { method: "PUT", body: JSON.stringify({ email: accountEmail }) });
-      }
-      const result = await request<{ message: string }>("/test", {
-        method: "POST",
-        body: JSON.stringify({ kind }),
-      });
-      setNotice({ tone: "ok", text: tx("{0} Kiểm tra cả mục Spam nếu chưa thấy.", [result.message]) });
-    });
 
   if (!settings) {
     return (
@@ -226,26 +210,6 @@ function NotificationPanel({
           </div>
         </div>
 
-        {settings.enabled && (
-          <div className="flex flex-wrap gap-2 pt-1">
-            <button
-              type="button"
-              disabled={busy !== ""}
-              onClick={() => sendTest("schedule")}
-              className="sp-btn sp-btn-secondary px-3 py-1.5 text-[13px] disabled:opacity-50"
-            >
-              {busy === "test-schedule" ? tx("Đang gửi...") : tx("Gửi thử: lịch học")}
-            </button>
-            <button
-              type="button"
-              disabled={busy !== ""}
-              onClick={() => sendTest("weak")}
-              className="sp-btn sp-btn-secondary px-3 py-1.5 text-[13px] disabled:opacity-50"
-            >
-              {busy === "test-weak" ? tx("Đang gửi...") : tx("Gửi thử: ôn phần còn yếu")}
-            </button>
-          </div>
-        )}
       </div>
 
       {notice && (

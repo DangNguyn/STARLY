@@ -1,7 +1,7 @@
 "use client";
 
 import { tx } from "@/lib/i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconCheck, IconLayers, IconTarget, IconX, Sparkle } from "@/components/icons";
 import { PilotMascot } from "@/components/loading-play";
 import { stripOutlineNumbers } from "@/lib/content-titles";
@@ -20,7 +20,92 @@ export type OutlineChapter = {
   start_page?: number | null;
   end_page?: number | null;
   suggested_focus: boolean;
+  /* môn nhiều file: chương thuộc file nào (thứ tự file = thứ tự học) */
+  file_index?: number;
+  file_name?: string;
+  /* tổng phút học ước tính của chương (cùng nguồn với lịch) */
+  estimated_minutes?: number;
 };
+
+/* Thời gian cần học so với thời gian đã chọn (P5, 28/11/2026) */
+export type CapacityCheck = {
+  needMinutes: number;
+  capacityMinutes: number;
+  studyDays: number;
+  hours: number;
+  /* số giờ mỗi ngày đủ để học hết (làm tròn lên) */
+  suggestedHours: number;
+};
+
+const MAX_DAILY_HOURS = 6;
+/* 100 → "1 giờ 40 phút", 120 → "2 giờ", 45 → "45 phút" (làm tròn 5 phút) */
+const hoursText = (minutes: number) => {
+  const rounded = Math.max(5, Math.round(minutes / 5) * 5);
+  const hours = Math.floor(rounded / 60);
+  const rest = rounded % 60;
+  if (!hours) return tx("{0} phút", [rest]);
+  return rest ? tx("{0} giờ {1} phút", [hours, rest]) : tx("{0} giờ", [hours]);
+};
+
+/* Cảnh báo thiếu thời gian: vẫn cho tạo, nhưng nói rõ thiếu bao nhiêu và gợi ý cách sửa */
+export function CapacityWarning({
+  check,
+  compact = false,
+  onRaiseHours,
+  onPickDays,
+  onFocusMode,
+}: {
+  check: CapacityCheck;
+  compact?: boolean;
+  onRaiseHours?: (hours: number) => void;
+  onPickDays?: () => void;
+  onFocusMode?: () => void;
+}) {
+  const missing = check.needMinutes - check.capacityMinutes;
+  const extraPerDay = Math.ceil(missing / Math.max(1, check.studyDays));
+  const canRaise = check.suggestedHours <= MAX_DAILY_HOURS && check.suggestedHours > check.hours;
+  return (
+    <div role="alert" className="rounded-2xl border-2 border-[#f2b45a] bg-[#fff6e6] px-4 py-3 text-[13.5px] text-[#7a4a00]">
+      <p className="font-extrabold">
+        {tx("Không đủ thời gian: cần khoảng {0}, bạn có {1} (thiếu {2}).", [
+          hoursText(check.needMinutes),
+          hoursText(check.capacityMinutes),
+          hoursText(missing),
+        ])}
+      </p>
+      {!compact && (
+        <>
+          <p className="mt-1 leading-relaxed">
+            {tx("Nếu vẫn tạo, mỗi ngày sẽ học thêm khoảng {0} so với {1} giờ bạn chọn (phần dư được chia đều, không dồn vào ngày cuối).", [
+              hoursText(extraPerDay),
+              check.hours,
+            ])}
+          </p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {canRaise && onRaiseHours && (
+              <button type="button" onClick={() => onRaiseHours(check.suggestedHours)} className="sp-btn sp-btn-secondary px-3 py-1.5 text-[12.5px]">
+                {tx("Tăng lên {0} giờ/ngày", [check.suggestedHours])}
+              </button>
+            )}
+            {onPickDays && (
+              <button type="button" onClick={onPickDays} className="sp-btn sp-btn-secondary px-3 py-1.5 text-[12.5px]">
+                {tx("Chọn thêm ngày học")}
+              </button>
+            )}
+            {onFocusMode && (
+              <button type="button" onClick={onFocusMode} className="sp-btn sp-btn-secondary px-3 py-1.5 text-[12.5px]">
+                {tx("Chia theo trọng tâm")}
+              </button>
+            )}
+          </div>
+          {!canRaise && check.suggestedHours > MAX_DAILY_HOURS && (
+            <p className="mt-2 text-[12.5px]">{tx("Dù học {0} giờ/ngày vẫn chưa đủ: nên chọn thêm ngày hoặc chia theo trọng tâm.", [MAX_DAILY_HOURS])}</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 export type OutlineState =
   | { status: "idle" }
@@ -38,9 +123,16 @@ export const REVIEW_SHARE = 4;
 /* ---------- Tiện ích ---------- */
 
 /** "Chương 2: Cung và cầu" → { code: "C2", title: "Cung và cầu" } */
-export function chapterLabel(name: string, index: number) {
-  const match = name.match(/^\s*(?:chương|chapter|unit|phần|part|bài)\s*([0-9]+|[IVXLC]+)\b/i);
-  const code = `C${match ? match[1] : index + 1}`;
+const CHAPTER_NUMBER = /^\s*(?:chương|chapter|unit|phần|part|bài)\s*([0-9]+|[IVXLC]+)\b/i;
+
+/* Tài liệu đã có chương đánh số thật thì chương không số hiện "•" (đánh theo vị trí sẽ trùng mã, vd. 2 chương "C3") */
+export function hasNumberedChapters(chapters: { name: string }[]) {
+  return chapters.some((chapter) => CHAPTER_NUMBER.test(chapter.name));
+}
+
+export function chapterLabel(name: string, index: number, numbered = false) {
+  const match = name.match(CHAPTER_NUMBER);
+  const code = match ? `C${match[1]}` : numbered ? "•" : `C${index + 1}`;
   const rest = match ? name.slice(match[0].length).replace(/^[\s:.\-–—]+/, "") : name;
   const title = stripOutlineNumbers(rest).trim() || stripOutlineNumbers(name).trim() || name;
   return { code, title };
@@ -99,6 +191,7 @@ export function CreatePlanHero({ steps, ready = false }: { steps: CreateStep[]; 
         <PilotMascot
           key={current}
           size={110}
+          pose="wave"
           interactive
           onPoke={() => setPoke({ text: HERO_POKE[pokeCount.current++ % HERO_POKE.length], at: Date.now() })}
         />
@@ -298,6 +391,7 @@ export function FocusChapterChips({
   onRetry: () => void;
   hasFile: boolean;
 }) {
+  const numbered = outline.status === "done" && hasNumberedChapters(outline.chapters);
   return (
     <div className="sp-task-expand rounded-2xl border border-[var(--sp-line)] bg-[var(--sp-surface-2)] p-4">
       <p className="flex flex-wrap items-center gap-x-2 text-sm font-bold text-[var(--sp-ink)]">
@@ -312,9 +406,18 @@ export function FocusChapterChips({
 
       {outline.status === "done" ? (
         <>
-          <div className="mt-3 flex flex-wrap gap-2">
+          {/* Môn nhiều file: chương nhóm theo từng file */}
+          {Array.from(new Set(outline.chapters.map((chapter) => chapter.file_index ?? 0))).map((fileIndex, _, fileIndexes) => (
+          <div key={fileIndex}>
+          {fileIndexes.length > 1 && (
+            <p className="mt-3 truncate text-[12px] font-bold text-[var(--sp-muted)]">
+              {tx("File {0} · {1}", [fileIndex + 1, outline.chapters.find((chapter) => (chapter.file_index ?? 0) === fileIndex)?.file_name || ""])}
+            </p>
+          )}
+          <div className="mt-2 flex flex-wrap gap-2">
             {outline.chapters.map((chapter, index) => {
-              const { code, title } = chapterLabel(chapter.name, index);
+              if ((chapter.file_index ?? 0) !== fileIndex) return null;
+              const { code, title } = chapterLabel(chapter.name, index, numbered);
               const active = focus.has(index);
               return (
                 <button
@@ -336,6 +439,8 @@ export function FocusChapterChips({
               );
             })}
           </div>
+          </div>
+          ))}
           {focus.size === 0 && (
             <p className="mt-2 text-xs font-semibold text-[var(--sp-pink-dark)]">{tx("Chọn ít nhất 1 chương trọng tâm.")}</p>
           )}
@@ -363,7 +468,9 @@ export function FocusChapterChips({
         </div>
       ) : (
         <p className="mt-2 text-[13px] text-[var(--sp-muted)]">
-          {hasFile ? tx("Đang chuẩn bị…") : tx("Tải tài liệu lên để AI nhận diện chương và gợi ý phần trọng tâm.")}
+          {hasFile
+            ? tx("Chọn chương trọng tâm ở bước \"Xem kế hoạch dự kiến\": AI đọc tài liệu khi bấm nút đó.")
+            : tx("Tải tài liệu lên, rồi bấm \"Xem kế hoạch dự kiến\" để AI nhận diện chương và gợi ý phần trọng tâm.")}
         </p>
       )}
     </div>
@@ -394,7 +501,18 @@ export function PlanPreviewDialog({
   dailyHours,
   outline,
   focus,
+  capacity,
+  onRaiseHours,
+  onPickDays,
+  onFocusMode,
+  focusPicker,
 }: {
+  /* Chế độ trọng tâm: ô chọn chương (chương chỉ có sau khi bấm xem kế hoạch) */
+  focusPicker?: ReactNode;
+  capacity?: CapacityCheck | null;
+  onRaiseHours?: (hours: number) => void;
+  onPickDays?: () => void;
+  onFocusMode?: () => void;
   open: boolean;
   onClose: () => void;
   onConfirm: () => void;
@@ -429,6 +547,7 @@ export function PlanPreviewDialog({
   if (!open) return null;
 
   const chapters = outline.status === "done" ? outline.chapters : [];
+  const numbered = hasNumberedChapters(chapters);
   const effectiveFocus = mode === "focus" ? focus : new Set<number>();
   const isFocus = mode === "focus" && focus.size > 0 && focus.size < chapters.length;
   const { shares, review } = chapterShares(chapters, mode, effectiveFocus, reviewDayCount > 0);
@@ -462,7 +581,7 @@ export function PlanPreviewDialog({
         className="sp-dialog-pop max-h-[92vh] w-full max-w-[760px] overflow-y-auto rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white p-5 shadow-[6px_6px_0_var(--sp-pink)] sm:px-7 sm:py-6"
       >
         <div className="grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-3.5 sm:grid-cols-[76px_minmax(0,1fr)_auto]">
-          <PilotMascot size={76} />
+          <PilotMascot size={76} pose="read" />
           <div className="min-w-0">
             <p className="sp-accent text-[16px] text-[var(--sp-pink)]">{tx("Pilot đã xếp thử cho bạn")}</p>
             <h3 id="plan-preview-title" className="truncate text-[21px] font-extrabold text-[var(--sp-ink)]">
@@ -492,6 +611,14 @@ export function PlanPreviewDialog({
           ))}
         </div>
 
+        {capacity && (
+          <div className="mt-4">
+            <CapacityWarning check={capacity} onRaiseHours={onRaiseHours} onPickDays={onPickDays} onFocusMode={mode === "focus" ? undefined : onFocusMode} />
+          </div>
+        )}
+
+        {mode === "focus" && focusPicker && <div className="mt-4">{focusPicker}</div>}
+
         <div className="mt-5">
           <p className="text-[14.5px] font-bold text-[var(--sp-ink)]">
 
@@ -507,7 +634,7 @@ export function PlanPreviewDialog({
           ) : (
             <ul className="mt-2 space-y-2">
               {chapters.map((chapter, index) => {
-                const { code, title } = chapterLabel(chapter.name, index);
+                const { code, title } = chapterLabel(chapter.name, index, numbered);
                 const focused = isFocus && focus.has(index);
                 const share = shares[index] || 0;
                 return (
@@ -572,13 +699,12 @@ export function PlanPreviewDialog({
           </button>
           <button
             type="button"
-            disabled={submitting}
+            disabled={submitting || outline.status === "loading" || (mode === "focus" && chapters.length > 0 && focus.size === 0)}
             onClick={onConfirm}
             className="sp-btn sp-btn-primary h-[46px] text-sm !bg-[var(--sp-pink)] disabled:opacity-60"
           >
             <Sparkle size={15} />
-
-            {tx("Tạo kế hoạch theo dự kiến")}
+            {outline.status === "loading" ? tx("AI đang đọc tài liệu…") : capacity ? tx("Vẫn tạo kế hoạch") : tx("Tạo kế hoạch theo dự kiến")}
           </button>
         </div>
       </div>

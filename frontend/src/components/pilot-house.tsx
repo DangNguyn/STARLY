@@ -100,7 +100,9 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
   const [slot, setSlot] = useState<WearSlot>("hat");
   const [night, setNight] = useState(false);
   const [bubble, setBubble] = useState<{ text: string; at: number } | null>(null);
-  const [hop, setHop] = useState(0);
+  /* Pilot mừng rỡ một lúc sau mỗi lần đổi đồ */
+  const [cheer, setCheer] = useState(false);
+  const cheerTimer = useRef<number | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
   const bubbleTimer = useRef<number | undefined>(undefined);
@@ -113,9 +115,14 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
     window.clearTimeout(bubbleTimer.current);
     bubbleTimer.current = window.setTimeout(() => setBubble(null), 2000);
   }
+  function bump() {
+    setCheer(true);
+    window.clearTimeout(cheerTimer.current);
+    cheerTimer.current = window.setTimeout(() => setCheer(false), 1300);
+  }
   function wear(next: PilotOutfit, line: string) {
     setTrying(next);
-    setHop((n) => n + 1);
+    bump();
     say(line);
   }
 
@@ -153,7 +160,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
     setSaving(true);
     try {
       await savePilotOutfit(trying);
-      setHop((n) => n + 1);
+      bump();
       say(tx("Đã lưu! Mình mặc thế này nha ✦"));
     } catch {
       say(tx("Chưa lưu được, thử lại nha…"));
@@ -207,11 +214,11 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
             className="sp-house-stage"
             aria-label={tx("Chạm vào Pilot")}
             onClick={() => {
-              setHop((n) => n + 1);
+              bump();
               say(pick(PRAISE));
             }}
           >
-            <PilotMascot key={hop} size={230} outfit={trying} happy={hop > 0} className={hop > 0 ? "sp-pilot-jump" : ""} />
+            <PilotMascot size={230} outfit={trying} happy={cheer} />
           </button>
           {bubble && (
             <p key={bubble.at} className="sp-house-bubble" role="status">
@@ -283,7 +290,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-3 overflow-y-auto px-6 py-4">
-            {Object.entries(WARDROBE[slot].items as Record<string, { name: string; need?: Parameters<typeof isUnlocked>[0] }>).map(([id, item]) => {
+            {Object.entries(WARDROBE[slot].items as Record<string, { name: string; need?: Parameters<typeof isUnlocked>[0]; noel?: boolean }>).map(([id, item]) => {
               const on = trying[slot] === id;
               const open = unlocked(item.need);
               return (
@@ -307,6 +314,11 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
                   <span className={`flex justify-center ${open ? "" : "opacity-30 grayscale"}`}>
                     <PilotMascot size={92} outfit={{ ...trying, [slot]: id } as PilotOutfit} className="sp-pilot-still" />
                   </span>
+                  {item.noel && (
+                    <span className="absolute left-1.5 top-1.5 rounded-full border-2 border-[#f3c0c7] bg-[#fff5f6] px-1.5 text-[10.5px] font-extrabold text-[#c62f45]">
+                      {tx("Noel")}
+                    </span>
+                  )}
                   <span className="mt-0.5 block text-[12.5px] font-bold text-[var(--sp-text-2)]">{item.name}</span>
                   {!open && item.need && (
                     <span className="absolute inset-x-2 top-[38px] flex items-center justify-center gap-1 rounded-lg border border-[var(--sp-pink-line)] bg-[var(--sp-surface)] px-1 py-[3px] text-[10.5px] font-bold leading-tight text-[var(--sp-pink-dark)]">

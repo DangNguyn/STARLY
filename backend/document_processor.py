@@ -244,7 +244,74 @@ def extract_text(file_path: str):
             "Các định dạng hiện hỗ trợ: PDF, DOC, DOCX, PPT, PPTX."
         )
 
+    pages = strip_running_lines(pages)
+    page_count = count_text_pages(pages)
+    if page_count > MAX_TEXT_PAGES:
+        raise ValueError(
+            f"Tài liệu có {page_count} trang/slide có chữ, vượt mức tối đa {MAX_TEXT_PAGES} cho một lần tải. "
+            "Hãy tách thành các file nhỏ hơn (ví dụ theo chương)."
+        )
     return pages
+
+
+# Trần chi phí AI cho một file (chỉ đếm trang/slide có chữ; slide chỉ có ảnh không tính).
+# shortcut: mức cố định cho mọi người; khi có gói trả tiền thì lấy theo quota gói.
+MAX_TEXT_PAGES = 100
+
+# Word không lưu số trang: ước lượng theo số ký tự (một trang A4 chữ thường ~2.000–3.000 ký tự).
+CHARS_PER_WORD_PAGE = 2500
+
+
+def count_text_pages(pages) -> int:
+    """Số trang có chữ để tính mức giới hạn: PDF/PPTX mỗi trang/slide là 1; Word (page_number rỗng) tính theo ký tự."""
+    total = 0
+    for page in pages or []:
+        if page.get("page_number") is None:
+            total += max(1, -(-len(str(page.get("content") or "")) // CHARS_PER_WORD_PAGE))
+        else:
+            total += 1
+    return total
+
+_EDGE_LINES = 3
+_PAGE_NUMBER = re.compile(r"^(?:page|trang|slide)?\s*\d{1,4}(?:\s*(?:/|of|trên)\s*\d{1,4})?$", re.IGNORECASE)
+
+
+def _line_key(line: str) -> str:
+    # Gộp các dòng chỉ khác số (vd. "MOT - 3", "MOT - 4") thành một khoá
+    return re.sub(r"\d+", "#", re.sub(r"\s+", " ", line).strip().casefold())
+
+
+def strip_running_lines(pages):
+    """
+    Bỏ đầu trang / chân trang lặp lại (tên môn, tên trường, số trang) trước khi gửi AI: đỡ ~20% token.
+    Chỉ bỏ dòng nằm trong 3 dòng đầu/cuối trang VÀ lặp ở ít nhất một nửa số trang (tối thiểu 3 trang),
+    cùng dòng chỉ có số trang; đề mục lặp ở vài trang liên tiếp vẫn giữ.
+    """
+    if len(pages) < 3:
+        return pages
+
+    def edges(lines):
+        filled = [index for index, line in enumerate(lines) if line.strip()]
+        return set(filled[:_EDGE_LINES] + filled[-_EDGE_LINES:])
+
+    split = [str(page.get("content") or "").split("\n") for page in pages]
+    seen = {}
+    for lines in split:
+        for key in {_line_key(lines[index]) for index in edges(lines)}:
+            seen[key] = seen.get(key, 0) + 1
+    threshold = max(3, (len(pages) + 1) // 2)
+    running = {key for key, count in seen.items() if count >= threshold}
+
+    cleaned = []
+    for page, lines in zip(pages, split):
+        drop = {
+            index for index in edges(lines)
+            if _line_key(lines[index]) in running or _PAGE_NUMBER.match(lines[index].strip())
+        }
+        content = "\n".join(line for index, line in enumerate(lines) if index not in drop).strip()
+        if content:
+            cleaned.append({**page, "content": content})
+    return cleaned or pages
 
 
 def normalize_text_layout(text: str) -> str:

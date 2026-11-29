@@ -31,7 +31,11 @@ import PracticeQuizPanel, {
   type UnlockState,
 } from "@/components/practice-quiz-panel";
 import StudyTimer from "@/components/study-timer";
-import ChapterMindmap from "@/components/chapter-mindmap";
+import WrongRetryPanel from "@/components/wrong-retry-panel";
+import LessonPeek, { type LessonPeekRequest } from "@/components/lesson-peek";
+import { wrongItems } from "@/components/wrong-answer-cards";
+import { matchLesson, type LessonSection } from "@/lib/lesson-match";
+import ChapterMindmap, { type ChapterProgress } from "@/components/chapter-mindmap";
 import { LoadingPlay } from "@/components/loading-play";
 
 /* Các bước hiện ở màn chờ tải tài liệu (tiến độ ước lượng theo thời gian) */
@@ -375,6 +379,8 @@ function StudyMaterialsPageContent() {
   // Người dùng đang chơi game ở màn chờ: giữ màn chờ tới khi họ bấm "Vào học ngay"
   const [holdLoading, setHoldLoading] = useState(false);
   const [error, setError] = useState("");
+  /* Mở thẳng một môn: một màn chờ duy nhất, chạy tới khi nội dung buổi học tải xong */
+  const [readerReady, setReaderReady] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -430,6 +436,42 @@ function StudyMaterialsPageContent() {
     router.push(id ? `${pathname}?subject=${encodeURIComponent(id)}` : pathname);
   };
 
+  const openingSubject = subjectId ? subjects.find((item) => item.id === subjectId) : undefined;
+  // Mở thẳng một môn (từ Kế hoạch, Kiểm tra kiến thức…): gộp màn chờ danh sách môn và màn chờ nội dung buổi thành một
+  if (subjectId && !error && (isLoading || openingSubject)) {
+    const waiting = isLoading || !readerReady || holdLoading;
+    return (
+      <>
+        {waiting && (
+          <div className="mx-auto max-w-[1240px]">
+            <LoadingPlay
+              title={openingSubject ? tx("Đang mở tài liệu {0}…", [openingSubject.name]) : tx("Đang tải tài liệu học tập…")}
+              stages={MATERIAL_STAGES}
+              expectedSeconds={25}
+              done={!isLoading && readerReady}
+              onPlayingChange={setHoldLoading}
+              onContinue={() => setHoldLoading(false)}
+            />
+          </div>
+        )}
+        {openingSubject && (
+          <div hidden={waiting}>
+            <MaterialReader
+              key={openingSubject.id}
+              subject={openingSubject}
+              plan={planBySubject.get(openingSubject.id)}
+              focusSessionId={searchParams.get("session")}
+              focusMode={parseSessionMode(searchParams.get("mode"))}
+              focusAttemptId={searchParams.get("attempt")}
+              onBack={() => openSubject(null)}
+              onLoaded={setReaderReady}
+            />
+          </div>
+        )}
+      </>
+    );
+  }
+
   if (isLoading || holdLoading) {
     return (
       <LoadingPlay
@@ -464,6 +506,7 @@ function StudyMaterialsPageContent() {
         plan={plan}
         focusSessionId={searchParams.get("session")}
         focusMode={parseSessionMode(searchParams.get("mode"))}
+        focusAttemptId={searchParams.get("attempt")}
         onBack={() => openSubject(null)}
       />
     );
@@ -635,14 +678,20 @@ function MaterialReader({
   plan,
   focusSessionId,
   focusMode = null,
+  focusAttemptId = null,
   onBack,
+  onLoaded,
 }: {
   subject: Subject;
   plan: ExamPlan | undefined;
   focusSessionId?: string | null;
   /* Chế độ mở từ lịch: học mới, ôn lại hoặc xem lại */
   focusMode?: SessionMode | null;
+  /* Xem lại câu sai của đúng lượt làm này (thẻ bài, trang kết quả) */
+  focusAttemptId?: string | null;
   onBack: () => void;
+  /* Trang cha giữ màn chờ chung: báo khi nội dung tải xong (không vẽ màn chờ riêng) */
+  onLoaded?: (loaded: boolean) => void;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -653,6 +702,9 @@ function MaterialReader({
     Record<string, Chunk[]>
   >({});
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  /* Lọc theo chương (môn ≥ 2 chương): null = theo chương của ngày đang xem, -1 = tất cả */
+  const [chapterFilter, setChapterFilter] = useState<number | null>(null);
+  const [pickedSession, setPickedSession] = useState<string | null>(null);
   const [mode, setMode] = useState<"summary" | "source">("summary");
   const [isLoading, setIsLoading] = useState(true);
   const [holdLoading, setHoldLoading] = useState(false);
@@ -668,12 +720,18 @@ function MaterialReader({
   /* Hạt giống mới mỗi lần mở/tải lại trang → câu hỏi khác nhau */
   const [practiceSeed, setPracticeSeed] = useState(() => Math.floor(Math.random() * 1e9));
   const [unlockByDay, setUnlockByDay] = useState<Record<string, UnlockState>>({});
+  const [peek, setPeek] = useState<LessonPeekRequest | null>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const quizReview = useSessionQuizResult(
     plan?.id,
     focusSessionId,
-    focusMode === "review" || focusMode === "revisit"
+    focusMode === "review" || focusMode === "revisit",
+    focusMode === "revisit" ? focusAttemptId : null
   );
+  // Báo trang cha khi nội dung buổi và câu sai (Vào ôn / Xem lại) đều đã tải xong: hiện mọi thứ cùng lúc
+  useEffect(() => {
+    onLoaded?.(!isLoading && !quizReview.loading);
+  }, [isLoading, quizReview.loading, onLoaded]);
 
   useEffect(() => {
     if (!plan) {
@@ -698,7 +756,12 @@ function MaterialReader({
         if (!cancelled) {
           setTopics(topicList);
           setSessions(sessionList);
-          setMaterials(materialList);
+          // Thứ tự tải lên = thứ tự học (môn nhiều file)
+          setMaterials(
+            [...materialList].sort((a, b) =>
+              String((a as { created_at?: string }).created_at || "").localeCompare(String((b as { created_at?: string }).created_at || ""))
+            )
+          );
         }
       } catch (loadError) {
         if (!cancelled) {
@@ -740,7 +803,37 @@ function MaterialReader({
     0,
     days.findIndex((day) => day.dateKey === (activeKey || defaultKey))
   );
-  const day = days[activeIndex];
+  const fullDay = days[activeIndex];
+  /* Ngày có nhiều buổi: chỉ học MỘT buổi mỗi lần (nội dung, câu hỏi lồng, bài kiểm tra đều theo buổi).
+     Buổi đang mở: buổi vừa bấm → buổi được chỉ định trên link → buổi đầu chưa xong → buổi đầu. */
+  const activePart = fullDay
+    ? fullDay.parts.find((part) => part.session.id === pickedSession) ||
+      fullDay.parts.find((part) => part.session.id === focusSessionId) ||
+      fullDay.parts.find((part) => part.session.status !== "completed") ||
+      fullDay.parts[0]
+    : undefined;
+  const day = useMemo<StudyDay | undefined>(
+    () =>
+      fullDay && activePart && fullDay.parts.length > 1
+        ? {
+            ...fullDay,
+            parts: [activePart],
+            minutes: Number(activePart.session.duration_minutes || 0),
+            status:
+              activePart.session.status === "completed"
+                ? "done"
+                : activePart.session.status === "in_progress"
+                  ? "progress"
+                  : "none",
+          }
+        : fullDay,
+    [fullDay, activePart]
+  );
+  // Số "Buổi N" theo thứ tự cả kế hoạch (khớp Kế hoạch / Kiểm tra kiến thức)
+  const sessionOrder = useMemo(() => {
+    const ordered = [...sessions].sort((a, b) => String(a.scheduled_start || "").localeCompare(String(b.scheduled_start || "")));
+    return new Map(ordered.map((session, index) => [session.id, index + 1]));
+  }, [sessions]);
   /* Mở từ Kế hoạch / Đánh giá (Vào ôn, Xem lại) thì luôn xem được; vào thẳng để học tiếp thì
      ngày đã học được cất gọn (chỉ hiện nút Xem lại), ngày chưa tới lượt bị khoá */
   const openedFromPlan = Boolean(focusKey) && day?.dateKey === focusKey && (focusMode === "review" || focusMode === "revisit");
@@ -790,9 +883,10 @@ function MaterialReader({
     setPracticeError("");
   }, [day?.dateKey]);
 
-  /* Tải (hoặc tạo lần đầu) câu hỏi ôn nhanh cho các chủ đề của ngày đang xem */
+  /* Tải (hoặc tạo lần đầu) câu hỏi ôn nhanh cho các chủ đề của ngày đang xem.
+     Câu hỏi lồng chỉ có ở lần đầu học; Vào ôn / Xem lại dùng câu sai của quiz gốc. */
   useEffect(() => {
-    if (!day || practiceError || dayGate !== "open") return;
+    if (!day || practiceError || dayGate !== "open" || openedFromPlan) return;
     const topicIds = Array.from(
       new Set(
         day.parts
@@ -830,7 +924,30 @@ function MaterialReader({
     }
     // practiceLoading cố ý không nằm trong deps để tránh gọi lại khi trạng thái tải đổi
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, practiceByTopic, practiceRetry, practiceError, dayGate]);
+  }, [day, practiceByTopic, practiceRetry, practiceError, dayGate, openedFromPlan]);
+
+  /* Đang học ngày này: tạo ngầm bài kiểm tra của các buổi chưa có (lúc tạo kế hoạch chỉ tạo buổi 1).
+     Đọc bài mất vài chục phút nên bài kiểm tra thường xong trước khi bấm "Làm bài kiểm tra";
+     máy chủ có khoá theo buổi nên bấm lúc đang tạo sẽ chờ bài này, không tạo trùng / tốn tiền hai lần. */
+  const quizWarmed = useRef(new Set<string>());
+  useEffect(() => {
+    if (!fullDay || dayGate !== "open" || openedFromPlan) return;
+    const ids = fullDay.parts
+      .map((part) => (part.session.status === "completed" ? "" : part.session.id))
+      .filter((id) => id && !quizWarmed.current.has(id));
+    ids.forEach((id) => quizWarmed.current.add(id));
+    // Lần lượt từng buổi (một ngày có thể có nhiều buổi): gọi AI cùng lúc dễ bị Claude chặn (429)
+    void (async () => {
+      for (const id of ids) {
+        try {
+          const response = await fetch(`${API_URL}/api/study-sessions/${id}/ensure-quiz`, { method: "POST" });
+          if (!response.ok) quizWarmed.current.delete(id);
+        } catch {
+          quizWarmed.current.delete(id);
+        }
+      }
+    })();
+  }, [fullDay, dayGate, openedFromPlan]);
 
   /* Tải đoạn gốc khi chuyển sang "Bản gốc" */
   useEffect(() => {
@@ -860,17 +977,62 @@ function MaterialReader({
     );
   }, [mode, day, chunksByMaterial]);
 
-  /* Các chương của môn, theo thứ tự học → mỗi chương một mindmap ở buổi Tổng ôn */
-  const chapters = useMemo(() => {
-    const list: string[] = [];
+  /* Các chương của môn theo thứ tự học, kèm tiến độ → một khung mindmap có thanh chọn ở buổi Tổng ôn */
+  const mindmapChapters = useMemo(() => {
+    const names: string[] = [];
+    const finished: boolean[] = [];
     for (const item of days) {
       for (const part of item.parts) {
         const chapter = getChapterRoot(part.topic);
-        if (chapter && !list.includes(chapter)) list.push(chapter);
+        if (!chapter) continue;
+        let index = names.indexOf(chapter);
+        if (index < 0) {
+          index = names.push(chapter) - 1;
+          finished.push(true);
+        }
+        if (part.session.status !== "completed") finished[index] = false;
       }
     }
-    return list;
+    // Chương chưa xong đầu tiên là chương đang học; xong hết thì mở "Cả môn"
+    const current = finished.indexOf(false);
+    const progress: ChapterProgress[] = finished.map((done, index) => (done ? "done" : index === current ? "now" : "todo"));
+    return { names, progress, initial: current < 0 ? -1 : current };
   }, [days]);
+
+  /* Môn từ 2 chương: hàng Chương lọc thanh dưới thành các bài (đã chia nhỏ) của chương, ghi tên bài */
+  const byChapter = mindmapChapters.names.length > 1;
+  const chapterOfDay = day ? mindmapChapters.names.indexOf(getChapterRoot(day.parts[0]?.topic)) : -1;
+  const chapterSel = !byChapter ? -1 : chapterFilter ?? (showReview ? -1 : chapterOfDay);
+  const lessonCount = (index: number) =>
+    new Set(
+      days.flatMap((item) =>
+        item.parts.filter((part) => getChapterRoot(part.topic) === mindmapChapters.names[index]).map((part) => part.topic?.id)
+      )
+    ).size;
+  const chapterRowRef = useRef<HTMLDivElement>(null);
+  // Nút chương đang chọn luôn trong tầm nhìn (chỉ cuộn ngang hàng Chương, không cuộn trang).
+  // Lúc mở trang, khung đọc còn ẩn khi đang tải (bề rộng 0) nên canh lại khi hàng hiện ra / đổi bề rộng.
+  useEffect(() => {
+    const box = chapterRowRef.current;
+    if (!box) return;
+    const center = (smooth: boolean) => {
+      const chip = box.querySelector<HTMLElement>('[aria-pressed="true"]');
+      if (!chip || box.clientWidth === 0) return;
+      box.scrollTo({
+        left: chip.offsetLeft - box.offsetLeft - (box.clientWidth - chip.offsetWidth) / 2,
+        behavior: smooth ? "smooth" : "auto",
+      });
+    };
+    center(true);
+    let width = box.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (box.clientWidth === width) return;
+      width = box.clientWidth;
+      center(false);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [chapterSel, byChapter]);
 
   const openTopicDay = (topicId: string) => {
     const index = days.findIndex((item) => item.parts.some((part) => part.topic?.id === topicId));
@@ -898,6 +1060,7 @@ function MaterialReader({
     </nav>
   );
 
+  if (onLoaded && isLoading) return null;
   if (isLoading || holdLoading) {
     return (
       <div className="mx-auto max-w-[1240px]">
@@ -950,7 +1113,10 @@ function MaterialReader({
     );
   }
 
-  const fileName = materials[0]?.file_name;
+  // Môn nhiều file: ghi "N tài liệu", rê chuột xem tên từng file
+  const fileName =
+    materials.length > 1 ? tx("{0} tài liệu", [materials.length]) : materials[0]?.file_name;
+  const fileTitle = materials.map((material) => material.file_name).filter(Boolean).join("\n");
   const examKey = plan?.exam_date ? toDateKey(plan.exam_date) : null;
   const isToday = day.dateKey === todayKey;
   const dayTitle = getDayTitle(day);
@@ -1044,16 +1210,32 @@ function MaterialReader({
 
   /* Trả lời xong phần tự kiểm tra → bắt đầu các buổi của ngày, mở bài kiểm tra.
      Buổi chỉ "completed" khi đã nộp bài kiểm tra. */
-  const unlock = unlockByDay[day.dateKey] ||
-    // Mở từ lịch: nút tính theo chế độ khi trả lời xong, không dùng nút mặc định
+  // Mỗi buổi một trạng thái mở bài kiểm tra: chuyển sang buổi khác rồi quay lại không mất
+  const unlockKey = `${day.dateKey}:${day.parts.map((part) => part.session.id).join(",")}`;
+  const unlock: UnlockState = unlockByDay[unlockKey] ||
+    // Đã trả lời câu hỏi lồng (buổi đang học) → hiện ngay nút bài kiểm tra của buổi, không bắt trả lời lại.
+    // Mở từ lịch (Vào ôn / Xem lại): nút tính theo chế độ khi trả lời xong, không dùng nút mặc định
     (!focusMode && day.parts.length > 0 &&
     day.parts.every((part) => part.session.status === "completed" || part.session.status === "in_progress")
-      ? { state: "done" as const }
+      ? {
+          state: "done" as const,
+          sessionQuizzes: day.parts.length === 1
+            ? [{
+                sessionId: day.parts[0].session.id,
+                order: sessionOrder.get(day.parts[0].session.id) || 1,
+                topicName: "", // tên buổi đã có ở hàng tab phía trên; khung bên phải hẹp
+                href: null,
+                done: false,
+              }]
+            : undefined,
+        }
       : { state: "idle" as const });
 
   const completeDay = async (answered: number, correct: number) => {
-    const dateKey = day.dateKey;
-    const sessionIds = day.parts.map((part) => part.session.id);
+    const dateKey = unlockKey;
+    // Vào ôn từ Kế hoạch: chỉ mở bài kiểm tra lại của đúng buổi đang ôn
+    const sessionIds =
+      openedFromPlan && focusSessionId ? [focusSessionId] : day.parts.map((part) => part.session.id);
     /* Xem lại: chỉ dẫn tới kết quả + câu sai của bài kiểm tra gốc, không đổi trạng thái gì */
     if (focusMode === "revisit") {
       const attemptId = quizReview.result?.attempt_id;
@@ -1129,7 +1311,7 @@ function MaterialReader({
           sessionQuizzes.push({
             sessionId,
             order: ordered.findIndex((session) => session.id === sessionId) + 1,
-            topicName: part.topic?.name ? getMainTopicTitle(part.topic.name) : "",
+            topicName: day.parts.length > 1 && part.topic?.name ? getMainTopicTitle(part.topic.name) : "",
             href: done ? `/quiz-results/${done.attempt_id}` : quiz ? `/quizzes/${quiz.id}` : null,
             done: Boolean(done),
           });
@@ -1173,6 +1355,33 @@ function MaterialReader({
     }, 80);
   };
 
+  /* Câu sai ở bảng bên phải: trỏ thẳng vào đoạn tóm tắt khớp nhất của ngày đang mở.
+     Ngày này không có đoạn nào khớp thì mới mở popup xem nhanh như trang kết quả. */
+  const peekInLesson = (request: LessonPeekRequest) => {
+    const entries = numbered.flat();
+    const match = matchLesson(entries.map((entry) => entry.section as LessonSection), request.query);
+    const owner = match
+      ? entries.find((entry) => {
+          const section = entry.section as LessonSection;
+          return section === match.section || section === match.parent || (section.subsections || []).includes(match.section);
+        })
+      : undefined;
+    if (!match || !owner || !match.bestLine) {
+      setPeek(request);
+      return;
+    }
+    const evidence = match.bestLine || "";
+    setPeek(null);
+    setMode("summary");
+    setReviewingKey("");
+    setHighlight({ sectionId: owner.id, evidence });
+    window.setTimeout(() => {
+      const section = document.getElementById(owner.id);
+      const target = section?.querySelector<HTMLElement>(".sp-evidence") || section;
+      target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+  };
+
   return (
     <div className="mx-auto max-w-[1240px] space-y-6">
       {/* Tiêu đề */}
@@ -1190,7 +1399,9 @@ function MaterialReader({
         {!showReview && (
         <p className="mt-2 flex flex-wrap items-center gap-2 text-[15px] text-[var(--sp-muted)]">
           <span>
-            {day.parts.length}  {tx("phần học ·")} {day.minutes}  {tx("phút")}
+            {fullDay && fullDay.parts.length > 1
+              ? tx("{0} buổi học · {1} phút", [fullDay.parts.length, fullDay.minutes])
+              : <>{day.parts.length}  {tx("phần học ·")} {day.minutes}  {tx("phút")}</>}
             {examKey && tx(" · còn {0} ngày đến kỳ thi", [Math.max(0, Math.round((new Date(`${examKey}T00:00:00`).getTime() - new Date(`${day.dateKey}T00:00:00`).getTime()) / 86400000))])}
           </span>
           {isToday && (
@@ -1223,17 +1434,82 @@ function MaterialReader({
         />
       )}
 
-      {/* Thanh ngày học */}
-      <div ref={tabsRef} className="-mx-1 flex items-center gap-2.5 overflow-x-auto px-1 pb-2 pt-3">
-        <span className="mr-1 hidden shrink-0 items-center gap-1.5 text-sm text-[var(--sp-muted)] sm:flex">
-          <IconFile size={16} />
-          <span className="max-w-[160px] truncate" title={fileName}>
-            {fileName || tx("Bài giảng")}
-          </span>
-          · {days.length}  {tx("ngày học")}
-        </span>
+      {/* Hàng Chương (môn từ 2 chương): Tất cả = thanh ngày học, một chương = các bài của chương */}
+      {byChapter && (
+        <div
+          ref={chapterRowRef}
+          role="group"
+          aria-label={tx("Lọc theo chương")}
+          className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <span className="mr-1 hidden w-[60px] shrink-0 text-[12.5px] font-bold text-[var(--sp-muted)] sm:block">{tx("Chương")}</span>
+          <button
+            type="button"
+            aria-pressed={chapterSel < 0}
+            onClick={() => setChapterFilter(-1)}
+            className={`flex h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border-2 px-3.5 text-[13.5px] font-bold ${
+              chapterSel < 0
+                ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white shadow-[2px_2px_0_var(--sp-peri)]"
+                : "border-dashed border-[var(--sp-peri)] bg-white text-[var(--sp-peri)] hover:bg-[var(--sp-lav)]"
+            }`}
+          >
+            <Sparkle size={12} />
+            {tx("Tất cả")}
+          </button>
+          {mindmapChapters.names.map((name, index) => {
+            const active = index === chapterSel;
+            const match = name.match(CHAPTER_PREFIX);
+            const progress = mindmapChapters.progress[index];
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={active}
+                title={name}
+                onClick={() => {
+                  setChapterFilter(index);
+                  const first = days.findIndex((item) => item.parts.some((part) => getChapterRoot(part.topic) === name));
+                  if (first >= 0 && getChapterRoot(day?.parts[0]?.topic) !== name) selectDay(first);
+                }}
+                className={`flex h-[38px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full border-2 px-3.5 text-[13.5px] ${
+                  active
+                    ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white shadow-[2px_2px_0_var(--sp-peri)]"
+                    : "border-[var(--sp-line)] bg-white text-[var(--sp-text-2)] hover:border-[var(--sp-lav-line)] hover:bg-[var(--sp-lav)]"
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    progress === "done" ? "bg-emerald-500" : progress === "now" ? "bg-[var(--sp-yellow)]" : "bg-[var(--sp-line)]"
+                  }`}
+                />
+                <b className={active ? "text-white" : "text-[var(--sp-ink)]"}>
+                  {tx("Chương {0}", [match ? match[1].toUpperCase() : index + 1])}
+                </b>
+                <span className="max-w-[220px] truncate">· {name.replace(CHAPTER_PREFIX, "").trim() || name}</span>
+                <span className={`text-xs ${active ? "text-white/70" : "text-[var(--sp-muted)]"}`}>
+                  {tx("{0} bài", [lessonCount(index)])}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
+      {/* Thanh ngày học (hoặc các bài của chương đang lọc) */}
+      <div ref={tabsRef} className="-mx-1 flex items-center gap-2.5 overflow-x-auto px-1 pb-2 pt-3">
+        {chapterSel < 0 && (
+          <span className="mr-1 hidden shrink-0 items-center gap-1.5 text-sm text-[var(--sp-muted)] sm:flex">
+            <IconFile size={16} />
+            <span className="max-w-[160px] truncate" title={fileTitle || fileName}>
+              {fileName || tx("Bài giảng")}
+            </span>
+            · {days.length}  {tx("ngày học")}
+          </span>
+        )}
+
+        {/* Lọc theo chương: chỉ các ngày có bài của chương; chọn buổi ở hàng "các buổi học trong ngày" bên dưới */}
         {days.map((item, index) => {
+          if (chapterSel >= 0 && !item.parts.some((part) => getChapterRoot(part.topic) === mindmapChapters.names[chapterSel])) return null;
           const active = !showReview && item.dateKey === day.dateKey;
           const itemIsToday = item.dateKey === todayKey;
           const itemLocked = isDayLocked(index);
@@ -1314,13 +1590,65 @@ function MaterialReader({
               {tx("Buổi Tổng ôn mở khi bạn học xong")} {days.length}  {tx("ngày (đã xong")} {doneDays}/{days.length}{tx("). Đang mở sẵn để xem thử.")}
             </p>
           )}
-          {plan &&
-            chapters.map((chapter) => (
-              <ChapterMindmap key={`${plan.id}-${chapter}`} planId={plan.id} chapter={chapter} onOpenTopic={openTopicDay} />
-            ))}
+          {plan && mindmapChapters.names.length > 0 && (
+            <ChapterMindmap
+              key={plan.id}
+              planId={plan.id}
+              chapters={mindmapChapters.names}
+              progress={mindmapChapters.progress}
+              initial={mindmapChapters.initial}
+              onOpenTopic={openTopicDay}
+            />
+          )}
         </div>
       ) : (
-      /* Khung học: nội dung (trái) + câu hỏi ôn nhanh (phải) */
+      <>
+      {fullDay && fullDay.parts.length > 1 && (
+        /* Ngày có nhiều buổi: mỗi lần học một buổi; chấm xanh = đã xong, vàng = đang học */
+        <nav aria-label={tx("Các buổi học trong ngày")} className="mb-4">
+          <p className="mb-2 text-[13px] font-bold text-[var(--sp-muted)]">
+            {tx("Ngày {0} có {1} buổi học · học lần lượt từng buổi", [fullDay.number, fullDay.parts.length])}
+          </p>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2">
+            {fullDay.parts.map((part) => {
+              const active = part.session.id === activePart?.session.id;
+              const status = part.session.status;
+              return (
+                <button
+                  key={part.session.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setPickedSession(part.session.id);
+                    scrollRef.current?.scrollTo({ top: 0 });
+                  }}
+                  className={`grid h-[58px] grid-cols-[minmax(0,1fr)_10px] items-center gap-2 rounded-2xl border-2 px-3 text-left transition ${
+                    active
+                      ? "border-[var(--sp-purple)] bg-[var(--sp-purple)] text-white shadow-[3px_3px_0_var(--sp-lav-line)]"
+                      : "border-[var(--sp-line)] bg-white text-[var(--sp-ink)] hover:border-[var(--sp-lav-line)]"
+                  }`}
+                >
+                  <span className="min-w-0">
+                    <span className={`block text-[12px] font-bold ${active ? "text-[var(--sp-yellow)]" : "text-[var(--sp-muted)]"}`}>
+                      {tx("Buổi {0} · {1} phút", [sessionOrder.get(part.session.id) || 0, Number(part.session.duration_minutes || 0)])}
+                    </span>
+                    <span className="block truncate text-[13.5px] font-bold">
+                      {part.topic ? getMainTopicTitle(part.topic.name) : tx("Nội dung")}
+                    </span>
+                  </span>
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${
+                      status === "completed" ? "bg-emerald-500" : status === "in_progress" ? "bg-[var(--sp-yellow)]" : "bg-transparent"
+                    }`}
+                    aria-label={status === "completed" ? tx("Đã học xong") : status === "in_progress" ? tx("Đang học") : undefined}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+      {/* Khung học: nội dung (trái) + câu hỏi ôn nhanh (phải) */}
       <section className="sp-card-pop grid grid-cols-1 overflow-hidden xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-h-0 min-w-0 flex-col">
           <div className="grid grid-cols-1 items-center gap-3 border-b border-[var(--sp-line)] px-5 pb-4 pt-5 sm:grid-cols-[1fr_auto_1fr] sm:px-7 sm:pt-6">
@@ -1498,8 +1826,25 @@ function MaterialReader({
                   : tx("Câu hỏi mở cùng nội dung của ngày này.")}
               </p>
             </div>
+          ) : openedFromPlan && (focusMode === "review" || focusMode === "revisit") ? (
+          <WrongRetryPanel
+            mode={focusMode}
+            kind={quizReview.result?.review_context?.attempt_kind || "original"}
+            items={wrongItems("original", quizReview.result?.results)}
+            loading={quizReview.loading}
+            error={quizReview.error}
+            resultHref={quizReview.result ? `/quiz-results/${quizReview.result.attempt_id}` : null}
+            unlock={unlock}
+            onFinish={() => completeDay(0, 0)}
+            onPeekLesson={peekInLesson}
+          />
           ) : (
           <PracticeQuizPanel
+            key={unlockKey}
+            alreadyDone={
+              !focusMode && day.parts.length === 1 &&
+              (day.parts[0].session.status === "in_progress" || day.parts[0].session.status === "completed")
+            }
             questions={dayQuestions}
             isLoading={isPracticeLoading}
             error={practiceError}
@@ -1526,8 +1871,18 @@ function MaterialReader({
           )}
         </aside>
       </section>
+      </>
       )}
 
+      {peek && focusSessionId && (
+        <LessonPeek
+          sessionId={focusSessionId}
+          dayLabel={focusPart?.topic ? getMainTopicTitle(focusPart.topic.name) : tx("Bài học")}
+          lessonHref={`${pathname}?subject=${encodeURIComponent(subject.id)}&session=${encodeURIComponent(focusSessionId)}&mode=revisit`}
+          request={peek}
+          onClose={() => setPeek(null)}
+        />
+      )}
     </div>
   );
 }

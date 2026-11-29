@@ -9,11 +9,11 @@ import LessonPeek, { type LessonPeekRequest } from "@/components/lesson-peek";
 import Link from "next/link";
 import { getMainTopicTitle, stripOutlineNumbers } from "@/lib/content-titles";
 import WrongAnswerReview, { type Mistake } from "@/components/wrong-answer-review";
+import { lessonHref } from "@/lib/lesson-status";
 import {
   IconAlert,
   IconArrowLeft,
   IconArrowRight,
-  IconBook,
   IconBulb,
   IconCalendar,
   IconCheck,
@@ -193,6 +193,8 @@ export default function QuizResultPage() {
   const [showWeak, setShowWeak] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [reviewDate, setReviewDate] = useState<string | null>(null);
+  /* Kế hoạch đang khoá chờ bài tổng hợp của buổi khác: null = chưa biết */
+  const [planLocked, setPlanLocked] = useState<boolean | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [peek, setPeek] = useState<LessonPeekRequest | null>(null);
   const [jump, setJump] = useState<{ number: number; at: number } | null>(null);
@@ -234,7 +236,7 @@ export default function QuizResultPage() {
   useEffect(() => {
     if (!result) return;
     // Nhận xét thật của AI (Claude, hoặc Groq khi Claude lỗi); "Fallback" là câu mẫu → nhờ AI đánh giá
-    if (["Claude", "Groq"].includes(String(result.ai_assessment?.ai_model || ""))) {
+    if (["Claude", "Groq", "Template"].includes(String(result.ai_assessment?.ai_model || ""))) {
       setAiAssessment(result.ai_assessment);
       return;
     }
@@ -302,6 +304,24 @@ export default function QuizResultPage() {
       : Math.round(Number(result.score || 0));
   }, [result]);
 
+  const lockPlanId = result?.review_context?.exam_plan_id;
+  const lockSessionId = result?.review_context?.study_session_id;
+  useEffect(() => {
+    if (!lockPlanId) return;
+    let cancelled = false;
+    fetch(`${API_URL}/api/exam-plans/${lockPlanId}/lock`)
+      .then((response) => (response.ok ? response.json() : { locked: false }))
+      .then((lock: { locked?: boolean; pending?: { origin_session_id?: string }[] }) => {
+        if (cancelled) return;
+        const waitingHere = (lock.pending || []).some((item) => String(item.origin_session_id) === String(lockSessionId));
+        setPlanLocked(Boolean(lock.locked) && !waitingHere);
+      })
+      .catch(() => !cancelled && setPlanLocked(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [lockPlanId, lockSessionId]);
+
   if ((loading && !result) || holdLoading) {
     return (
       <SmartLoading
@@ -345,21 +365,49 @@ export default function QuizResultPage() {
   const weakAreas = (assessment?.weak_areas || [])
     .map((item) => (typeof item === "string" ? { topic_name: item } : item))
     .filter((item) => item.topic_name || item.description);
+  const shownWeak = levelKey !== "none" ? weakAreas.slice(0, 4) : [];
+  // Số thẻ phần yếu lẻ, không có thời gian học đề xuất → Lời khuyên lấp ô trống cạnh thẻ cuối
+  const adviceInGrid = advices.length > 0 && !studyPlan && shownWeak.length % 2 === 1;
+  const adviceCard = (
+      <div className="rounded-[20px] border-2 border-[var(--sp-purple-deep)] bg-white px-5 py-[18px] shadow-[4px_4px_0_var(--sp-pink-line)]">
+        <p className="flex items-center gap-2 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--sp-pink-dark)]">
+          <Sparkle size={13} />
+          {levelKey === "none" ? tx("Để giữ phong độ") : tx("Lời khuyên")}
+        </p>
+        <ol className="mt-2.5 grid gap-2">
+          {advices.map((advice, index) => (
+            <li key={advice} className="grid grid-cols-[26px_minmax(0,1fr)] gap-2.5 text-sm leading-relaxed text-[var(--sp-text-2)]">
+              <span className="flex h-[26px] w-[26px] items-center justify-center rounded-full border-2 border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] text-[12px] font-extrabold text-[var(--sp-amber-dark)]">
+                {index + 1}
+              </span>
+              {advice}
+            </li>
+          ))}
+        </ol>
+      </div>
+  );
   const retake = context?.retake || null;
   const reviewDatePassed = Boolean(reviewDate && context?.today && reviewDate < context.today);
   /* Chưa đạt 80% thì bắt buộc có ngày ôn sắp tới (quyết định 20/11/2026) */
   /* Bài ôn đã trượt → kế hoạch khoá, phải ôn lại + làm bài tổng hợp 20 câu (không chọn ngày) */
   const finalRequired = retake?.status === "final_required";
-  const needsReviewDate =
+  const dateMissing =
     !isFinal &&
     levelKey !== "none" &&
     Boolean(retake) &&
     !["completed", "final_required"].includes(String(retake?.status)) &&
     (!reviewDate || reviewDatePassed);
-  const materialsHref = context?.subject_id
-    ? `/study-materials?subject=${encodeURIComponent(context.subject_id)}&session=${encodeURIComponent(context.study_session_id)}`
+  // Kế hoạch đang khoá chờ bài tổng hợp: chưa làm được bài kiểm tra lại, nên không bắt chọn ngày (chỉ nhắc)
+  const needsReviewDate = dateMissing && planLocked === false;
+  const dateWaitsForFinal = dateMissing && planLocked === true;
+  // Quy chuẩn nút (27/11/2026): Xem lại bài học kèm đúng lượt này; Vào ôn = chế độ ôn câu sai của buổi
+  const materialsHref = context?.study_session_id
+    ? lessonHref(context.subject_id, context.study_session_id, "revisit", attemptId)
     : "/study-materials";
-  const reviewModeHref = context?.subject_id ? `${materialsHref}&mode=review` : materialsHref;
+  const reviewModeHref = context?.study_session_id ? lessonHref(context.subject_id, context.study_session_id, "review") : materialsHref;
+  const finalPrepHref = retake?.review_plan_id ? `/final-prep/${retake.review_plan_id}` : reviewModeHref;
+  // Không gắn session: trang học tự mở ngày đầu tiên chưa xong (buổi kế tiếp)
+  const nextLessonHref = context?.subject_id ? `/study-materials?subject=${encodeURIComponent(context.subject_id)}` : "/study-materials";
   const dayLabel = context?.day_number ? tx("ngày {0}", [context.day_number]) : tx("bài học");
   const mistakes: Mistake[] =
     (assessment?.recommendations || [])
@@ -434,23 +482,30 @@ export default function QuizResultPage() {
 
             {tx("Xem đánh giá điểm yếu")}
           </button>
-          {finalRequired ? (
-            <Link href={reviewModeHref} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
+          {finalRequired && !isFinal ? (
+            <Link href={finalPrepHref} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
               <IconRepeat size={16} />
-
-              {tx("Ôn lại và làm bài tổng hợp 20 câu")}
+              {tx("Ôn câu sai")}
             </Link>
+          ) : !isFinal && retake && retake.status !== "completed" && planLocked ? (
+            <span className="sp-btn cursor-not-allowed border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] px-4 py-2.5 text-sm text-[var(--sp-soft)]">
+              <IconLock size={16} />
+              {tx("Mở sau bài tổng hợp")}
+            </span>
           ) : !isFinal && retake && retake.status === "in_progress" ? (
             <Link href={`/quizzes/${retake.quiz_id}`} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
               <IconRepeat size={16} />
-
-              {tx("Làm lại câu sai")}
+              {tx("Làm bài kiểm tra lại")}
             </Link>
+          ) : !isFinal && retake && retake.status !== "completed" && (!reviewDate || reviewDatePassed) ? (
+            <button type="button" onClick={() => setPickerOpen(true)} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
+              <IconCalendar size={16} />
+              {tx("Chọn ngày ôn")}
+            </button>
           ) : !isFinal && retake && retake.status !== "completed" ? (
-            <Link href={materialsHref} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm" title={tx("Trả lời Tự kiểm tra nhanh để mở bài kiểm tra lại")}>
+            <Link href={reviewModeHref} className="sp-btn sp-btn-primary px-4 py-2.5 text-sm" title={tx("Trả lời lại câu sai để mở bài kiểm tra lại")}>
               <IconRepeat size={16} />
-
-              {tx("Ôn để làm lại câu sai")}
+              {tx("Vào ôn")}
             </Link>
           ) : (
             <Link href="/quizzes" className="sp-btn sp-btn-primary px-4 py-2.5 text-sm">
@@ -473,12 +528,26 @@ export default function QuizResultPage() {
             {tx("Kế hoạch đang tạm khoá: bài kiểm tra lại chưa đạt 80%")}
           </p>
           <p className="mt-1 text-sm text-[var(--sp-text-2)]">
-            {tx("Hãy ôn lại bài này ngay (trả lời các câu hỏi nhanh), rồi làm bài tổng hợp 20 câu gồm câu của bài gốc và bài kiểm tra lại. Làm xong, kế hoạch mở khoá.")}
+            {tx("Ôn lại các câu sai của quiz gốc và bài kiểm tra lại, rồi làm bài tổng hợp 20 câu gồm đúng các câu đó. Làm xong, kế hoạch mở khoá.")}
           </p>
-          <Link href={reviewModeHref} className="sp-btn sp-btn-primary mt-3 px-4 py-2.5 text-sm">
-            {tx("Ôn lại ngay")}
+          <Link href={finalPrepHref} className="sp-btn sp-btn-primary mt-3 px-4 py-2.5 text-sm">
+            {tx("Ôn câu sai")}
             <IconArrowRight size={16} />
           </Link>
+        </section>
+      )}
+
+      {dateWaitsForFinal && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] px-5 py-3.5">
+          <p className="flex items-center gap-2 text-sm font-bold text-[var(--sp-text-2)]">
+            <IconLock size={16} className="shrink-0" />
+            {reviewDatePassed
+              ? tx("Ngày ôn đã qua. Buổi này mở sau bài tổng hợp, chọn lại ngày ôn sau cũng được.")
+              : tx("Buổi này mở sau bài tổng hợp, chọn ngày ôn sau cũng được.")}
+          </p>
+          <button type="button" onClick={() => setPickerOpen(true)} className="sp-btn sp-btn-secondary px-4 py-2 text-sm">
+            {tx("Chọn ngày ôn lại")}
+          </button>
         </section>
       )}
 
@@ -532,7 +601,7 @@ export default function QuizResultPage() {
           aria-expanded={showWeak}
           className={`grid w-full grid-cols-[56px_minmax(0,1fr)_40px] items-center gap-4 px-5 py-4 text-left sm:px-7 ${showWeak ? "border-b-2 border-dashed border-[var(--sp-line)]" : ""}`}
         >
-          <PilotMascot size={56} happy={levelKey === "none"} />
+          <PilotMascot size={56} happy={levelKey === "none"} pose={levelKey === "intensive" ? "surprised" : undefined} />
           <span className="min-w-0">
             <span className="sp-accent block text-[16px] text-[var(--sp-pink)]">{tx("AI phân tích bài làm")}</span>
             <span className="block font-display text-[28px] leading-tight text-[var(--sp-purple)]">
@@ -588,14 +657,14 @@ export default function QuizResultPage() {
                 )}
 
                 {/* Phần sai nhiều nhất */}
-                {levelKey !== "none" && weakAreas.length > 0 && (
+                {shownWeak.length > 0 && (
                   <div>
                     <h3 className="mb-3 flex items-center gap-2.5 text-[17px] text-[var(--sp-ink)]">
                       {tx("Bạn cần tập trung vào")}
                       <span aria-hidden className="h-0.5 flex-1 bg-[var(--sp-line)]" />
                     </h3>
                     <div className="grid gap-4 md:grid-cols-2">
-                      {weakAreas.slice(0, 4).map((area, index) => {
+                      {shownWeak.map((area, index) => {
                         const pages = area.pages?.length ? area.pages : area.source_page ? [area.source_page] : [];
                         const top = index === 0;
                         const numbers = area.question_numbers || [];
@@ -676,12 +745,13 @@ export default function QuizResultPage() {
                           </article>
                         );
                       })}
+                      {adviceInGrid && adviceCard}
                     </div>
                   </div>
                 )}
 
-                {(studyPlan || advices.length > 0) && (
-                  <div className="grid gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+                {(studyPlan || (advices.length > 0 && !adviceInGrid)) && (
+                  <div className={`grid gap-4 ${studyPlan && advices.length > 0 && !adviceInGrid ? "lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]" : ""}`}>
                     {/* Thời gian học đề xuất */}
                     {studyPlan && (
                       <div className="rounded-[20px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-lav)] px-5 py-[18px] shadow-[4px_4px_0_var(--sp-lav-line)]">
@@ -705,25 +775,7 @@ export default function QuizResultPage() {
                       </div>
                     )}
 
-                    {/* Lời khuyên */}
-                    {advices.length > 0 && (
-                      <div className="rounded-[20px] border-2 border-[var(--sp-purple-deep)] bg-white px-5 py-[18px] shadow-[4px_4px_0_var(--sp-pink-line)]">
-                        <p className="flex items-center gap-2 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--sp-pink-dark)]">
-                          <Sparkle size={13} />
-                          {levelKey === "none" ? tx("Để giữ phong độ") : tx("Lời khuyên")}
-                        </p>
-                        <ol className="mt-2.5 grid gap-2">
-                          {advices.map((advice, index) => (
-                            <li key={advice} className="grid grid-cols-[26px_minmax(0,1fr)] gap-2.5 text-sm leading-relaxed text-[var(--sp-text-2)]">
-                              <span className="flex h-[26px] w-[26px] items-center justify-center rounded-full border-2 border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] text-[12px] font-extrabold text-[var(--sp-amber-dark)]">
-                                {index + 1}
-                              </span>
-                              {advice}
-                            </li>
-                          ))}
-                        </ol>
-                      </div>
-                    )}
+                    {advices.length > 0 && !adviceInGrid && adviceCard}
                   </div>
                 )}
 
@@ -763,7 +815,7 @@ export default function QuizResultPage() {
               ? tx("Bạn đã nắm lại được phần này. Kế hoạch đã mở khoá, học tiếp bài theo lịch nhé.")
               : tx("Phần này vẫn chưa vững nên được đánh dấu cần chú ý trong Đánh giá năng lực. Kế hoạch đã mở khoá; hãy xem lại các câu sai và ôn thêm trước ngày thi.")}
           </p>
-          <Link href={materialsHref} className="sp-btn sp-btn-primary mt-4 px-5 py-2.5 text-sm">
+          <Link href={nextLessonHref} className="sp-btn sp-btn-primary mt-4 px-5 py-2.5 text-sm">
             {tx("Học bài tiếp theo")}
             <IconArrowRight size={16} />
           </Link>
@@ -777,7 +829,8 @@ export default function QuizResultPage() {
           context={context}
           weakAreas={weakAreas}
           retake={retake}
-          materialsHref={materialsHref}
+          materialsHref={reviewModeHref}
+          planLocked={planLocked === true}
           dayLabel={dayLabel}
           reviewDate={reviewDate}
           onPickDate={() => setPickerOpen(true)}
@@ -791,7 +844,7 @@ export default function QuizResultPage() {
           <Sparkle size={24} className="sp-twinkle text-[var(--sp-yellow)]" />
           <p className="mt-2 text-lg font-bold">{tx("Không cần ôn lại bài này")}</p>
           <p className="mt-1 text-sm text-white/75">{tx("Giữ phong độ và tiếp tục với bài học tiếp theo trong kế hoạch.")}</p>
-          <Link href={materialsHref} className="sp-btn mt-4 border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-5 py-2.5 text-sm text-[var(--sp-purple-deep)]">
+          <Link href={nextLessonHref} className="sp-btn mt-4 border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-5 py-2.5 text-sm text-[var(--sp-purple-deep)]">
 
             {tx("Học bài tiếp theo")}
             <IconArrowRight size={16} />
@@ -834,6 +887,7 @@ function RoadmapSection({
   weakAreas,
   retake,
   materialsHref,
+  planLocked,
   dayLabel,
   reviewDate,
   onPickDate,
@@ -847,6 +901,8 @@ function RoadmapSection({
   weakAreas: WeakArea[];
   retake: ReviewContext["retake"];
   materialsHref: string;
+  /* Kế hoạch đang khoá chờ bài tổng hợp của buổi khác */
+  planLocked: boolean;
   dayLabel: string;
   reviewDate: string | null;
   onPickDate: () => void;
@@ -1028,6 +1084,11 @@ function RoadmapSection({
 
             {tx("Thử tạo lại")}
           </button>
+        ) : retake && !retakeDone && planLocked ? (
+          <span className="sp-btn w-fit shrink-0 cursor-not-allowed border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] px-4 py-2.5 text-sm text-[var(--sp-soft)]">
+            <IconLock size={15} />
+            {tx("Mở sau bài tổng hợp")}
+          </span>
         ) : retake && retakeOpen ? (
           <Link href={`/quizzes/${retake.quiz_id}`} className="sp-btn sp-btn-primary w-fit shrink-0 px-4 py-2.5 text-sm">
 
@@ -1036,9 +1097,8 @@ function RoadmapSection({
           </Link>
         ) : !retakeDone ? (
           <Link href={materialsHref} className="sp-btn sp-btn-primary w-fit shrink-0 px-4 py-2.5 text-sm">
-            <IconBook size={15} />
-
-            {tx("Học lại & tự kiểm tra")}
+            <IconRepeat size={15} />
+            {tx("Vào ôn")}
           </Link>
         ) : null}
       </div>

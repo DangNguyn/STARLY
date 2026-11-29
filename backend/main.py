@@ -13,12 +13,16 @@ from pydantic import BaseModel, Field
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID, uuid4
 from typing import Literal
-from document_processor import extract_text, split_into_chunks
+from document_processor import count_text_pages, extract_text, split_into_chunks
 from groq_client import generate_text
 from ai_text import generate_light_text
 from claude_client import generate_claude_text
 from flashcard_quality import cards_look_ok, parse_cards_json
-from claude_client import is_claude_configured
+from claude_client import claude_health, is_claude_configured
+from read_cache import cached_read, install_write_hooks
+
+# Mọi lệnh ghi Supabase xoá bộ nhớ đệm của các API chỉ đọc (read_cache.py)
+install_write_hooks()
 from document_analyzer import (
     analyze_document_with_claude,
     build_outline,
@@ -44,35 +48,6 @@ from flashcard_decks import router as flashcard_decks_router
 
 # Đọc biến môi trường
 load_dotenv()
-
-
-def parse_ai_json(raw_text: str):
-    """
-    Chuyển nội dung JSON do AI trả về thành Python object.
-    """
-
-    text = raw_text.strip()
-
-    # Loại bỏ Markdown code fence nếu có
-    text = re.sub(
-        r"^```(?:json)?\s*|\s*```$",
-        "",
-        text,
-        flags=re.IGNORECASE
-    ).strip()
-
-    try:
-        return json.loads(text)
-
-    except json.JSONDecodeError:
-        # Thử lấy phần JSON object trong nội dung trả về
-        start = text.find("{")
-        end = text.rfind("}")
-
-        if start == -1 or end == -1 or end < start:
-            raise ValueError("AI không trả về JSON hợp lệ.")
-
-        return json.loads(text[start:end + 1])
 
 
 def create_topic_source_key(hierarchy: str, name: str):
@@ -122,25 +97,6 @@ def get_main_topic_title(value: str) -> str:
     title = re.sub(r"[.;:,|]+\s*$", "", title)
     title = re.sub(r"\s{2,}", " ", title).strip()
     return title or "Chủ đề học tập"
-
-
-def get_section_heading(value: str) -> str:
-    """Clean a lesson heading while preserving its source section number."""
-    heading = str(value or "").strip()
-    heading = re.sub(
-        r"^\s*(?:(?:\d{1,2}[/-]){2}\d{2,4}|\d{4}[/-]\d{1,2}[/-]\d{1,2})\s*[-–—:.,]?\s*",
-        "",
-        heading
-    )
-    heading = re.sub(
-        r"^\s*(?:chapter|chương)\s*\d+\s*[:.-]?\s*",
-        "",
-        heading,
-        flags=re.IGNORECASE
-    )
-    heading = re.sub(r"[.;:,|]+\s*$", "", heading)
-    heading = re.sub(r"\s{2,}", " ", heading).strip()
-    return heading or "Nội dung học tập"
 
 
 def is_generic_topic_name(value: str) -> bool:
@@ -246,60 +202,6 @@ def is_heading_or_metadata_line(value: str) -> bool:
     return bool(HEADING_OR_METADATA_PATTERN.match(candidate.strip()))
 
 
-def extract_vocabulary_rows(raw_content: str):
-    """Extract common word/POS/pronunciation/meaning sequences into rows."""
-    content = re.sub(r"\s+", " ", str(raw_content or "")).strip()
-    marker = re.search(r"\b(?:nghĩa|meaning)\b", content, flags=re.IGNORECASE)
-
-    if marker:
-        content = content[marker.end():].strip(" :-")
-
-    if not content:
-        return []
-
-    part_of_speech = (
-        r"adj|adv|v|n|prep|pron|conj|"
-        r"tính từ|động từ|danh từ|trạng từ"
-    )
-    entry_pattern = re.compile(
-        rf"(?P<word>[A-Za-z][A-Za-z' -]*?)\s*"
-        rf"\((?P<pos>{part_of_speech})\)\s*"
-        rf"(?P<details>.*?)(?=\s+[A-Za-z][A-Za-z' -]*\s*"
-        rf"\((?:{part_of_speech})\)|$)",
-        flags=re.IGNORECASE
-    )
-
-    rows = []
-
-    for match in entry_pattern.finditer(content):
-        word = match.group("word").strip(" -")
-        details = match.group("details").strip()
-        pronunciation_match = re.match(
-            r"(?P<pronunciation>/[^/]+/)\s*(?P<meaning>.*)",
-            details
-        )
-        pronunciation = (
-            pronunciation_match.group("pronunciation").strip()
-            if pronunciation_match
-            else ""
-        )
-        meaning = (
-            pronunciation_match.group("meaning").strip()
-            if pronunciation_match
-            else details
-        )
-
-        if word and meaning:
-            rows.append([
-                word,
-                match.group("pos").strip(),
-                pronunciation,
-                meaning.rstrip(" .;")
-            ])
-
-    return rows[:30]
-
-
 def extract_learning_lines(raw_content: str):
     """Remove common document noise before the fallback lesson is built."""
     lines = []
@@ -322,72 +224,6 @@ def extract_learning_lines(raw_content: str):
     return lines
 
 
-def get_learning_bullets(heading: str, raw_content: str):
-    """Keep concise learning statements while excluding section labels."""
-    normalized_heading = get_main_topic_title(
-        heading
-    ).casefold()
-    bullets = []
-
-    for line in extract_learning_lines(raw_content):
-        if is_heading_or_metadata_line(line):
-            continue
-
-        parts = [
-            part.strip()
-            for part in re.split(r"\s*\n\s*", line)
-            if part.strip()
-        ]
-
-        for part in parts:
-            part = re.sub(r"^(?:[-*•]|\d+[.)])\s*", "", part).strip()
-            normalized_part = get_main_topic_title(part).casefold()
-
-            if not part or normalized_part == normalized_heading:
-                continue
-
-            if re.match(
-                r"^\s*(?:\d+\.)+\d*\s+\S",
-                part
-            ):
-                continue
-
-            if re.match(
-                r"^\s*(?:chapter|chương|unit|lesson|module|"
-                r"part|bài)\b",
-                part,
-                flags=re.IGNORECASE
-            ):
-                continue
-
-            if len(part) > 180:
-                sentences = [
-                    sentence.strip()
-                    for sentence in re.split(
-                        r"(?<=[.!?])\s+",
-                        part
-                    )
-                    if sentence.strip()
-                ]
-                bullets.extend(sentences or [part[:180].rstrip() + "..."])
-            else:
-                bullets.append(part)
-
-    unique_bullets = []
-    seen_bullets = set()
-
-    for bullet in bullets:
-        normalized_bullet = bullet.casefold()
-
-        if normalized_bullet in seen_bullets:
-            continue
-
-        seen_bullets.add(normalized_bullet)
-        unique_bullets.append(bullet)
-
-    return unique_bullets[:5]
-
-
 def is_structural_heading(value: str) -> bool:
     candidate = re.sub(
         r"^(?:[-*•]|\d+[.)])\s*",
@@ -407,105 +243,6 @@ def is_structural_heading(value: str) -> bool:
             candidate
         )
     )
-
-
-def extract_structural_sections(raw_content: str):
-    """Split content when the source explicitly contains Unit/Chapter headings."""
-    groups = []
-    current_heading = None
-    current_lines = []
-    preamble = []
-
-    for line in extract_learning_lines(raw_content):
-        clean_line = re.sub(
-            r"^(?:[-*•]|\d+[.)])\s*",
-            "",
-            line
-        ).strip()
-
-        if is_structural_heading(clean_line):
-            if current_heading:
-                groups.append((current_heading, current_lines))
-
-            current_heading = get_main_topic_title(clean_line)
-            current_lines = []
-            continue
-
-        if current_heading:
-            current_lines.append(clean_line)
-        else:
-            preamble.append(clean_line)
-
-    if current_heading:
-        groups.append((current_heading, current_lines))
-
-    return preamble, groups
-
-
-def build_fallback_section(raw_content: str, page_number=None):
-    """Create a concise lesson from text when the AI provider is unavailable."""
-    lines = extract_learning_lines(raw_content)
-
-    if not lines:
-        return None
-
-    first_line = lines[0]
-    is_explicit_heading = re.match(
-        r"^\s*(?:unit|chapter|lesson|module|part|chương|bài)\b",
-        first_line,
-        flags=re.IGNORECASE
-    )
-    looks_like_heading = (
-        bool(is_explicit_heading)
-        or (
-            len(first_line) <= 120
-            and not re.search(r"[.!?;:]$", first_line)
-            and not first_line.startswith(("-", "•", "*"))
-        )
-    )
-
-    heading = (
-        get_main_topic_title(first_line)
-        if looks_like_heading
-        else "Nội dung học tập"
-    )
-    content_lines = lines[1:] if looks_like_heading else lines
-    content_text = " ".join(content_lines).strip()
-
-    sentences = [
-        sentence.strip()
-        for sentence in re.split(
-            r"(?<=[.!?])\s+",
-            content_text
-        )
-        if sentence.strip()
-    ]
-
-    if not sentences and content_text:
-        sentences = [
-            item.strip()
-            for item in re.split(r"\s*[•-]\s*", content_text)
-            if item.strip()
-        ]
-
-    if not sentences:
-        return None
-
-    return {
-        "heading": heading or (
-            f"Nội dung trang {page_number}"
-            if page_number is not None
-            else "Nội dung học tập"
-        ),
-        "content": "\n".join(sentences[:4])[:700],
-        "key_points": [
-            point[:220]
-            for point in sentences[:4]
-            if point.casefold() != heading.casefold()
-        ],
-        "table": None,
-        "subsections": []
-    }
 
 
 def generate_study_dates(
@@ -610,531 +347,46 @@ def start_email_notifications():
     start_scheduler()
 
 
-
-
-def analyze_chunk_batch(chunks, language: str = "vi"):
-    """
-    Phân tích các đoạn tài liệu và tạo chủ đề học tập
-    có cấu trúc mục, tiểu mục và ý chính.
-
-    Đảm bảo:
-    - Chỉ sử dụng chunk_index có trong dữ liệu đầu vào.
-    - Không để một chunk bị phân bổ vào nhiều chủ đề.
-    - Không bỏ sót chunk khi AI trả thiếu dữ liệu.
-    - Nội dung học được chia thành các mục riêng biệt.
-    - Chuẩn hóa dữ liệu AI trước khi lưu vào database.
-    """
-
-    if not chunks:
-        return []
-
-    chunk_contents = []
-    valid_chunk_indices = set()
-    chunk_by_index = {}
-
-    for chunk in chunks:
-        try:
-            chunk_index = int(chunk["chunk_index"])
-        except (KeyError, TypeError, ValueError):
-            continue
-
-        if chunk_index in valid_chunk_indices:
-            continue
-
-        valid_chunk_indices.add(chunk_index)
-        chunk_by_index[chunk_index] = chunk
-
-        chunk_contents.append({
-            "chunk_index": chunk_index,
-            "page_number": chunk.get("page_number"),
-            "content": str(chunk.get("content") or "")
-        })
-
-    if not chunk_contents:
-        raise ValueError(
-            "Không tìm thấy đoạn tài liệu hợp lệ để phân tích."
+def _require_claude():
+    """Tài liệu mới cần Claude chia chương + viết tóm tắt; Claude lỗi thì chặn, không âm thầm tạo bài kém bằng dự phòng."""
+    ok, reason = claude_health()
+    if not ok:
+        raise HTTPException(
+            status_code=503,
+            detail=f"AI chính (Claude) đang lỗi: {reason}. Tài liệu chưa được tải lên, hãy thử lại sau khi sửa.",
         )
 
-    prompt = f"""
-Bạn là chuyên gia thiết kế nội dung học tập cho sinh viên đại học.
 
-Nhiệm vụ: phân tích tài liệu, chia thành các chủ đề học tập
-và biên soạn nội dung học ngắn gọn, có cấu trúc rõ ràng.
+@app.get("/api/ai-status")
+def get_ai_status():
+    """Trang tạo kế hoạch hỏi trước khi tạo môn/kế hoạch, để không tạo kế hoạch rỗng khi Claude lỗi."""
+    ok, reason = claude_health()
+    return {"claude_ok": ok, "reason": reason}
 
-{language_rule(language)}
 
-YÊU CẦU PHÂN TÍCH:
+@app.on_event("startup")
+def warn_if_claude_down():
+    def check():
+        ok, reason = claude_health()
+        if not ok:
+            print("\n" + "!" * 70 + f"\nCẢNH BÁO: Claude không dùng được ({reason}).\n"
+                  "Tải tài liệu mới sẽ bị chặn; quiz, đánh giá... đang chạy bằng Groq.\n" + "!" * 70 + "\n")
+    threading.Thread(target=check, daemon=True).start()
 
-1. Chỉ sử dụng kiến thức có trong tài liệu được cung cấp.
-2. Không tự bổ sung kiến thức ngoài tài liệu.
-3. Giữ nguyên tên chương, mục và tiểu mục nếu tài liệu có.
-4. Nếu không có tiêu đề, đặt tên ngắn gọn, đúng nội dung.
-5. Không tạo chủ đề trùng lặp.
-6. Mỗi chủ đề có hierarchy thể hiện vị trí trong giáo trình.
-7. difficulty_level là số nguyên từ 1 đến 5.
-8. estimated_minutes là thời gian học dự kiến.
-9. source_chunk_indices phải chứa đúng các chunk được sử dụng.
-10. Chỉ sử dụng chunk_index xuất hiện trong dữ liệu đầu vào.
-11. Không tự tạo chunk_index.
-12. Phải phân bổ TOÀN BỘ các chunk đầu vào.
-13. Mỗi chunk chỉ được gán vào MỘT chủ đề phù hợp nhất.
-14. Nếu đoạn văn là phần tiếp nối của chủ đề trước,
-    hãy gộp vào chủ đề đó.
 
-YÊU CẦU QUAN TRỌNG VỀ NỘI DUNG HỌC:
-
-15. Chỉ giữ kiến thức thực sự cần học của chủ đề:
-    định nghĩa, từ vựng, quy tắc, đặc điểm, nguyên lý,
-    quy trình, công thức, ví dụ và thông tin giải thích.
-16. Loại bỏ ngày tháng, số trang, đầu trang, chân trang,
-    mục lục, lời chào, quảng cáo, chỉ dẫn thao tác,
-    dòng "Tip", "Note", "Lưu ý", "Chú thích" hoặc metadata
-    không phải kiến thức của bài.
-17. Không sao chép toàn bộ giáo trình thành các đoạn văn dài.
-18. Phải nhận diện đúng cấu trúc: tên tài liệu/chương/unit là heading
-    hoặc hierarchy; đề mục như Vocabulary, Grammar, Reading là heading;
-    phần giải thích và dữ liệu bên dưới mới là content của đề mục đó.
-19. Heading chỉ là tên mục; giữ nguyên số mục của tài liệu như
-    1.1 hoặc 1.1.1 nếu có, nhưng không đưa nội dung, ngày tháng
-    hoặc tên tài liệu vào content.
-20. Content phải là phần giải thích kiến thức thật của mục,
-    chỉ gồm tối đa 5 ý chính ngắn, mỗi ý một dòng, mỗi ý không quá
-    180 ký tự. Không viết thành đoạn văn dài.
-    Không được đưa heading, tên tài liệu, tên Unit/Chapter, số mục 1.1
-    hoặc nhãn "Tip/Note" vào content.
-21. key_points gồm 2-5 ý kiến thức ngắn lấy từ content;
-    tuyệt đối không dùng lại heading, tên Unit, dòng Tip,
-    dòng Chú thích hoặc tiêu đề phụ làm key_points.
-22. Nếu dữ liệu là Vocabulary/Từ vựng, bắt buộc dùng table với
-    headers ["Từ", "Loại từ", "Phiên âm", "Nghĩa"], mỗi từ một dòng.
-    Không dồn danh sách từ vựng vào content.
-23. Nếu dữ liệu có cấu trúc so sánh, phân loại, thuật ngữ,
-    công thức hoặc quy trình theo cột, hãy dùng table thay vì
-    dồn thành một đoạn văn.
-24. Chỉ tạo tiểu mục khi nội dung thực sự có cấu trúc.
-25. Không chia nhỏ một ý thành quá nhiều mục vụn vặt.
-26. Không lặp lại cùng một kiến thức ở nhiều mục.
-
-CẤU TRÚC content_sections:
-
-Mỗi chủ đề có danh sách content_sections.
-Mỗi phần tử gồm:
-
-- heading: tiêu đề mục hoặc tiểu mục.
-- content: chuỗi các ý chính ngắn gọn, mỗi ý cách nhau bằng ký tự xuống dòng.
-- key_points: danh sách các ý chính.
-- table: bảng kiến thức nếu phù hợp, gồm headers và rows.
-- subsections: danh sách các tiểu mục con,
-  sử dụng cùng cấu trúc trên.
-
-DỮ LIỆU TÀI LIỆU:
-
-{json.dumps(chunk_contents, ensure_ascii=False)}
-
-Trả về JSON theo cấu trúc:
-
-{{
-    "topics": [
-        {{
-            "hierarchy": "Chương 1 > Mục 1.1",
-            "name": "Tên chủ đề",
-            "description": "Mô tả ngắn gọn chủ đề",
-            "difficulty_level": 3,
-            "estimated_minutes": 30,
-            "source_chunk_indices": [0, 1],
-            "content_sections": [
-                {{
-                    "heading": "Khái niệm cơ bản",
-                    "content": "Ý chính thứ nhất.\nÝ chính thứ hai.",
-                    "key_points": [
-                        "Ý chính thứ nhất",
-                        "Ý chính thứ hai"
-                    ],
-                    "table": {
-                        "headers": ["Thuật ngữ", "Ý nghĩa"],
-                        "rows": [["address", "địa chỉ"]]
-                    },
-                    "subsections": [
-                        {{
-                            "heading": "Đặc điểm",
-                            "content": "Ý chính của tiểu mục.",
-                            "key_points": [
-                                "Đặc điểm quan trọng"
-                            ],
-                            "subsections": []
-                        }}
-                    ]
-                }}
-            ]
-        }}
-    ]
-}}
-
-Chỉ trả về JSON hợp lệ.
-"""
-
-    raw_result = generate_text(prompt)
-    result = parse_ai_json(raw_result)
-
-    if not isinstance(result, dict):
-        raise ValueError(
-            "Kết quả phân tích tài liệu không hợp lệ."
+@app.on_event("startup")
+def check_flow_l4_columns():
+    try:
+        supabase.table("review_plans").select("final_quiz_id, needs_attention").limit(1).execute()
+    except Exception as error:
+        print(
+            "CẢNH BÁO: Supabase thiếu cột review_plans.final_quiz_id/needs_attention."
+            " Bài ôn trượt sẽ không tạo được bài tổng hợp 20 câu."
+            " Hãy chạy backend/supabase_flow_l4.sql.",
+            str(error)[:200],
         )
 
-    ai_topics = result.get("topics", [])
 
-    if not isinstance(ai_topics, list):
-        raise ValueError(
-            "Danh sách chủ đề AI trả về không hợp lệ."
-        )
-
-    def normalize_section(raw_section, depth=0):
-        if not isinstance(raw_section, dict) or depth > 4:
-            return None
-
-        raw_heading = str(
-            raw_section.get("heading") or ""
-        ).strip()
-
-        if not raw_heading:
-            return None
-
-        if NON_LEARNING_LINE_PATTERN.match(raw_heading):
-            return None
-
-        heading = get_section_heading(raw_heading)
-
-        raw_content = str(
-            raw_section.get("content") or ""
-        ).strip()
-        preamble, structural_sections = (
-            extract_structural_sections(raw_content)
-        )
-
-        generated_subsections = []
-
-        if structural_sections:
-            if is_generic_topic_name(heading):
-                heading = structural_sections[0][0]
-                content_source = "\n".join(
-                    preamble + structural_sections[0][1]
-                )
-                structural_sections = structural_sections[1:]
-            else:
-                content_source = raw_content
-
-            for subsection_heading, subsection_lines in (
-                structural_sections
-            ):
-                subsection_content = get_learning_bullets(
-                    subsection_heading,
-                    "\n".join(subsection_lines)
-                )
-
-                if subsection_content:
-                    generated_subsections.append({
-                        "heading": subsection_heading,
-                        "content": "\n".join(subsection_content),
-                        "key_points": [],
-                        "table": None,
-                        "subsections": []
-                    })
-        else:
-            content_source = raw_content
-
-        content = get_learning_bullets(
-            heading,
-            content_source
-        )
-
-        raw_key_points = raw_section.get("key_points", [])
-        key_points = []
-
-        if isinstance(raw_key_points, list):
-            for point in raw_key_points:
-                point_text = str(point or "").strip()
-
-                if point_text and point_text not in key_points:
-                    key_points.append(point_text)
-
-                if len(key_points) >= 8:
-                    break
-
-        raw_subsections = raw_section.get("subsections", [])
-        subsections = []
-
-        if isinstance(raw_subsections, list):
-            for child in raw_subsections:
-                normalized_child = normalize_section(
-                    child,
-                    depth + 1
-                )
-
-                if normalized_child:
-                    subsections.append(normalized_child)
-
-        subsections = generated_subsections + subsections
-
-        key_points = get_content_key_points(
-            heading,
-            key_points
-        )
-
-        table = None
-        raw_table = raw_section.get("table")
-
-        if isinstance(raw_table, dict):
-            raw_headers = raw_table.get("headers", [])
-            raw_rows = raw_table.get("rows", [])
-
-            if (
-                isinstance(raw_headers, list)
-                and len(raw_headers) >= 2
-                and isinstance(raw_rows, list)
-            ):
-                headers = [
-                    str(header).strip()
-                    for header in raw_headers
-                    if str(header).strip()
-                ]
-                rows = []
-
-                for raw_row in raw_rows:
-                    if not isinstance(raw_row, list):
-                        continue
-
-                    row = [
-                        str(cell).strip()
-                        for cell in raw_row[:len(headers)]
-                    ]
-
-                    if len(row) == len(headers) and any(row):
-                        rows.append(row)
-
-                if headers and rows:
-                    table = {
-                        "headers": headers[:6],
-                        "rows": rows[:20]
-                    }
-
-        vocabulary_heading = re.search(
-            r"\b(?:vocabulary|từ vựng)\b",
-            heading,
-            flags=re.IGNORECASE
-        )
-        vocabulary_content = re.search(
-            r"\b(?:vocabulary|từ vựng)\b",
-            raw_content,
-            flags=re.IGNORECASE
-        )
-        if not table and (
-            vocabulary_heading
-            or (
-                vocabulary_content
-                and is_generic_topic_name(heading)
-            )
-        ):
-            vocabulary_rows = extract_vocabulary_rows(raw_content)
-
-            if vocabulary_rows:
-                table = {
-                    "headers": [
-                        "Từ",
-                        "Loại từ",
-                        "Phiên âm",
-                        "Nghĩa"
-                    ],
-                    "rows": vocabulary_rows
-                }
-                content = []
-                key_points = []
-
-        if not content and key_points:
-            content = get_learning_bullets(
-                heading,
-                "\n".join(key_points)
-            )
-
-        if not content and not key_points and not table and not subsections:
-            return None
-
-        return {
-            "heading": heading,
-            "content": "\n".join(content),
-            "key_points": key_points,
-            "table": table,
-            "subsections": subsections
-        }
-
-    normalized_topics = []
-    assigned_chunk_indices = set()
-
-    for topic in ai_topics:
-        if not isinstance(topic, dict):
-            continue
-
-        raw_indices = topic.get("source_chunk_indices", [])
-
-        if not isinstance(raw_indices, list):
-            continue
-
-        topic_indices = []
-
-        for raw_index in raw_indices:
-            try:
-                chunk_index = int(raw_index)
-            except (TypeError, ValueError):
-                continue
-
-            if chunk_index not in valid_chunk_indices:
-                continue
-
-            if chunk_index in assigned_chunk_indices:
-                continue
-
-            if chunk_index in topic_indices:
-                continue
-
-            topic_indices.append(chunk_index)
-
-        if not topic_indices:
-            continue
-
-        name = str(topic.get("name") or "").strip()
-
-        if not name:
-            name = "Chủ đề học tập"
-
-        hierarchy = str(
-            topic.get("hierarchy") or "Nội dung giáo trình"
-        ).strip()
-
-        description = str(
-            topic.get("description") or ""
-        ).strip()
-
-        if not description:
-            description = (
-                "Nội dung học tập được trích xuất từ giáo trình: "
-                + name
-            )
-
-        try:
-            difficulty_level = int(
-                topic.get("difficulty_level", 3)
-            )
-        except (TypeError, ValueError):
-            difficulty_level = 3
-
-        difficulty_level = max(
-            1,
-            min(5, difficulty_level)
-        )
-
-        try:
-            estimated_minutes = int(
-                topic.get("estimated_minutes", 15)
-            )
-        except (TypeError, ValueError):
-            estimated_minutes = 15
-
-        estimated_minutes = max(
-            5,
-            estimated_minutes
-        )
-
-        raw_sections = topic.get("content_sections", [])
-        content_sections = []
-
-        if isinstance(raw_sections, list):
-            for raw_section in raw_sections:
-                normalized_section = normalize_section(
-                    raw_section
-                )
-
-                if normalized_section:
-                    content_sections.append(normalized_section)
-
-        if not content_sections:
-            content_sections = [{
-                "heading": name,
-                "content": description,
-                "key_points": [],
-                "subsections": []
-            }]
-
-        normalized_topics.append({
-            "hierarchy": hierarchy,
-            "name": name,
-            "description": description,
-            "difficulty_level": difficulty_level,
-            "estimated_minutes": estimated_minutes,
-            "source_chunk_indices": topic_indices,
-            "content_sections": content_sections
-        })
-
-        assigned_chunk_indices.update(topic_indices)
-
-    # Bảo đảm không bỏ sót nội dung khi AI phân tích thiếu chunk.
-    missing_chunk_indices = [
-        chunk_index
-        for chunk_index in sorted(valid_chunk_indices)
-        if chunk_index not in assigned_chunk_indices
-    ]
-
-    if missing_chunk_indices:
-        missing_chunks = [
-            chunk_by_index[index]
-            for index in missing_chunk_indices
-        ]
-
-        page_numbers = sorted({
-            str(chunk.get("page_number"))
-            for chunk in missing_chunks
-            if chunk.get("page_number") is not None
-        })
-
-        page_description = (
-            " Các trang liên quan: "
-            + ", ".join(page_numbers)
-            if page_numbers
-            else ""
-        )
-
-        fallback_sections = []
-
-        for chunk in missing_chunks:
-            fallback_section = build_fallback_section(
-                chunk.get("content") or "",
-                chunk.get("page_number")
-            )
-
-            if fallback_section:
-                fallback_sections.append(fallback_section)
-
-        normalized_topics.append({
-            "hierarchy": "Nội dung bổ sung",
-            "name": "Nội dung chưa được phân loại",
-            "description": (
-                "Các đoạn giáo trình AI chưa phân loại được. "
-                "Nội dung gốc vẫn được giữ lại để sinh viên học."
-                + page_description
-            ),
-            "difficulty_level": 2,
-            "estimated_minutes": max(
-                10,
-                len(missing_chunk_indices) * 5
-            ),
-            "source_chunk_indices": missing_chunk_indices,
-            "content_sections": fallback_sections
-        })
-
-    if not normalized_topics:
-        raise ValueError(
-            "AI không tạo được chủ đề học tập từ tài liệu."
-        )
-
-    return normalized_topics
 
 
 # ==============================
@@ -1297,6 +549,7 @@ def create_subject(subject: SubjectCreate):
 
 
 @app.get("/api/subjects")
+@cached_read
 def get_subjects():
     try:
         response = (
@@ -1367,7 +620,59 @@ def create_exam_plan(plan: ExamPlanCreate):
 
 
 
+@app.delete("/api/exam-plans/{exam_plan_id}/abandon")
+def abandon_empty_exam_plan(exam_plan_id: UUID):
+    """
+    Dọn kế hoạch tạo dở khi bước đọc tài liệu lỗi (trang tạo kế hoạch gọi).
+    Chỉ xoá được kế hoạch CHƯA có buổi học nào; kèm tài liệu, đoạn, bài học, file và môn (nếu môn không còn kế hoạch khác).
+    """
+    user_id = current_user_id()
+    plan_id = str(exam_plan_id)
+    plan = (
+        supabase.table("exam_plans").select("id, subject_id").eq("id", plan_id).eq("user_id", user_id).limit(1).execute()
+    ).data or []
+    if not plan:
+        raise HTTPException(status_code=404, detail="Không tìm thấy kế hoạch.")
+    topic_ids = [
+        str(row["id"])
+        for row in (supabase.table("topics").select("id").eq("exam_plan_id", plan_id).eq("user_id", user_id).execute()).data or []
+    ]
+    if topic_ids:
+        sessions = (
+            supabase.table("study_sessions").select("id").in_("topic_id", topic_ids).eq("user_id", user_id).limit(1).execute()
+        ).data or []
+        if sessions:
+            raise HTTPException(status_code=409, detail="Kế hoạch đã có lịch học, không xoá tự động.")
+
+    materials = (
+        supabase.table("study_materials").select("id, storage_path").eq("exam_plan_id", plan_id).eq("user_id", user_id).execute()
+    ).data or []
+    paths = [row["storage_path"] for row in materials if row.get("storage_path")]
+    if paths:
+        try:
+            supabase.storage.from_("study-materials").remove(paths)
+        except Exception as error:
+            print("Không xoá được file tài liệu trên Storage:", str(error))
+    for material in materials:
+        supabase.table("material_chunks").delete().eq("material_id", str(material["id"])).execute()
+    if materials:
+        supabase.table("study_materials").delete().eq("exam_plan_id", plan_id).eq("user_id", user_id).execute()
+    if topic_ids:
+        supabase.table("topics").delete().eq("exam_plan_id", plan_id).eq("user_id", user_id).execute()
+    supabase.table("exam_plans").delete().eq("id", plan_id).eq("user_id", user_id).execute()
+
+    subject_id = plan[0].get("subject_id")
+    if subject_id:
+        others = (
+            supabase.table("exam_plans").select("id").eq("subject_id", subject_id).eq("user_id", user_id).limit(1).execute()
+        ).data or []
+        if not others:
+            supabase.table("subjects").delete().eq("id", subject_id).eq("user_id", user_id).execute()
+    return {"success": True, "deleted_plan_id": plan_id}
+
+
 @app.get("/api/exam-plans")
+@cached_read
 def get_exam_plans():
     try:
         # 1. Lấy danh sách kế hoạch
@@ -1989,7 +1294,10 @@ def _exam_plan_id_for_review_plan(review_plan) -> str | None:
 
 
 def _final_lock_for_plan(exam_plan_id) -> dict | None:
-    """Review plan đang chờ bài tổng hợp (khoá kế hoạch), nếu có."""
+    """
+    Kế hoạch đang khoá chờ bài tổng hợp, nếu có. Trả về buổi chờ đầu tiên, kèm
+    "pending" là MỌI buổi đang chờ: buổi nào trong đó cũng vào ôn và làm được.
+    """
     if not exam_plan_id:
         return None
     try:
@@ -1998,31 +1306,63 @@ def _final_lock_for_plan(exam_plan_id) -> dict | None:
             .select("id, status, final_quiz_id, retake_quiz_id, review_items, review_study_completed_at")
             .eq("user_id", current_user_id())
             .eq("status", "final_required")
+            .order("created_at")  # nhiều bài tổng hợp chờ: làm lần lượt, cũ trước
             .execute()
         ).data or []
     except Exception as error:
         # Chưa chạy SQL thêm cột final_quiz_id: coi như không khoá
         print("Chưa đọc được trạng thái khoá kế hoạch:", str(error)[:200])
         return None
+    pending = []
     for plan in plans:
         if _exam_plan_id_for_review_plan(plan) == str(exam_plan_id):
-            origin = _origin_session_id(plan)
-            return {
+            pending.append({
                 "review_plan_id": str(plan["id"]),
                 "final_quiz_id": str(plan["final_quiz_id"]) if plan.get("final_quiz_id") else None,
-                "origin_session_id": origin,
-                "session_order": _session_order_in_plan(origin) if origin else None,
+                "origin_session_id": _origin_session_id(plan),
+                "session_order": None,
                 "review_done": bool(plan.get("review_study_completed_at")),
-            }
+            })
+    if not pending:
+        return None
+    # Số buổi: tải danh sách buổi của kế hoạch MỘT lần (không truy vấn lại cho từng buổi chờ)
+    topic_ids = [
+        str(row["id"])
+        for row in (
+            supabase.table("topics").select("id").eq("exam_plan_id", str(exam_plan_id))
+            .eq("user_id", current_user_id()).execute()
+        ).data or []
+    ]
+    ordered = sorted(
+        (
+            supabase.table("study_sessions").select("id, scheduled_start").in_("topic_id", topic_ids)
+            .eq("user_id", current_user_id()).execute()
+        ).data or [] if topic_ids else [],
+        key=lambda item: (str(item.get("scheduled_start") or ""), str(item.get("id"))),
+    )
+    order_of = {str(item.get("id")): index for index, item in enumerate(ordered, start=1)}
+    for item in pending:
+        item["session_order"] = order_of.get(str(item["origin_session_id"]))
+    pending.sort(key=lambda item: item["session_order"] or 0)
+    return {**pending[0], "pending": pending}
+
+
+def _pending_final(lock: dict | None, session_id=None, review_plan_id=None) -> dict | None:
+    """Buổi đang chờ bài tổng hợp khớp session/review plan (None nếu không thuộc danh sách chờ)."""
+    for item in (lock or {}).get("pending") or ([lock] if lock else []):
+        if session_id and str(session_id) == str(item.get("origin_session_id")):
+            return item
+        if review_plan_id and str(review_plan_id) == item["review_plan_id"]:
+            return item
     return None
 
 
 def final_lock_reason(lock: dict) -> str:
-    order = lock.get("session_order")
-    where = f"của buổi {order}" if order else "đang chờ"
+    orders = [item.get("session_order") for item in lock.get("pending") or [lock] if item.get("session_order")]
+    where = ("buổi " + ", ".join(str(order) for order in orders)) if orders else "một buổi"
     return (
-        f"Kế hoạch đang tạm khoá: bài kiểm tra lại {where} chưa đạt 80%. "
-        "Hãy ôn lại buổi đó và làm bài tổng hợp 20 câu, xong sẽ mở khoá."
+        f"Kế hoạch đang tạm khoá: bài kiểm tra lại của {where} chưa đạt 80%. "
+        "Hãy ôn câu sai và làm bài tổng hợp 20 câu của các buổi đó, xong sẽ mở khoá."
     )
 
 
@@ -2030,10 +1370,9 @@ def _raise_if_plan_locked(exam_plan_id, allow_session_id=None, allow_review_plan
     lock = _final_lock_for_plan(exam_plan_id)
     if not lock:
         return None
-    if allow_session_id and str(allow_session_id) == str(lock.get("origin_session_id")):
-        return lock
-    if allow_review_plan_id and str(allow_review_plan_id) == lock["review_plan_id"]:
-        return lock
+    match = _pending_final(lock, allow_session_id, allow_review_plan_id)
+    if match:
+        return match
     raise HTTPException(status_code=403, detail=final_lock_reason(lock))
 
 
@@ -2894,7 +2233,7 @@ def generate_exam_schedule(
 
             chunk_response = (
                 supabase.table("material_chunks")
-                .select("id, chunk_index")
+                .select("id, chunk_index, material_id")
                 .eq("user_id", current_user_id())
                 .in_("id", batch_ids)
                 .execute()
@@ -2912,6 +2251,21 @@ def generate_exam_schedule(
             str(item["id"]): int(item.get("chunk_index") or 0)
             for item in existing_chunks
         }
+        # Môn nhiều file: mỗi file đánh số đoạn từ 0, nên phải xếp theo (thứ tự file, thứ tự đoạn).
+        # Thứ tự file = thứ tự tải lên (trang tạo kế hoạch tải lần lượt theo thứ tự người dùng xếp).
+        material_rows = (
+            supabase.table("study_materials")
+            .select("id, created_at")
+            .eq("exam_plan_id", str(exam_plan_id))
+            .eq("user_id", current_user_id())
+            .order("created_at")
+            .execute()
+        ).data or []
+        file_rank_by_material = {str(row["id"]): rank for rank, row in enumerate(material_rows)}
+        file_rank_by_chunk = {
+            str(item["id"]): file_rank_by_material.get(str(item.get("material_id")), 0)
+            for item in existing_chunks
+        }
         missing_chunk_ids = all_chunk_ids - existing_chunk_ids
 
         if missing_chunk_ids:
@@ -2923,41 +2277,33 @@ def generate_exam_schedule(
                 )
             )
 
-        # 8. Phân bổ nội dung theo đúng thứ tự chunk trong tài liệu.
-        # Gom tất cả chunk của các chủ đề rồi sắp xếp toàn cục theo chunk_index,
-        # tránh trường hợp một chủ đề có các chunk rải rác làm đảo thứ tự chương.
+        # 8. Mỗi chủ đề (bài/buổi đã gom ở bước đọc tài liệu) là MỘT đơn vị xếp lịch: không cắt một bài
+        # sang nhiều ngày / nhiều buổi (29/11/2026: trước đây cắt theo từng đoạn, có bài thành 6 buổi
+        # mỗi buổi 1 đoạn và 6 bài kiểm tra trùng nhau). Xếp theo (thứ tự file, đoạn đầu của bài).
         ordered_assignments = []
 
         for topic in topics:
             topic_id = str(topic["id"])
-            topic_chunk_ids = topic_chunks[topic_id]
+            chunk_ids = sorted(
+                topic_chunks[topic_id],
+                key=lambda chunk_id: (file_rank_by_chunk.get(chunk_id, 0), chunk_index_by_id.get(chunk_id, 0)),
+            )
             hierarchy = str(topic.get("hierarchy") or "").strip()
             chapter_key = hierarchy.split(">")[0].strip() or topic_id
             topic["chapter_key"] = chapter_key
 
-            estimated_minutes = max(
-                1,
-                int(topic.get("estimated_minutes") or 30)
-            )
-            minutes_per_chunk = max(
-                1,
-                (
-                    estimated_minutes + len(topic_chunk_ids) - 1
-                ) // len(topic_chunk_ids)
-            )
-
-            for chunk_id in topic_chunk_ids:
-                ordered_assignments.append({
-                    "topic": topic,
-                    "topic_id": topic_id,
-                    "chunk_id": chunk_id,
-                    "chunk_index": chunk_index_by_id.get(chunk_id, 0),
-                    "minutes": min(minutes_per_chunk, daily_minutes),
-                    "chapter_key": chapter_key
-                })
+            ordered_assignments.append({
+                "topic": topic,
+                "topic_id": topic_id,
+                "chunk_ids": chunk_ids,
+                "chunk_index": chunk_index_by_id.get(chunk_ids[0], 0),
+                "file_rank": file_rank_by_chunk.get(chunk_ids[0], 0),
+                "minutes": min(max(1, int(topic.get("estimated_minutes") or 30)), daily_minutes),
+                "chapter_key": chapter_key
+            })
 
         ordered_assignments.sort(
-            key=lambda item: item["chunk_index"]
+            key=lambda item: (item["file_rank"], item["chunk_index"])
         )
 
         # Chế độ trọng tâm: chương trọng tâm học trước, nhiều thời gian hơn;
@@ -2966,10 +2312,11 @@ def generate_exam_schedule(
         assignment_weights = [1.0 for _ in ordered_assignments]
 
         if focus_mode:
+            # [đầu, cuối] (1 file) hoặc [đầu, cuối, thứ tự file] (môn nhiều file)
             focus_ranges = [
-                (min(pair), max(pair))
+                (min(pair[:2]), max(pair[:2]), pair[2] if len(pair) == 3 else None)
                 for pair in schedule_request.focus_ranges
-                if isinstance(pair, list) and len(pair) == 2
+                if isinstance(pair, list) and len(pair) in (2, 3)
             ]
             focus_names = {
                 re.sub(r"\s+", " ", name).strip().casefold()
@@ -2978,9 +2325,10 @@ def generate_exam_schedule(
             }
 
             for assignment in ordered_assignments:
-                index = assignment["chunk_index"]
                 assignment["is_focus"] = any(
-                    start <= index <= end for start, end in focus_ranges
+                    start <= chunk_index_by_id.get(chunk_id, 0) <= end and (rank is None or rank == assignment["file_rank"])
+                    for start, end, rank in focus_ranges
+                    for chunk_id in assignment["chunk_ids"]
                 ) or (
                     re.sub(r"\s+", " ", assignment["chapter_key"]).strip().casefold()
                     in focus_names
@@ -2996,7 +2344,7 @@ def generate_exam_schedule(
 
             if focus_total and skim_total:
                 ordered_assignments.sort(
-                    key=lambda item: (not item["is_focus"], item["chunk_index"])
+                    key=lambda item: (not item["is_focus"], item["file_rank"], item["chunk_index"])
                 )
                 assignment_weights = [
                     FOCUS_SHARE / focus_total if item["is_focus"] else SKIM_SHARE / skim_total
@@ -3004,6 +2352,17 @@ def generate_exam_schedule(
                 ]
             else:
                 focus_mode = focus_total > 0 and skim_total > 0
+
+        # P5 (28/11/2026): thiếu thời gian thì KHÔNG dồn phần dư vào ngày cuối.
+        # Nâng giới hạn mỗi ngày vừa đủ để chia đều nội dung qua mọi ngày đã chọn
+        # (cộng thêm một phần lớn nhất làm khoảng đệm), rồi trả cảnh báo để giao diện báo người học.
+        need_minutes = sum(item["minutes"] for item in ordered_assignments)
+        capacity_minutes = len(study_dates) * daily_minutes
+        tight = need_minutes > capacity_minutes
+        day_limit = daily_minutes
+        if tight and ordered_assignments:
+            largest_part = max(item["minutes"] for item in ordered_assignments)
+            day_limit = max(daily_minutes, -(-need_minutes // len(study_dates)) + largest_part)
 
         day_weights = [0.0 for _ in study_dates]
 
@@ -3014,24 +2373,33 @@ def generate_exam_schedule(
         assigned_chunk_ids = set()
         current_day_index = 0
         last_chapter_key = None
+        # Số lần đổi chương tính từ mỗi phần trở về sau: đủ ngày cho từng chương mới tách ngày
+        chapter_starts_from = [0] * (len(ordered_assignments) + 1)
+        for index in range(len(ordered_assignments) - 1, -1, -1):
+            starts_here = index > 0 and ordered_assignments[index]["chapter_key"] != ordered_assignments[index - 1]["chapter_key"]
+            chapter_starts_from[index] = chapter_starts_from[index + 1] + int(starts_here)
 
         for assignment_index, assignment in enumerate(
             ordered_assignments
         ):
             topic = assignment["topic"]
             topic_id = assignment["topic_id"]
-            chunk_id = assignment["chunk_id"]
+            chunk_ids = assignment["chunk_ids"]
             chunk_minutes = assignment["minutes"]
             chapter_key = assignment["chapter_key"]
 
-            if chunk_id in assigned_chunk_ids:
-                continue
-
+            # Sang chương mới thì sang ngày mới, chỉ khi số ngày còn lại đủ cho mọi chương còn lại
+            # (nhiều chương hơn số ngày thì chia đều như thường, không dồn phần dư vào ngày cuối).
+            # Thiếu thời gian thì cũng không tách, để khỏi phí chỗ trống.
             if (
-                last_chapter_key is not None
+                not tight
+                and last_chapter_key is not None
                 and chapter_key != last_chapter_key
                 and day_assignment_counts[current_day_index] > 0
-                and current_day_index + 1 < len(study_dates)
+                and len(study_dates) - current_day_index - 1 >= chapter_starts_from[assignment_index]
+                # và các ngày còn lại vẫn chia đều được phần còn lại (không dồn chương cuối vào ngày cuối)
+                and (len(study_dates) - current_day_index - 1) * -(-len(ordered_assignments) // len(study_dates))
+                >= len(ordered_assignments) - assignment_index
             ):
                 current_day_index += 1
 
@@ -3056,11 +2424,12 @@ def generate_exam_schedule(
                 ):
                     current_day_index += 1
             else:
+                # Chia đều: tính cả các phần đã xếp vào ngày đang xét
+                # (trước đây bỏ sót nên ngày đầu ít, ngày cuối dồn nhiều)
+                parts_left = remaining_assignments + day_assignment_counts[current_day_index]
                 target_assignments = max(
                     1,
-                    (
-                        remaining_assignments + remaining_days - 1
-                    ) // remaining_days
+                    (parts_left + remaining_days - 1) // remaining_days
                 )
 
                 if (
@@ -3074,30 +2443,31 @@ def generate_exam_schedule(
             # Chuyển ngày khi ngày hiện tại không còn đủ thời lượng.
             while (
                 current_day_index < len(study_dates)
-                and day_loads[current_day_index] + chunk_minutes > daily_minutes
+                and day_loads[current_day_index] + chunk_minutes > day_limit
             ):
                 if current_day_index + 1 < len(study_dates):
                     current_day_index += 1
                     continue
 
-                # Không bỏ toàn bộ kế hoạch khi tài liệu dài hơn
-                # tổng sức chứa trước ngày thi. Tạo thêm một slot học
-                # trong ngày cuối để vẫn lưu đủ nội dung tài liệu.
+                # Dự phòng hiếm gặp (đã nâng day_limit nên gần như không xảy ra):
+                # vẫn lưu đủ nội dung ở ngày cuối, tách buổi riêng, KHÔNG đặt lại
+                # bộ đếm để phần kiểm tra và cảnh báo thấy đúng số phút thật.
                 last_date_key = study_dates[-1].isoformat()
                 overflow_slots[last_date_key] = (
                     overflow_slots.get(last_date_key, 0) + 1
                 )
                 current_day_index = len(study_dates) - 1
-                day_loads[current_day_index] = 0
-                day_assignment_counts[current_day_index] = 0
+                tight = True
                 break
 
             study_date = study_dates[current_day_index]
+            # Buổi sau trong ngày bắt đầu nối tiếp buổi trước: giữ đúng thứ tự bài trong ngày
+            # (trước đây mọi buổi cùng 00:00 nên thứ tự / số "Buổi N" bị xếp theo mã ngẫu nhiên)
             scheduled_start = datetime.combine(
                 study_date,
                 datetime.min.time(),
                 tzinfo=timezone.utc
-            )
+            ) + timedelta(minutes=day_loads[current_day_index])
 
             session_key = (
                 topic_id,
@@ -3121,12 +2491,12 @@ def generate_exam_schedule(
                 }
 
             session_record = session_lookup[session_key]
-            session_record["source_chunk_ids"].append(chunk_id)
+            session_record["source_chunk_ids"].extend(chunk_ids)
             session_record["duration_minutes"] += chunk_minutes
             day_loads[current_day_index] += chunk_minutes
             day_assignment_counts[current_day_index] += 1
             day_weights[current_day_index] += assignment_weights[assignment_index]
-            assigned_chunk_ids.add(chunk_id)
+            assigned_chunk_ids.update(chunk_ids)
             last_chapter_key = chapter_key
 
         session_records = list(session_lookup.values())
@@ -3148,7 +2518,7 @@ def generate_exam_schedule(
                     detail="Phát hiện buổi học không có nội dung."
                 )
 
-            if session["duration_minutes"] > daily_minutes:
+            if session["duration_minutes"] > day_limit:
                 raise HTTPException(
                     status_code=400,
                     detail="Thời lượng buổi học vượt giới hạn mỗi ngày."
@@ -3160,13 +2530,29 @@ def generate_exam_schedule(
                 detail="Phân bổ nội dung chưa đầy đủ."
             )
 
-        # Kiểm tra tổng thời lượng từng ngày
-        for day_index, total_minutes in enumerate(day_loads):
-            if total_minutes > daily_minutes:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Tổng thời lượng trong ngày vượt giới hạn."
-                )
+        # Kiểm tra tổng thời lượng từng ngày (tính lại từ các buổi thật, không tin bộ đếm)
+        minutes_by_date: dict[str, int] = {}
+        for session in session_records:
+            key = session["scheduled_start"][:10]
+            minutes_by_date[key] = minutes_by_date.get(key, 0) + session["duration_minutes"]
+        busiest_day = max(minutes_by_date.values(), default=0)
+        if not tight and busiest_day > daily_minutes:
+            raise HTTPException(
+                status_code=400,
+                detail="Tổng thời lượng trong ngày vượt giới hạn."
+            )
+        capacity_warning = (
+            {
+                "need_minutes": need_minutes,
+                "capacity_minutes": capacity_minutes,
+                "daily_minutes": daily_minutes,
+                "study_days": len(study_dates),
+                "busiest_day_minutes": busiest_day,
+                "extra_minutes_per_day": max(0, -(-(need_minutes - capacity_minutes) // len(study_dates))),
+            }
+            if tight
+            else None
+        )
 
         # 10. Lưu lịch học vào Supabase
         for i in range(0, len(session_records), 100):
@@ -3181,6 +2567,8 @@ def generate_exam_schedule(
             "message": "Tạo lịch học AI thành công!",
             "exam_plan_id": str(exam_plan_id),
             "plan_mode": "focus" if focus_mode else "chapter",
+            # Thiếu thời gian: lịch vẫn tạo, chia đều phần dư; giao diện báo người học
+            "capacity_warning": capacity_warning,
             "review_dates": [item.isoformat() for item in review_dates],
             "total_available_study_days": len(study_dates),
             "total_study_days": len({
@@ -3193,7 +2581,7 @@ def generate_exam_schedule(
             "daily_loads": [
                 {
                     "date": study_dates[index].isoformat(),
-                    "minutes": day_loads[index],
+                    "minutes": minutes_by_date.get(study_dates[index].isoformat(), 0),
                     "capacity_minutes": daily_minutes
                 }
                 for index in range(len(study_dates))
@@ -3729,6 +3117,7 @@ def complete_study_session(session_id: UUID):
 
 
 @app.get("/api/study-sessions")
+@cached_read
 def get_study_sessions(
     topic_id: UUID | None = None,
     exam_plan_id: UUID | None = None
@@ -3980,6 +3369,7 @@ def get_study_sessions(
         )
 
 @app.get("/api/study-sessions/{session_id}")
+@cached_read
 def get_study_session_detail(session_id: UUID):
     try:
         # 1. Lấy thông tin buổi học
@@ -4215,11 +3605,11 @@ def update_study_session(
 
 
 @app.post("/api/study-materials/preview-outline")
-def preview_material_outline(file: UploadFile = File(...)):
+def preview_material_outline(file: UploadFile = File(...), detect_chapters: bool = Form(True)):
     """
-    AI nhận diện chương ngay khi người dùng chọn tài liệu (trước khi tạo kế hoạch).
-    Mục lục được lưu tạm theo nội dung tài liệu, nên lúc tạo kế hoạch bước phân tích
-    dùng lại kết quả này, không đọc lại từ đầu.
+    detect_chapters=false (lúc chọn file): chỉ đếm trang + mã nội dung, KHÔNG gọi AI (chèn nhầm file không tốn tiền).
+    detect_chapters=true (lúc bấm "Xem kế hoạch dự kiến"): AI nhận diện chương. Mục lục được lưu tạm theo nội dung
+    tài liệu, nên lúc tạo kế hoạch bước phân tích dùng lại kết quả này, không đọc lại từ đầu.
     """
     original_name = file.filename or "tai-lieu"
     set_usage_document(None, original_name)
@@ -4228,11 +3618,8 @@ def preview_material_outline(file: UploadFile = File(...)):
     if extension not in [".pdf", ".doc", ".docx", ".ppt", ".pptx"]:
         raise HTTPException(status_code=400, detail="Chỉ hỗ trợ PDF, DOC, DOCX, PPT và PPTX.")
 
-    if not is_claude_configured():
-        raise HTTPException(
-            status_code=503,
-            detail="Chưa cấu hình ANTHROPIC_API_KEY nên chưa nhận diện chương trước được."
-        )
+    if detect_chapters:
+        _require_claude()
 
     content = file.file.read()
 
@@ -4250,7 +3637,7 @@ def preview_material_outline(file: UploadFile = File(...)):
             temp_path = temp_file.name
 
         # Chia chunk y hệt bước xử lý tài liệu để dùng lại được mục lục
-        pages = extract_text(temp_path)
+        pages = _extract_pages(temp_path)
         chunks = []
 
         for page in pages or []:
@@ -4267,8 +3654,36 @@ def preview_material_outline(file: UploadFile = File(...)):
                 detail="Không đọc được nội dung chữ trong tài liệu (có thể là bản scan)."
             )
 
-        outline = build_outline(chunks)
-        chapters = summarize_outline_chapters(outline)
+        import hashlib
+
+        # Mã nội dung (cùng cách so với _check_duplicate_material) để trang tạo kế hoạch báo file trùng ngay lúc chọn
+        content_hash = hashlib.sha256("\x00".join(chunk["content"] for chunk in chunks).encode("utf-8")).hexdigest()
+        text_pages = count_text_pages(pages)
+
+        if not detect_chapters:
+            return {
+                "message": "Đã đọc tài liệu.",
+                "file_name": original_name,
+                "total_chunks": len(chunks),
+                "text_pages": text_pages,
+                "content_hash": content_hash,
+                "data": [],
+            }
+
+        try:
+            outline = build_outline(chunks)
+        except Exception as outline_error:
+            # AI chưa nhận diện được chương: vẫn trả số trang + mã nội dung (để cộng tổng trang, báo file trùng)
+            return {
+                "message": "Chưa nhận diện được chương.",
+                "file_name": original_name,
+                "total_chunks": len(chunks),
+                "text_pages": text_pages,
+                "content_hash": content_hash,
+                "outline_error": f"Không nhận diện được chương của tài liệu: {str(outline_error)[:300]}",
+                "data": [],
+            }
+        chapters = summarize_outline_chapters(outline, original_name, {chunk["chunk_index"]: chunk for chunk in chunks})
         page_by_chunk = {chunk["chunk_index"]: chunk["page_number"] for chunk in chunks}
 
         for chapter in chapters:
@@ -4279,6 +3694,9 @@ def preview_material_outline(file: UploadFile = File(...)):
             "message": f"AI nhận diện được {len(chapters)} chương.",
             "file_name": original_name,
             "total_chunks": len(chunks),
+            # Số trang/slide có chữ (đã bỏ trang chỉ có ảnh) để trang tạo kế hoạch cộng tổng trang của môn
+            "text_pages": text_pages,
+            "content_hash": content_hash,
             "data": chapters
         }
 
@@ -4303,6 +3721,7 @@ async def upload_study_material(
     file: UploadFile = File(...)
 ):
     storage_path = None
+    _require_claude()
 
     try:
         # 1. Kiểm tra kế hoạch ôn thi
@@ -4421,6 +3840,7 @@ async def upload_study_material(
         )
 
 @app.get("/api/study-materials")
+@cached_read
 def get_study_materials(exam_plan_id: UUID | None = None):
     try:
         query = (
@@ -4625,10 +4045,12 @@ def process_study_material(material_id: UUID):
             temp_path = temp_file.name
 
         # 7. Trích xuất nội dung
-        pages = extract_text(temp_path)
+        pages = _extract_pages(temp_path)
+        text_pages = count_text_pages(pages)
+        _check_plan_page_cap(material, text_pages)
         record_document(
             material.get("file_name") or "",
-            max((page.get("page_number") or 0 for page in pages), default=len(pages)),
+            max(text_pages, max((page.get("page_number") or 0 for page in pages), default=0)),
             material_id=str(material.get("id") or ""),
         )
 
@@ -4660,6 +4082,8 @@ def process_study_material(material_id: UUID):
             raise ValueError(
                 "Tài liệu không có nội dung phù hợp để chia nhỏ."
             )
+
+        _check_duplicate_material(material, [record["content"] for record in chunk_records])
 
         # 9. Chỉ thay thế chunks cũ sau khi xử lý nội dung mới thành công
         supabase.table("material_chunks").delete().eq(
@@ -4718,6 +4142,7 @@ def process_study_material(material_id: UUID):
 
     
 @app.get("/api/study-materials/{material_id}/chunks")
+@cached_read
 def get_material_chunks(material_id: UUID):
     try:
         # 1. Kiểm tra tài liệu có thuộc người dùng hiện tại không
@@ -5056,6 +4481,7 @@ NỘI DUNG TÀI LIỆU:
 
 
 @app.get("/api/quizzes/{quiz_id}/questions")
+@cached_read
 def get_quiz_questions(quiz_id: UUID):
     try:
         # 1. Kiểm tra Quiz có tồn tại và thuộc người dùng
@@ -6099,7 +5525,7 @@ def get_quiz_attempt_answers(attempt_id: UUID):
 # MỖI BUỔI MỘT QUIZ GỐC (L1) + ĐÁNH SỐ "BUỔI N" (L8)
 # ==============================
 
-_ensure_quiz_locks: dict[str, "threading.Lock"] = {}
+_ensure_quiz_locks: dict[str, "threading.RLock"] = {}
 _ensure_quiz_guard = threading.Lock()
 
 
@@ -6197,6 +5623,7 @@ def _final_quiz_id_of(review_plan_id):
 
 
 @app.get("/api/exam-plans/{exam_plan_id}/lock")
+@cached_read
 def get_plan_lock(exam_plan_id: UUID):
     """Kế hoạch có đang khoá chờ bài tổng hợp 20 câu không (để hiện banner, ổ khoá)."""
     lock = _final_lock_for_plan(str(exam_plan_id))
@@ -6205,17 +5632,101 @@ def get_plan_lock(exam_plan_id: UUID):
     return {"locked": True, "reason": final_lock_reason(lock), **lock}
 
 
+def _submitted_attempts(quiz_id) -> list[dict]:
+    if not quiz_id:
+        return []
+    return (
+        supabase.table("quiz_attempts")
+        .select("id, score, correct_count, total_questions, submitted_at")
+        .eq("user_id", current_user_id())
+        .eq("quiz_id", str(quiz_id))
+        .eq("status", "submitted")
+        .order("submitted_at")
+        .execute()
+    ).data or []
+
+
+def _final_prep_plan(review_plan_id):
+    rows = (
+        supabase.table("review_plans")
+        .select("id, status, retake_quiz_id, final_quiz_id, needs_attention, review_items, review_study_completed_at")
+        .eq("id", str(review_plan_id))
+        .eq("user_id", current_user_id())
+        .limit(1)
+        .execute()
+    ).data or []
+    if not rows or not rows[0].get("final_quiz_id"):
+        raise HTTPException(status_code=404, detail="Không tìm thấy bài tổng hợp của buổi ôn này.")
+    return rows[0]
+
+
+@app.get("/api/review-plans/{review_plan_id}/final-prep")
+@cached_read
+def get_final_prep(review_plan_id: UUID):
+    """
+    Trang ôn câu sai trước bài tổng hợp 20 câu: lượt đầu quiz gốc + lượt mới nhất
+    bài kiểm tra lại (chính là 20 câu của bài tổng hợp) để frontend hiện câu sai.
+    """
+    plan = _final_prep_plan(review_plan_id)
+    original_quiz_id, _ = _resolve_original_quiz(plan["retake_quiz_id"])
+    original = _submitted_attempts(original_quiz_id)
+    retake = _submitted_attempts(plan["retake_quiz_id"])
+    final = _submitted_attempts(plan["final_quiz_id"])
+    origin = _origin_session_id(plan)
+    exam_plan_id = _exam_plan_id_for_review_plan(plan)
+    plan_rows = (
+        supabase.table("exam_plans").select("subject_id").eq("id", str(exam_plan_id)).limit(1).execute().data or []
+        if exam_plan_id else []
+    )
+    subject_id = str(plan_rows[0]["subject_id"]) if plan_rows and plan_rows[0].get("subject_id") else None
+    # Tên bài lấy từ buổi gốc; topic_name trong review_items là phần yếu AI đặt tên, có thể lệch bài
+    topic = None
+    if origin:
+        session_rows = (
+            supabase.table("study_sessions").select("topic_id").eq("id", origin).eq("user_id", current_user_id()).limit(1).execute()
+        ).data or []
+        if session_rows and session_rows[0].get("topic_id"):
+            topic_rows = supabase.table("topics").select("name").eq("id", str(session_rows[0]["topic_id"])).limit(1).execute().data or []
+            topic = topic_rows[0]["name"] if topic_rows else None
+    topic = topic or next(
+        (item.get("topic_name") for item in plan.get("review_items") or [] if isinstance(item, dict) and item.get("topic_name")),
+        None,
+    )
+    return {
+        "review_plan_id": str(plan["id"]),
+        "status": plan["status"],
+        "needs_attention": bool(plan.get("needs_attention")),
+        "final_quiz_id": str(plan["final_quiz_id"]),
+        "final_attempt_id": str(final[-1]["id"]) if final else None,
+        "origin_session_id": origin,
+        "session_order": _session_order_in_plan(origin) if origin else None,
+        "exam_plan_id": exam_plan_id,
+        "subject_id": subject_id,
+        "topic_name": topic,
+        "original_attempt_id": str(original[0]["id"]) if original else None,
+        "retake_attempt_id": str(retake[-1]["id"]) if retake else None,
+        "review_done": bool(plan.get("review_study_completed_at")),
+    }
+
+
+@app.post("/api/review-plans/{review_plan_id}/final-prep")
+def complete_final_prep(review_plan_id: UUID):
+    """Đã ôn câu sai (thay cho câu hỏi lồng) → mở bài tổng hợp 20 câu."""
+    plan = _final_prep_plan(review_plan_id)
+    if plan["status"] != "final_required":
+        raise HTTPException(status_code=403, detail="Bài tổng hợp chỉ làm một lần và đã nộp.")
+    if not plan.get("review_study_completed_at"):
+        _update_review_plan(plan["id"], {"review_study_completed_at": datetime.now(timezone.utc).isoformat()})
+    return {"final_quiz_id": str(plan["final_quiz_id"])}
+
+
 @app.post("/api/study-sessions/{session_id}/ensure-quiz")
 def ensure_session_quiz(session_id: UUID):
     """
     Bảo đảm buổi học có đúng 1 quiz gốc (10 câu). Đã có thì trả lại quiz đó;
     chưa có (ví dụ tạo lỗi lúc lập kế hoạch) thì tạo bù bằng logic của /api/quizzes/generate.
     """
-    key = f"{current_user_id()}:{session_id}"
-    with _ensure_quiz_guard:
-        lock = _ensure_quiz_locks.setdefault(key, threading.Lock())
-
-    with lock:
+    with _session_quiz_lock(session_id):
         existing = _original_quiz_for_session(session_id)
         if existing:
             has_questions = (
@@ -6263,8 +5774,125 @@ def ensure_session_quiz(session_id: UUID):
         return {"message": "Đã tạo bài kiểm tra cho buổi học.", "quiz_id": str(quiz_id), "created": True}
 
 
+def _separate_same_name_chapters(topics: list[dict], material: dict) -> None:
+    """
+    Môn nhiều file: chương trùng tên với chương của file khác trong cùng kế hoạch (vd. hai file đều có "Chapter 1")
+    được thêm tên file vào sau, để Tổng quan / Đánh giá / mindmap không gộp hai chương làm một.
+    """
+    plan_id = material.get("exam_plan_id")
+    if not plan_id or not topics:
+        return
+    rows = (
+        supabase.table("topics")
+        .select("hierarchy, source_material_id")
+        .eq("exam_plan_id", str(plan_id))
+        .eq("user_id", current_user_id())
+        .eq("is_active", True)
+        .execute()
+    ).data or []
+    taken = {
+        str(row.get("hierarchy") or "").split(">")[0].strip().casefold()
+        for row in rows
+        if str(row.get("source_material_id")) != str(material.get("id"))
+    }
+    label = os.path.splitext(os.path.basename(material.get("file_name") or ""))[0].strip() or "tài liệu"
+    for topic in topics:
+        root, sep, rest = str(topic.get("hierarchy") or "").partition(" > ")
+        if root.strip() and root.strip().casefold() in taken:
+            topic["hierarchy"] = f"{root.strip()} ({label})" + sep + rest
+
+
+def _check_duplicate_material(material: dict, contents: list[str]) -> None:
+    """Môn nhiều file: file trùng nội dung với file khác trong cùng kế hoạch (dù khác tên) → 400, tránh học lặp."""
+    plan_id = material.get("exam_plan_id")
+    if not plan_id:
+        return
+    others = {
+        str(row["id"]): row.get("file_name") or ""
+        for row in (
+            supabase.table("study_materials").select("id, file_name").eq("exam_plan_id", str(plan_id)).eq("user_id", current_user_id()).execute()
+        ).data or []
+        if str(row["id"]) != str(material.get("id"))
+    }
+    if not others:
+        return
+    rows = (
+        supabase.table("material_chunks").select("material_id, chunk_index, content").in_("material_id", list(others)).eq("user_id", current_user_id()).execute()
+    ).data or []
+    by_material: dict[str, list] = {}
+    for row in rows:
+        by_material.setdefault(str(row.get("material_id")), []).append((int(row.get("chunk_index") or 0), str(row.get("content") or "")))
+    for material_id, items in by_material.items():
+        if [content for _, content in sorted(items)] == list(contents):
+            raise HTTPException(
+                status_code=400,
+                detail=f"File \"{material.get('file_name') or ''}\" trùng nội dung với file \"{others[material_id]}\" đã có trong môn này.",
+            )
+
+
+MAX_PLAN_TEXT_PAGES = 300
+
+
+def _check_plan_page_cap(material: dict, new_pages: int) -> None:
+    """Môn nhiều file: tổng trang/slide có chữ của các file trong kế hoạch không vượt MAX_PLAN_TEXT_PAGES (chặn trước khi gọi AI)."""
+    plan_id = material.get("exam_plan_id")
+    if not plan_id:
+        return
+    others = [
+        str(row["id"])
+        for row in (
+            supabase.table("study_materials").select("id").eq("exam_plan_id", str(plan_id)).eq("user_id", current_user_id()).execute()
+        ).data or []
+        if str(row["id"]) != str(material.get("id"))
+    ]
+    used = 0
+    if others:
+        rows = (
+            supabase.table("material_chunks").select("material_id, page_number, content").in_("material_id", others).eq("user_id", current_user_id()).execute()
+        ).data or []
+        numbered = {(str(row.get("material_id")), row.get("page_number")) for row in rows if row.get("page_number") is not None}
+        word_text = {}  # Word: các đoạn không có số trang, gộp theo file rồi đếm theo ký tự
+        for row in rows:
+            if row.get("page_number") is None:
+                word_text[str(row.get("material_id"))] = word_text.get(str(row.get("material_id")), "") + str(row.get("content") or "")
+        used = len(numbered) + count_text_pages([{"page_number": None, "content": text} for text in word_text.values()])
+    if used + new_pages > MAX_PLAN_TEXT_PAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Môn này đã có {used} trang, thêm file \"{material.get('file_name') or ''}\" ({new_pages} trang) "
+                f"sẽ vượt mức {MAX_PLAN_TEXT_PAGES} trang mỗi môn. Hãy bỏ bớt file hoặc tách thành môn khác."
+            ),
+        )
+
+
+class _PassedNoAI(Exception):
+    """Bài đạt: bỏ qua bước gọi AI nhận xét lúc nộp."""
+
+
+def _extract_pages(path: str):
+    """Trích chữ trước khi gọi AI; lỗi đọc file hoặc vượt trần trang → 400 kèm lời giải thích."""
+    try:
+        return extract_text(path)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+def _session_quiz_lock(session_id):
+    """Một khoá cho mỗi buổi: nhiều yêu cầu cùng lúc không tạo trùng quiz (gọi AI nhiều lần).
+    RLock vì ensure-quiz giữ khoá rồi gọi lại generate_quiz trong cùng luồng."""
+    key = f"{current_user_id()}:{session_id}"
+    with _ensure_quiz_guard:
+        return _ensure_quiz_locks.setdefault(key, threading.RLock())
+
+
 @app.post("/api/quizzes/generate")
 def generate_quiz(request: QuizGenerateRequest):
+    with _session_quiz_lock(request.study_session_id):
+        return _generate_quiz(request)
+
+
+def _generate_quiz(request: QuizGenerateRequest):
     try:
         # 1. Kiểm tra tài liệu
         material_response = (
@@ -6444,6 +6072,10 @@ def generate_quiz(request: QuizGenerateRequest):
             ).execute()
 
 
+        # Buổi học rất ít nội dung (vd. vài slide chỉ có đề mục): 5 câu, tránh câu hỏi trùng ý / bịa thêm
+        if request.study_session_id and sum(len(str(chunk.get("content") or "")) for chunk in chunks) < 1500:
+            request = request.model_copy(update={"number_of_questions": min(5, request.number_of_questions)})
+
         # 4. Chuẩn bị nội dung cho AI
         topics_text = json.dumps(
             topics,
@@ -6479,6 +6111,8 @@ Yêu cầu:
 - Câu hỏi phải dựa trên nội dung giáo trình.
 - Độ khó từ 1 đến 5.
 - Giải thích ngắn gọn đáp án đúng.
+- Nội dung gồm nhiều phần/mục thì chia ĐỀU câu hỏi cho các phần (phần nào cũng có câu hỏi),
+  mỗi câu hỏi một ý khác nhau, không hỏi lại cùng một ý bằng cách diễn đạt khác.
 - source_chunk_id phải là ID của đoạn tài liệu
   thực sự được sử dụng để tạo câu hỏi.
 
@@ -6598,9 +6232,12 @@ Chỉ trả về JSON, không thêm Markdown hoặc nội dung khác.
             else None
         )
 
+        # AI đôi khi trả thiếu 1-2 câu (vd. 9/10): vẫn nhận nếu đủ 80%, không bỏ cả bài rồi gọi AI lại (tốn gấp đôi)
+        if isinstance(questions, list):
+            questions = questions[:request.number_of_questions]
         if (
             not isinstance(questions, list)
-            or len(questions) != request.number_of_questions
+            or len(questions) < max(1, -(-request.number_of_questions * 4 // 5))
         ):
             raise HTTPException(
                 status_code=502,
@@ -7009,6 +6646,7 @@ def _attempt_answer_stats(attempt_id):
 
 
 @app.get("/api/quizzes/{quiz_id}/overview")
+@cached_read
 def get_quiz_overview(quiz_id: UUID):
     """
     Tổng quan trước khi làm bài: phạm vi, số câu, thời gian, kết quả lần trước
@@ -7054,6 +6692,20 @@ def get_quiz_overview(quiz_id: UUID):
                 .execute()
             ).data or []
             session_id = original_rows[0].get("study_session_id") if original_rows else None
+        if not session_id:
+            # Bài tổng hợp / bài kiểm tra lại không gắn buổi: lấy buổi gốc từ review plan
+            try:
+                plan_rows = (
+                    supabase.table("review_plans")
+                    .select("review_items")
+                    .eq("user_id", current_user_id())
+                    .or_(f"retake_quiz_id.eq.{quiz_id},final_quiz_id.eq.{quiz_id}")
+                    .limit(1)
+                    .execute()
+                ).data or []
+                session_id = _origin_session_id(plan_rows[0]) if plan_rows else None
+            except Exception as error:
+                print("Không tìm được buổi gốc của bài:", str(error)[:200])
 
         context = _session_day_context(session_id) if session_id else None
 
@@ -7249,6 +6901,7 @@ def get_quiz_overview(quiz_id: UUID):
 
 @app.get("/api/quizzes")
 
+@cached_read
 def get_quizzes(exam_plan_id: UUID | None = None):
     try:
         # 1. Lấy danh sách Quiz
@@ -7562,6 +7215,7 @@ def get_quizzes(exam_plan_id: UUID | None = None):
         # 7.1. Lấy tên kế hoạch và tên môn học
         plan_subject_map = {}
         plan_title_map = {}
+        plan_subject_id_map = {}
 
         if plan_ids:
             plans_response = (
@@ -7613,9 +7267,13 @@ def get_quizzes(exam_plan_id: UUID | None = None):
                 plan_title_map[plan_id] = (
                     plan.get("title") or "Kế hoạch ôn tập"
                 )
+                if plan.get("subject_id"):
+                    plan_subject_id_map[plan_id] = str(plan["subject_id"])
 
         for quiz in quizzes:
             plan_id = str(quiz.get("exam_plan_id") or "")
+            # Mã môn để nút Xem lại bài học ghép link ngay, không chờ API overview của từng thẻ
+            quiz["subject_id"] = plan_subject_id_map.get(plan_id)
 
             quiz["subject_name"] = plan_subject_map.get(
                 plan_id,
@@ -7770,7 +7428,7 @@ def get_quizzes(exam_plan_id: UUID | None = None):
                     if quiz.get("review_done"):
                         is_unlocked = True
                     else:
-                        lock_reason = "Ôn lại bài (trả lời câu hỏi nhanh) để mở bài tổng hợp 20 câu."
+                        lock_reason = "Ôn câu sai của buổi này để mở bài tổng hợp 20 câu."
                 else:
                     lock_reason = "Bài tổng hợp chỉ làm một lần và đã nộp."
 
@@ -7816,7 +7474,7 @@ def get_quizzes(exam_plan_id: UUID | None = None):
             plan_locked = False
             if not quiz.get("is_final") and quiz.get("review_status") != "completed":
                 lock = plan_lock_of(quiz.get("exam_plan_id"))
-                if lock and str(lock.get("origin_session_id") or "") != str(quiz.get("study_session_id") or ""):
+                if lock and not _pending_final(lock, session_id=quiz.get("study_session_id")):
                     plan_locked = True
                     is_unlocked = False
                     lock_reason = final_lock_reason(lock)
@@ -8431,7 +8089,7 @@ Chỉ trả về JSON hợp lệ, không thêm Markdown.
                 actual_fill_blank_count += 1
                 question["options"] = {}
 
-                # Đáp án điền khuyết là danh sách 2-4 cách viết được chấp nhận
+                # Đáp án điền khuyết là danh sách 3-6 cách viết được chấp nhận
                 answers = question.get("correct_answer")
                 if isinstance(answers, str):
                     answers = [answers]
@@ -8448,7 +8106,7 @@ Chỉ trả về JSON hợp lệ, không thêm Markdown.
                 # Thêm bản đã bỏ chữ lặp quanh chỗ trống, rồi bỏ đáp án trùng (không phân biệt hoa/thường)
                 answers += [trim_blank_overlap(question.get("question_text", ""), answer) for answer in answers]
                 answers = [answer for answer in answers if answer]
-                question["correct_answer"] = list({answer.casefold(): answer for answer in reversed(answers)}.values())[::-1][:6]
+                question["correct_answer"] = list({answer.casefold(): answer for answer in reversed(answers)}.values())[::-1][:8]
 
             else:
                 raise HTTPException(
@@ -8657,6 +8315,9 @@ def submit_quiz_attempt(attempt_id: UUID):
             for answer in (answers_response.data or [])
         }
 
+        # 3.1. Câu điền khuyết quy tắc chấm sai → AI xem có đúng ý không (đồng nghĩa, cách nói khác)
+        ai_accepted = _fill_blanks_accepted_by_ai(questions, answers)
+
         # 4. Chấm điểm
         correct_count = 0
         earned_points = 0
@@ -8692,8 +8353,9 @@ def submit_quiz_attempt(attempt_id: UUID):
 
                 is_correct = is_fill_blank_correct(
                     selected_answer,
-                    expected_answers
-                )
+                    expected_answers,
+                    question.get("question_text") or "",
+                ) or question_id_str in ai_accepted
 
             # 4.2. Chấm câu hỏi trắc nghiệm
             elif question["question_type"] == "multiple_choice":
@@ -9023,10 +8685,12 @@ def submit_quiz_attempt(attempt_id: UUID):
                 "Xem lại nhanh các câu sai (nếu có) để không nhầm lại."
             ]
 
-        # 12. Gọi Groq để tạo đánh giá chi tiết
+        # 12. Gọi AI tạo đánh giá chi tiết — chỉ khi chưa đạt; bài đạt dùng nhận xét soạn sẵn ở trên (đỡ chi phí)
         used_ai_assessment = False
 
         try:
+            if is_pass(score):
+                raise _PassedNoAI()
             analysis_payload = {
                 "score": score,
                 "correct_count": correct_count,
@@ -9177,6 +8841,9 @@ CẤU TRÚC:
             assessment_data = generated_assessment
             used_ai_assessment = True
 
+        except _PassedNoAI:
+            pass
+
         except Exception as ai_error:
             print(
                 "Groq gặp lỗi, sử dụng đánh giá dự phòng:",
@@ -9202,7 +8869,7 @@ CẤU TRÚC:
                     "ai_model": (
                         "Groq"
                         if used_ai_assessment
-                        else "Fallback"
+                        else "Template" if is_pass(score) else "Fallback"
                     ),
                     "assessment_status": "completed"
                 })
@@ -9308,9 +8975,13 @@ CẤU TRÚC:
                     review_plan["status"] = "final_required"
                     review_plan["final_quiz_id"] = final_quiz_id
                 except Exception as final_error:
-                    # Chưa tạo được bài tổng hợp (ví dụ chưa chạy SQL): giữ cách cũ,
-                    # khoá bài kiểm tra lại tới khi ôn xong.
-                    print("Chưa tạo được bài tổng hợp 20 câu:", str(final_error)[:300])
+                    # Không quay về "pending" (vòng lặp làm lại bài ôn cũ): giữ nguyên buổi ôn,
+                    # lần nộp bài kiểm tra lại kế tiếp sẽ thử tạo lại bài tổng hợp.
+                    print(
+                        "LỖI: chưa tạo được bài tổng hợp 20 câu, buổi ôn giữ nguyên trạng thái"
+                        " (kiểm tra đã chạy backend/supabase_flow_l4.sql chưa):",
+                        str(final_error)[:300],
+                    )
                     orphan_quiz_id = locals().get("final_quiz_id")
                     if orphan_quiz_id:
                         try:
@@ -9318,20 +8989,6 @@ CẤU TRÚC:
                             supabase.table("quizzes").delete().eq("id", str(orphan_quiz_id)).eq("user_id", current_user_id()).execute()
                         except Exception as cleanup_error:
                             print("Không dọn được bài tổng hợp lỗi:", str(cleanup_error)[:200])
-                    (
-                        supabase.table("review_plans")
-                        .update({
-                            "status": "pending",
-                            "review_study_started_at": None,
-                            "review_study_last_activity_at": None,
-                            "review_study_seconds": 0,
-                            "review_study_completed_at": None,
-                        })
-                        .eq("id", existing_retake_plan["id"])
-                        .eq("user_id", current_user_id())
-                        .execute()
-                    )
-                    review_plan["status"] = "pending"
 
         elif not is_pass(score) and _find_retake_plan_for_quiz(attempt["quiz_id"]):
             # 14.2a. Quiz gốc đã có bài kiểm tra lại (quiz gốc chỉ tính lượt nộp đầu,
@@ -9901,39 +9558,64 @@ def _loose_answer(text: str, keep_marks: bool = False) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _edit_distance_at_most_one(a: str, b: str) -> bool:
-    if a == b:
-        return True
-    if abs(len(a) - len(b)) > 1:
+def _within_edits(a: str, b: str, limit: int) -> bool:
+    """Khoảng cách Levenshtein giữa a và b không quá limit (gõ nhầm/thiếu/thừa ký tự)."""
+    if abs(len(a) - len(b)) > limit:
         return False
-    if len(a) > len(b):
-        a, b = b, a
-    i = j = 0
-    edits = 0
-    while i < len(a) and j < len(b):
-        if a[i] == b[j]:
-            i += 1
-            j += 1
-            continue
-        edits += 1
-        if edits > 1:
+    previous = list(range(len(b) + 1))
+    for i, char_a in enumerate(a, 1):
+        current = [i]
+        for j, char_b in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (char_a != char_b)))
+        if min(current) > limit:
             return False
-        if len(a) == len(b):
-            i += 1
-        j += 1
-    return edits + (len(b) - j) <= 1
+        previous = current
+    return previous[-1] <= limit
 
 
-def is_fill_blank_correct(selected, expected_answers) -> bool:
+# Chữ phụ không mang nghĩa chính: thêm hoặc bớt vẫn đúng ý ("con người" = "người", "gây gián đoạn" = "gián đoạn").
+# Viết không dấu vì so ở dạng đã bỏ dấu.
+_FILLER_WORDS = {
+    # tiếng Việt
+    "con", "su", "viec", "cai", "cac", "nhung", "mot", "cua", "duoc", "la", "thi", "va", "gay", "bi",
+    "cho", "ve", "voi", "trong", "nhu", "rat", "hon", "nhat", "da", "dang", "se",
+    # tiếng Anh
+    "the", "a", "an", "of", "to", "for", "and", "in", "on", "at", "by", "is", "are", "be", "its", "their",
+    "very", "more", "most",
+}
+
+
+def _blank_context_words(question_text: str, keep_marks: bool) -> set[str]:
+    """Các chữ ngay trước/sau chỗ trống (3 chữ mỗi bên): người học hay gõ lặp lại chúng."""
+    match = re.search(r"_{2,}", question_text or "")
+    if not match:
+        return set()
+    before = _loose_answer(normalize_answer(question_text[:match.start()]), keep_marks).split()[-3:]
+    after = _loose_answer(normalize_answer(question_text[match.end():]), keep_marks).split()[:3]
+    return set(before + after)
+
+
+def _find_run(words: list[str], run: list[str]) -> int:
+    for start in range(len(words) - len(run) + 1):
+        if words[start:start + len(run)] == run:
+            return start
+    return -1
+
+
+def _only_filler(words: list[str], context: set[str]) -> bool:
+    return all(_strip_vietnamese_marks(word) in _FILLER_WORDS or word in context for word in words)
+
+
+def fill_blank_match(selected, expected_answers, question_text: str = "") -> str | None:
     """
-    Đúng khi khớp một trong các đáp án được chấp nhận (danh sách, hoặc chuỗi "A / B", "A; B").
-    Không phân biệt hoa/thường, khoảng trắng, dấu câu và gạch nối.
-    Gõ không dấu thì bỏ qua dấu; gõ có dấu thì phải đúng dấu ("vi mô" khác "vĩ mô").
-    Đáp án từ 6 chữ cái trở lên được sai 1 ký tự (gõ nhầm); đáp án ngắn phải khớp.
+    So câu trả lời điền khuyết với các đáp án được chấp nhận (danh sách, hoặc chuỗi "A / B", "A; B").
+    Trả "exact" (khớp, bỏ qua hoa/thường, khoảng trắng, dấu câu, gạch nối; gõ không dấu thì bỏ qua dấu),
+    "close" (gần đúng: gõ nhầm vài ký tự, thêm/bớt chữ phụ hoặc chữ lặp lại quanh chỗ trống), None (sai).
+    Gõ có dấu thì phải đúng dấu ("vi mô" khác "vĩ mô"). Dùng chung cho mọi tài liệu, không theo môn học.
     """
     chosen = normalize_answer(selected)
     if not chosen:
-        return False
+        return None
 
     candidates = []
     for expected in expected_answers:
@@ -9950,23 +9632,87 @@ def is_fill_blank_correct(selected, expected_answers) -> bool:
     # Người học gõ có dấu thì so cả dấu; gõ không dấu thì bỏ dấu đáp án khi so
     keep_marks = chosen != _strip_vietnamese_marks(chosen)
     chosen_loose = _loose_answer(chosen, keep_marks)
+    chosen_words = chosen_loose.split()
+    context = _blank_context_words(question_text, keep_marks)
+    close = False
     for candidate in candidates:
         candidate_loose = _loose_answer(candidate, keep_marks)
         if not candidate_loose:
             continue
         if chosen == candidate or chosen_loose == candidate_loose:
-            return True
+            return "exact"
         if chosen_loose.replace(" ", "") == candidate_loose.replace(" ", ""):
-            return True
+            return "exact"
+        if close:
+            continue
         # Chỉ khác dấu thanh ("vi mô" / "vĩ mô") là khác từ, không coi là gõ nhầm
         only_marks_differ = keep_marks and _loose_answer(chosen) == _loose_answer(candidate)
-        if (
-            not only_marks_differ
-            and len(candidate_loose.replace(" ", "")) >= 6
-            and _edit_distance_at_most_one(chosen_loose, candidate_loose)
-        ):
-            return True
-    return False
+        length = len(candidate_loose.replace(" ", ""))
+        typo_limit = 2 if length >= 12 else 1 if length >= 6 else 0
+        if not only_marks_differ and typo_limit and _within_edits(chosen_loose, candidate_loose, typo_limit):
+            close = True
+            continue
+        candidate_words = candidate_loose.split()
+        # Thừa chữ: trả lời chứa trọn đáp án, phần thừa chỉ là chữ phụ hoặc chữ lặp quanh chỗ trống
+        start = _find_run(chosen_words, candidate_words)
+        if start >= 0 and _only_filler(chosen_words[:start] + chosen_words[start + len(candidate_words):], context):
+            close = True
+            continue
+        # Thiếu chữ: trả lời là một đoạn liền của đáp án, chỉ bỏ chữ phụ
+        start = _find_run(candidate_words, chosen_words)
+        if start >= 0 and _only_filler(candidate_words[:start] + candidate_words[start + len(chosen_words):], set()):
+            close = True
+    return "close" if close else None
+
+
+def is_fill_blank_correct(selected, expected_answers, question_text: str = "") -> bool:
+    return fill_blank_match(selected, expected_answers, question_text) is not None
+
+
+def _fill_blanks_accepted_by_ai(questions: list[dict], answers: dict) -> set[str]:
+    """Id câu điền khuyết mà quy tắc chấm sai nhưng AI thấy đúng ý (kèm đoạn tài liệu gốc để so)."""
+    from fill_blank_ai import accepted_by_ai, worth_asking
+
+    pending = []
+    for question in questions:
+        if question.get("question_type") != "fill_blank":
+            continue
+        answer = answers.get(str(question["id"]))
+        selected = answer.get("selected_answer") if answer else None
+        expected = question.get("correct_answer")
+        expected = expected if isinstance(expected, list) else [expected]
+        if not selected or not worth_asking(selected):
+            continue
+        if is_fill_blank_correct(selected, expected, question.get("question_text") or ""):
+            continue
+        pending.append({"question": question, "answers": expected, "student": normalize_answer(selected)})
+    if not pending:
+        return set()
+
+    chunk_ids = list({str(item["question"]["source_chunk_id"]) for item in pending if item["question"].get("source_chunk_id")})
+    sources = {}
+    if chunk_ids:
+        try:
+            rows = (
+                supabase.table("material_chunks")
+                .select("id, content")
+                .eq("user_id", current_user_id())
+                .in_("id", chunk_ids)
+                .execute()
+            ).data or []
+            sources = {str(row["id"]): row.get("content") or "" for row in rows}
+        except Exception as error:
+            print("Không đọc được tài liệu gốc cho AI chấm điền khuyết:", str(error)[:200])
+    return accepted_by_ai([
+        {
+            "id": str(item["question"]["id"]),
+            "question": item["question"].get("question_text") or "",
+            "answers": [answer for answer in item["answers"] if answer],
+            "student": item["student"],
+            "source": sources.get(str(item["question"].get("source_chunk_id"))),
+        }
+        for item in pending
+    ])
 
 
 def _normalize_result_options(raw_options):
@@ -9996,7 +9742,18 @@ def _normalize_result_options(raw_options):
     return []
 
 
+def _run_parallel(*tasks):
+    """Chạy vài truy vấn độc lập cùng lúc (giữ người dùng hiện tại trong từng luồng)."""
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+        futures = [pool.submit(contextvars.copy_context().run, task) for task in tasks]
+        return [future.result() for future in futures]
+
+
 @app.get("/api/quiz-attempts/{attempt_id}/result")
+@cached_read
 def get_quiz_attempt_result(attempt_id: UUID):
     try:
         # 1. Kiểm tra lượt làm bài
@@ -10022,13 +9779,38 @@ def get_quiz_attempt_result(attempt_id: UUID):
                 detail="Lượt làm bài chưa được nộp."
             )
 
-        # 2. Lấy thông tin Quiz
-        quiz_response = (
-            supabase.table("quizzes")
-            .select("id, title")
-            .eq("id", attempt["quiz_id"])
-            .eq("user_id", current_user_id())
-            .execute()
+        # 2–4. Quiz, câu hỏi, câu trả lời: độc lập nhau nên hỏi Supabase cùng lúc
+        quiz_response, questions_response, answers_response = _run_parallel(
+            lambda: (
+                supabase.table("quizzes")
+                .select("id, title")
+                .eq("id", attempt["quiz_id"])
+                .eq("user_id", current_user_id())
+                .execute()
+            ),
+            lambda: (
+                supabase.table("quiz_questions")
+                .select(
+                    "id, question_text, correct_answer, "
+                    "explanation, points, question_order, "
+                    "source_chunk_id, options, question_type, difficulty_level"
+                )
+                .eq("quiz_id", attempt["quiz_id"])
+                .eq("user_id", current_user_id())
+                .eq("status", "ready")
+                .order("question_order")
+                .execute()
+            ),
+            lambda: (
+                supabase.table("quiz_answers")
+                .select(
+                    "question_id, selected_answer, "
+                    "is_correct, earned_points"
+                )
+                .eq("attempt_id", str(attempt_id))
+                .eq("user_id", current_user_id())
+                .execute()
+            ),
         )
 
         if not quiz_response.data:
@@ -10037,83 +9819,263 @@ def get_quiz_attempt_result(attempt_id: UUID):
                 detail="Không tìm thấy Quiz."
             )
 
-        # 3. Lấy danh sách câu hỏi
-        questions_response = (
-            supabase.table("quiz_questions")
-            .select(
-                "id, question_text, correct_answer, "
-                "explanation, points, question_order, "
-                "source_chunk_id, options, question_type, difficulty_level"
-            )
-            .eq("quiz_id", attempt["quiz_id"])
-            .eq("user_id", current_user_id())
-            .eq("status", "ready")
-            .order("question_order")
-            .execute()
-        )
-
         questions = questions_response.data or []
-
-        # 4. Lấy câu trả lời của sinh viên
-        answers_response = (
-            supabase.table("quiz_answers")
-            .select(
-                "question_id, selected_answer, "
-                "is_correct, earned_points"
-            )
-            .eq("attempt_id", str(attempt_id))
-            .eq("user_id", current_user_id())
-            .execute()
-        )
 
         answers_by_question = {
             str(answer["question_id"]): answer
             for answer in (answers_response.data or [])
         }
 
-        # 5. Lấy vị trí tài liệu nguồn của các câu hỏi
-        source_chunk_ids = list({
-            str(question["source_chunk_id"])
-            for question in questions
-            if question.get("source_chunk_id")
-        })
+        # 5, 7–8, 9: ba nhóm truy vấn độc lập (nguồn tài liệu / đánh giá AI + buổi ôn / ngữ cảnh buổi học) chạy cùng lúc
+        def load_sources():
+            # 5. Lấy vị trí tài liệu nguồn của các câu hỏi
+            source_chunk_ids = list({
+                str(question["source_chunk_id"])
+                for question in questions
+                if question.get("source_chunk_id")
+            })
 
-        source_chunk_map = {}
+            source_chunk_map = {}
 
-        if source_chunk_ids:
-            chunk_response = (
-                supabase.table("material_chunks")
-                .select(
-                    "id, content, page_number, chunk_index, material_id"
+            if source_chunk_ids:
+                chunk_response = (
+                    supabase.table("material_chunks")
+                    .select(
+                        "id, content, page_number, chunk_index, material_id"
+                    )
+                    .eq("user_id", current_user_id())
+                    .in_("id", source_chunk_ids)
+                    .execute()
                 )
-                .eq("user_id", current_user_id())
-                .in_("id", source_chunk_ids)
-                .execute()
-            )
 
-            source_chunk_map = {
-                str(chunk["id"]): chunk
-                for chunk in (chunk_response.data or [])
-            }
+                source_chunk_map = {
+                    str(chunk["id"]): chunk
+                    for chunk in (chunk_response.data or [])
+                }
 
-        # Tên tài liệu nguồn để ghi chú "trích từ ... trang ..."
-        material_ids = list({
-            str(chunk.get("material_id"))
-            for chunk in source_chunk_map.values()
-            if chunk.get("material_id")
-        })
-        material_name_map = {}
+            # Tên tài liệu nguồn để ghi chú "trích từ ... trang ..."
+            material_ids = list({
+                str(chunk.get("material_id"))
+                for chunk in source_chunk_map.values()
+                if chunk.get("material_id")
+            })
+            material_name_map = {}
 
-        if material_ids:
-            material_name_map = {
-                str(item["id"]): item.get("file_name")
-                for item in (
-                    supabase.table("study_materials")
-                    .select("id, file_name")
-                    .in_("id", material_ids)
+            if material_ids:
+                material_name_map = {
+                    str(item["id"]): item.get("file_name")
+                    for item in (
+                        supabase.table("study_materials")
+                        .select("id, file_name")
+                        .in_("id", material_ids)
+                        .execute()
+                    ).data or []
+                }
+            return source_chunk_map, material_name_map
+
+        def load_assessment():
+            # 7. Lấy đánh giá AI của lượt làm bài.
+            # Kết quả điểm không được phụ thuộc vào quyền đọc bảng đánh giá.
+            assessment_read_error = None
+
+            try:
+                assessment_response = (
+                    supabase.table("quiz_assessments")
+                    .select(
+                        "id, mastery_level, summary, strengths, "
+                        "weak_areas, recommendations, ai_model, "
+                        "assessment_status, created_at"
+                    )
+                    .eq("quiz_attempt_id", str(attempt_id))
+                    .eq("user_id", current_user_id())
+                    .limit(1)
+                    .execute()
+                )
+
+                ai_assessment = (
+                    assessment_response.data[0]
+                    if assessment_response.data
+                    else None
+                )
+
+                if not ai_assessment:
+                    raise ValueError(
+                        "Chưa có bản ghi đánh giá cho lượt làm bài."
+                    )
+            except Exception as assessment_error:
+                print(
+                    "Không thể đọc quiz_assessments:",
+                    str(assessment_error)
+                )
+                score = float(attempt.get("score") or 0)
+                fallback_mastery = mastery_for_score(score)
+                if score < WEAK_BELOW:
+                    fallback_summary = (
+                        "Bạn chưa nắm được phần lớn kiến thức của bài này. Hãy ôn lại các phần "
+                        "trả lời sai trước khi làm bài kiểm tra lại."
+                    )
+                    fallback_recommendations = [
+                        "Ôn lại toàn bộ nội dung trong các câu trả lời sai.",
+                        "Làm bài kiểm tra lại sau khi ôn xong."
+                    ]
+                elif not is_pass(score):
+                    fallback_summary = (
+                        "Bạn đã nắm được một phần kiến thức, nhưng vẫn cần củng cố "
+                        "trước khi đạt mức 80%."
+                    )
+                    fallback_recommendations = [
+                        "Ôn lại các câu trả lời chưa chính xác rồi làm bài kiểm tra lại."
+                    ]
+                else:
+                    fallback_summary = (
+                        "Bạn đã đạt yêu cầu và nắm vững phần lớn kiến thức."
+                    )
+                    fallback_recommendations = [
+                        "Chuyển sang buổi học tiếp theo trong kế hoạch."
+                    ]
+                    fallback_mastery = "mastered"
+
+                ai_assessment = {
+                    "id": None,
+                    "mastery_level": fallback_mastery,
+                    "summary": fallback_summary,
+                    "strengths": [],
+                    "weak_areas": [],
+                    "recommendations": fallback_recommendations,
+                    "ai_model": "Fallback",
+                    "assessment_status": "not_persisted"
+                }
+                assessment_read_error = (
+                    "Chưa thể tải đánh giá năng lực do thiếu quyền truy cập "
+                    "bảng quiz_assessments."
+                )
+
+            # 8. Tìm Review Plan
+            review_plan = None
+
+            # 8.1. Tìm theo assessment_id của lượt làm bài hiện tại
+            if ai_assessment and ai_assessment.get("id"):
+                review_plan_response = (
+                    supabase.table("review_plans")
+                    .select(
+                        "id, assessment_id, review_items, "
+                        "overall_goal, status, retake_quiz_id, "
+                        "review_study_seconds, created_at, "
+                        "updated_at"
+                    )
+                    .eq("assessment_id", ai_assessment["id"])
+                    .eq("user_id", current_user_id())
+                    .limit(1)
+                    .execute()
+                )
+
+                if review_plan_response.data:
+                    review_plan = review_plan_response.data[0]
+
+            # 8.2. Nếu đây là bài kiểm tra lại,
+            # tìm Review Plan gốc bằng retake_quiz_id
+            if not review_plan:
+                review_plan_response = (
+                    supabase.table("review_plans")
+                    .select(
+                        "id, assessment_id, review_items, "
+                        "overall_goal, status, retake_quiz_id, "
+                        "review_study_seconds, created_at, "
+                        "updated_at"
+                    )
+                    .eq("retake_quiz_id", attempt["quiz_id"])
+                    .eq("user_id", current_user_id())
+                    .limit(1)
+                    .execute()
+                )
+
+                if review_plan_response.data:
+                    review_plan = review_plan_response.data[0]
+            return ai_assessment, assessment_read_error, review_plan
+
+        def load_context():
+            # 9. Trả kết quả
+            # Ngữ cảnh ôn lại: buổi học gốc, tuần học, bài kiểm tra lại
+            review_context = None
+
+            try:
+                # Bài tổng hợp 20 câu (L4): ngữ cảnh là buổi học gốc của bài kiểm tra lại
+                final_plan = _review_plan_by_final_quiz(attempt["quiz_id"])
+                if final_plan and final_plan.get("retake_quiz_id"):
+                    original_quiz_id, own_retake_plan = _resolve_original_quiz(
+                        final_plan["retake_quiz_id"]
+                    )
+                else:
+                    original_quiz_id, own_retake_plan = _resolve_original_quiz(
+                        attempt["quiz_id"]
+                    )
+                original_quiz_rows = (
+                    supabase.table("quizzes")
+                    .select("id, title, study_session_id")
+                    .eq("id", original_quiz_id)
+                    .limit(1)
                     .execute()
                 ).data or []
-            }
+                session_id = (
+                    original_quiz_rows[0].get("study_session_id")
+                    if original_quiz_rows
+                    else None
+                )
+                review_context = (
+                    _session_day_context(session_id) if session_id else None
+                )
+
+                if review_context is not None:
+                    retake_plan = own_retake_plan or _find_retake_plan_for_quiz(
+                        original_quiz_id
+                    )
+                    retake_info = None
+
+                    if retake_plan:
+                        retake_quiz_rows = (
+                            supabase.table("quizzes")
+                            .select("id, title")
+                            .eq("id", str(retake_plan["retake_quiz_id"]))
+                            .limit(1)
+                            .execute()
+                        ).data or []
+                        retake_info = {
+                            "review_plan_id": str(retake_plan["id"]),
+                            "quiz_id": str(retake_plan["retake_quiz_id"]),
+                            "title": (
+                                retake_quiz_rows[0]["title"]
+                                if retake_quiz_rows
+                                else "Kiểm tra lại"
+                            ),
+                            "status": retake_plan.get("status"),
+                            "review_date": _plan_review_date(retake_plan),
+                        }
+
+                    plan_extra = _review_plan_by_id_safe(retake_plan["id"]) if retake_plan else None
+                    if retake_info and plan_extra:
+                        retake_info["final_quiz_id"] = (
+                            str(plan_extra["final_quiz_id"]) if plan_extra.get("final_quiz_id") else None
+                        )
+                        retake_info["needs_attention"] = bool(plan_extra.get("needs_attention"))
+
+                    review_context["is_retake"] = own_retake_plan is not None or bool(final_plan)
+                    # "original" | "retake" | "final": trang kết quả hiển thị theo loại bài
+                    review_context["attempt_kind"] = (
+                        "final" if final_plan else "retake" if own_retake_plan else "original"
+                    )
+                    review_context["original_quiz_id"] = original_quiz_id
+                    review_context["retake"] = retake_info
+                    review_context["review_level"] = _review_level(
+                        attempt.get("score")
+                    )
+
+            except Exception as context_error:
+                print("Không thể tạo ngữ cảnh ôn lại:", str(context_error))
+            return review_context
+
+        (source_chunk_map, material_name_map), (ai_assessment, assessment_read_error, review_plan), review_context = _run_parallel(
+            load_sources, load_assessment, load_context
+        )
 
         # 6. Ghép câu hỏi, câu trả lời và nguồn tài liệu
         results = []
@@ -10145,6 +10107,17 @@ def get_quiz_attempt_result(attempt_id: UUID):
                     if answer
                     else False
                 ),
+                # Đúng nhưng không khớp nguyên văn (gõ nhầm, thêm/bớt chữ, đồng nghĩa AI chấp nhận)
+                "close_match": bool(
+                    answer
+                    and answer.get("is_correct")
+                    and question.get("question_type") == "fill_blank"
+                    and fill_blank_match(
+                        answer.get("selected_answer"),
+                        question["correct_answer"] if isinstance(question["correct_answer"], list) else [question["correct_answer"]],
+                        question.get("question_text") or "",
+                    ) != "exact"
+                ),
                 "points": question["points"],
                 "earned_points": (
                     answer.get("earned_points", 0)
@@ -10175,202 +10148,6 @@ def get_quiz_attempt_result(attempt_id: UUID):
                     else None
                 ),
             })
-
-        # 7. Lấy đánh giá AI của lượt làm bài.
-        # Kết quả điểm không được phụ thuộc vào quyền đọc bảng đánh giá.
-        assessment_read_error = None
-
-        try:
-            assessment_response = (
-                supabase.table("quiz_assessments")
-                .select(
-                    "id, mastery_level, summary, strengths, "
-                    "weak_areas, recommendations, ai_model, "
-                    "assessment_status, created_at"
-                )
-                .eq("quiz_attempt_id", str(attempt_id))
-                .eq("user_id", current_user_id())
-                .limit(1)
-                .execute()
-            )
-
-            ai_assessment = (
-                assessment_response.data[0]
-                if assessment_response.data
-                else None
-            )
-
-            if not ai_assessment:
-                raise ValueError(
-                    "Chưa có bản ghi đánh giá cho lượt làm bài."
-                )
-        except Exception as assessment_error:
-            print(
-                "Không thể đọc quiz_assessments:",
-                str(assessment_error)
-            )
-            score = float(attempt.get("score") or 0)
-            fallback_mastery = mastery_for_score(score)
-            if score < WEAK_BELOW:
-                fallback_summary = (
-                    "Bạn chưa nắm được phần lớn kiến thức của bài này. Hãy ôn lại các phần "
-                    "trả lời sai trước khi làm bài kiểm tra lại."
-                )
-                fallback_recommendations = [
-                    "Ôn lại toàn bộ nội dung trong các câu trả lời sai.",
-                    "Làm bài kiểm tra lại sau khi ôn xong."
-                ]
-            elif not is_pass(score):
-                fallback_summary = (
-                    "Bạn đã nắm được một phần kiến thức, nhưng vẫn cần củng cố "
-                    "trước khi đạt mức 80%."
-                )
-                fallback_recommendations = [
-                    "Ôn lại các câu trả lời chưa chính xác rồi làm bài kiểm tra lại."
-                ]
-            else:
-                fallback_summary = (
-                    "Bạn đã đạt yêu cầu và nắm vững phần lớn kiến thức."
-                )
-                fallback_recommendations = [
-                    "Chuyển sang buổi học tiếp theo trong kế hoạch."
-                ]
-                fallback_mastery = "mastered"
-
-            ai_assessment = {
-                "id": None,
-                "mastery_level": fallback_mastery,
-                "summary": fallback_summary,
-                "strengths": [],
-                "weak_areas": [],
-                "recommendations": fallback_recommendations,
-                "ai_model": "Fallback",
-                "assessment_status": "not_persisted"
-            }
-            assessment_read_error = (
-                "Chưa thể tải đánh giá năng lực do thiếu quyền truy cập "
-                "bảng quiz_assessments."
-            )
-
-        # 8. Tìm Review Plan
-        review_plan = None
-
-        # 8.1. Tìm theo assessment_id của lượt làm bài hiện tại
-        if ai_assessment and ai_assessment.get("id"):
-            review_plan_response = (
-                supabase.table("review_plans")
-                .select(
-                    "id, assessment_id, review_items, "
-                    "overall_goal, status, retake_quiz_id, "
-                    "review_study_seconds, created_at, "
-                    "updated_at"
-                )
-                .eq("assessment_id", ai_assessment["id"])
-                .eq("user_id", current_user_id())
-                .limit(1)
-                .execute()
-            )
-
-            if review_plan_response.data:
-                review_plan = review_plan_response.data[0]
-
-        # 8.2. Nếu đây là bài kiểm tra lại,
-        # tìm Review Plan gốc bằng retake_quiz_id
-        if not review_plan:
-            review_plan_response = (
-                supabase.table("review_plans")
-                .select(
-                    "id, assessment_id, review_items, "
-                    "overall_goal, status, retake_quiz_id, "
-                    "review_study_seconds, created_at, "
-                    "updated_at"
-                )
-                .eq("retake_quiz_id", attempt["quiz_id"])
-                .eq("user_id", current_user_id())
-                .limit(1)
-                .execute()
-            )
-
-            if review_plan_response.data:
-                review_plan = review_plan_response.data[0]
-
-        # 9. Trả kết quả
-        # Ngữ cảnh ôn lại: buổi học gốc, tuần học, bài kiểm tra lại
-        review_context = None
-
-        try:
-            # Bài tổng hợp 20 câu (L4): ngữ cảnh là buổi học gốc của bài kiểm tra lại
-            final_plan = _review_plan_by_final_quiz(attempt["quiz_id"])
-            if final_plan and final_plan.get("retake_quiz_id"):
-                original_quiz_id, own_retake_plan = _resolve_original_quiz(
-                    final_plan["retake_quiz_id"]
-                )
-            else:
-                original_quiz_id, own_retake_plan = _resolve_original_quiz(
-                    attempt["quiz_id"]
-                )
-            original_quiz_rows = (
-                supabase.table("quizzes")
-                .select("id, title, study_session_id")
-                .eq("id", original_quiz_id)
-                .limit(1)
-                .execute()
-            ).data or []
-            session_id = (
-                original_quiz_rows[0].get("study_session_id")
-                if original_quiz_rows
-                else None
-            )
-            review_context = (
-                _session_day_context(session_id) if session_id else None
-            )
-
-            if review_context is not None:
-                retake_plan = own_retake_plan or _find_retake_plan_for_quiz(
-                    original_quiz_id
-                )
-                retake_info = None
-
-                if retake_plan:
-                    retake_quiz_rows = (
-                        supabase.table("quizzes")
-                        .select("id, title")
-                        .eq("id", str(retake_plan["retake_quiz_id"]))
-                        .limit(1)
-                        .execute()
-                    ).data or []
-                    retake_info = {
-                        "review_plan_id": str(retake_plan["id"]),
-                        "quiz_id": str(retake_plan["retake_quiz_id"]),
-                        "title": (
-                            retake_quiz_rows[0]["title"]
-                            if retake_quiz_rows
-                            else "Kiểm tra lại"
-                        ),
-                        "status": retake_plan.get("status"),
-                        "review_date": _plan_review_date(retake_plan),
-                    }
-
-                plan_extra = _review_plan_by_id_safe(retake_plan["id"]) if retake_plan else None
-                if retake_info and plan_extra:
-                    retake_info["final_quiz_id"] = (
-                        str(plan_extra["final_quiz_id"]) if plan_extra.get("final_quiz_id") else None
-                    )
-                    retake_info["needs_attention"] = bool(plan_extra.get("needs_attention"))
-
-                review_context["is_retake"] = own_retake_plan is not None or bool(final_plan)
-                # "original" | "retake" | "final": trang kết quả hiển thị theo loại bài
-                review_context["attempt_kind"] = (
-                    "final" if final_plan else "retake" if own_retake_plan else "original"
-                )
-                review_context["original_quiz_id"] = original_quiz_id
-                review_context["retake"] = retake_info
-                review_context["review_level"] = _review_level(
-                    attempt.get("score")
-                )
-
-        except Exception as context_error:
-            print("Không thể tạo ngữ cảnh ôn lại:", str(context_error))
 
         return {
             "message": "Lấy kết quả Quiz thành công!",
@@ -10567,6 +10344,7 @@ def generate_attempt_assessment(attempt_id: UUID, force: bool = False):
     return {"message": "AI đã đánh giá bài làm!", "data": data}
 
 @app.get("/api/quiz-attempts")
+@cached_read
 def get_quiz_attempts(quiz_id: UUID | None = None):
     try:
         # 1. Lấy các lượt làm Quiz đã nộp
@@ -10892,6 +10670,7 @@ def get_quiz_attempts(quiz_id: UUID | None = None):
         )
     
 @app.get("/api/analytics/weak-areas")
+@cached_read
 def get_weak_areas():
     try:
         # 1. Lấy các lượt làm bài đã nộp
@@ -11065,6 +10844,7 @@ def get_weak_areas():
 
 @app.post("/api/study-materials/{material_id}/analyze")
 def analyze_study_material(material_id: UUID):
+    _require_claude()
     try:
         # 1. Kiểm tra tài liệu
         material_response = (
@@ -11208,208 +10988,138 @@ def analyze_study_material(material_id: UUID):
             for chunk in chunks
         }
 
-        # 4.1. Ưu tiên Claude: đọc toàn bộ tài liệu để dựng mục lục
-        # chương/mục, rồi biên soạn nội dung học cho từng bài.
-        claude_topics = None
-        analyzer_used = "groq"
-        claude_error = None
+        # 4. Claude đọc toàn bộ tài liệu, dựng mục lục chương/mục rồi biên soạn từng bài.
+        # Không còn dự phòng Groq (28/11/2026): Groq sinh chương giả và nội dung kém;
+        # Claude lỗi giữa chừng thì báo lỗi để người dùng thử lại.
+        analyzer_used = "claude"
+        try:
+            batch_topics = analyze_document_with_claude(
+                chunks,
+                material.get("file_name") or "",
+                content_lang,
+            )
+        except Exception as analysis_error:
+            print("Claude không phân tích được tài liệu:", str(analysis_error))
+            raise HTTPException(
+                status_code=503,
+                detail="AI (Claude) đang gặp sự cố khi đọc tài liệu. Hãy thử lại sau ít phút.",
+            )
 
-        if is_claude_configured():
-            try:
-                claude_topics = analyze_document_with_claude(
-                    chunks,
-                    material.get("file_name") or "",
-                    content_lang,
-                )
-                analyzer_used = "claude"
-            except Exception as analysis_error:
-                claude_error = str(analysis_error)
-                print(
-                    "Claude không phân tích được tài liệu, "
-                    "chuyển sang Groq:",
-                    claude_error
-                )
+        for item in batch_topics:
+            if not isinstance(item, dict):
+                continue
 
-        # 4.2. Nếu không dùng được Claude, quay về cách cũ:
-        # chia nhóm 5 đoạn và phân tích bằng Groq.
-        batch_starts = (
-            [0]
-            if claude_topics is not None
-            else range(0, len(chunks), 5)
-        )
+            name = str(item.get("name", "")).strip()
 
-        for start in batch_starts:
-            batch = chunks[start:start + 5]
+            if not name:
+                continue
+
+            hierarchy = str(item.get("hierarchy") or "").strip()
 
             try:
-                if claude_topics is not None:
-                    batch_topics = claude_topics
+                difficulty = int(
+                    item.get("difficulty_level", 3)
+                )
+                estimated_minutes = int(
+                    item.get("estimated_minutes", 30)
+                )
+            except (TypeError, ValueError):
+                continue
+
+            if estimated_minutes <= 0:
+                continue
+
+            source_chunk_ids = []
+
+            source_indices = item.get(
+                "source_chunk_indices", []
+            )
+
+            if isinstance(source_indices, list):
+                for raw_index in source_indices:
+                    try:
+                        chunk_index = int(raw_index)
+                    except (TypeError, ValueError):
+                        continue
+
+                    chunk_id = chunk_id_by_index.get(
+                        chunk_index
+                    )
+
+                    if (
+                        chunk_id
+                        and chunk_id not in source_chunk_ids
+                    ):
+                        source_chunk_ids.append(chunk_id)
+
+            content_sections = item.get(
+                "content_sections", []
+            )
+
+            if not isinstance(content_sections, list):
+                content_sections = []
+
+            if is_generic_topic_name(name):
+                section_headings = []
+
+                for section in content_sections:
+                    if not isinstance(section, dict):
+                        continue
+
+                    section_heading = get_main_topic_title(
+                        str(section.get("heading") or "")
+                    ).strip()
+
+                    if (
+                        section_heading
+                        and not is_generic_topic_name(section_heading)
+                    ):
+                        section_headings.append(section_heading)
+
+                if section_headings:
+                    name = section_headings[0]
                 else:
-                    batch_topics = analyze_chunk_batch(batch, content_lang)
-            except Exception as analysis_error:
-                print(
-                    "Không thể gọi AI phân tích batch, dùng dữ liệu dự phòng:",
-                    str(analysis_error)
-                )
-                batch_topics = []
-                fallback_sections = []
-                fallback_indices = []
+                    source_indices_for_name = []
 
-                for chunk in batch:
-                    content = str(chunk.get("content") or "").strip()
-                    if not content:
-                        continue
-
-                    fallback_section = build_fallback_section(
-                        content,
-                        chunk.get("page_number")
-                    )
-
-                    if not fallback_section:
-                        continue
-
-                    fallback_indices.append(chunk.get("chunk_index"))
-                    fallback_sections.append(fallback_section)
-
-                if fallback_sections:
-                    batch_topics.append({
-                        "name": fallback_sections[0]["heading"],
-                        "description": " ".join(
-                            section["content"]
-                            for section in fallback_sections[:2]
-                        )[:500],
-                        "hierarchy": "Tài liệu",
-                        "difficulty_level": 3,
-                        "estimated_minutes": max(
-                            30,
-                            len(fallback_sections) * 20
-                        ),
-                        "source_chunk_indices": fallback_indices,
-                        "content_sections": fallback_sections
-                    })
-
-            for item in batch_topics:
-                if not isinstance(item, dict):
-                    continue
-
-                name = str(item.get("name", "")).strip()
-
-                if not name:
-                    continue
-
-                hierarchy = str(
-                    item.get("hierarchy") or "Tài liệu"
-                ).strip()
-
-                try:
-                    difficulty = int(
-                        item.get("difficulty_level", 3)
-                    )
-                    estimated_minutes = int(
-                        item.get("estimated_minutes", 30)
-                    )
-                except (TypeError, ValueError):
-                    continue
-
-                if estimated_minutes <= 0:
-                    continue
-
-                source_chunk_ids = []
-
-                source_indices = item.get(
-                    "source_chunk_indices", []
-                )
-
-                if isinstance(source_indices, list):
-                    for raw_index in source_indices:
+                    for raw_index in (
+                        source_indices
+                        if isinstance(source_indices, list)
+                        else []
+                    ):
                         try:
-                            chunk_index = int(raw_index)
+                            source_indices_for_name.append(
+                                int(raw_index)
+                            )
                         except (TypeError, ValueError):
                             continue
+                    first_index = (
+                        min(source_indices_for_name)
+                        if source_indices_for_name
+                        else 0
+                    )
+                    name = (
+                        f"Phần {first_index + 1} của tài liệu"
+                    )
 
-                        chunk_id = chunk_id_by_index.get(
-                            chunk_index
-                        )
+            source_key = create_topic_source_key(
+                hierarchy,
+                name
+            )
 
-                        if (
-                            chunk_id
-                            and chunk_id not in source_chunk_ids
-                        ):
-                            source_chunk_ids.append(chunk_id)
-
-                content_sections = item.get(
-                    "content_sections", []
-                )
-
-                if not isinstance(content_sections, list):
-                    content_sections = []
-
-                if is_generic_topic_name(name):
-                    section_headings = []
-
-                    for section in content_sections:
-                        if not isinstance(section, dict):
-                            continue
-
-                        section_heading = get_main_topic_title(
-                            str(section.get("heading") or "")
-                        ).strip()
-
-                        if (
-                            section_heading
-                            and not is_generic_topic_name(section_heading)
-                        ):
-                            section_headings.append(section_heading)
-
-                    if section_headings:
-                        name = section_headings[0]
-                    else:
-                        source_indices_for_name = []
-
-                        for raw_index in (
-                            source_indices
-                            if isinstance(source_indices, list)
-                            else []
-                        ):
-                            try:
-                                source_indices_for_name.append(
-                                    int(raw_index)
-                                )
-                            except (TypeError, ValueError):
-                                continue
-                        first_index = (
-                            min(source_indices_for_name)
-                            if source_indices_for_name
-                            else 0
-                        )
-                        name = (
-                            f"Phần {first_index + 1} của tài liệu"
-                        )
-
-                source_key = create_topic_source_key(
-                    hierarchy,
-                    name
-                )
-
-                generated_topics.append({
-                    "source_key": source_key,
-                    "hierarchy": hierarchy,
-                    # Tên bài từ Claude đã sạch; chỉ chuẩn hoá tên từ Groq.
-                    "name": (
-                        name[:150]
-                        if analyzer_used == "claude"
-                        else get_main_topic_title(name)[:150]
-                    ),
-                    "description": str(
-                        item.get("description") or ""
-                    ),
-                    "difficulty_level": max(
-                        1, min(5, difficulty)
-                    ),
-                    "estimated_minutes": estimated_minutes,
-                    "source_chunk_ids": source_chunk_ids,
-                    "content_sections": content_sections
-                })
+            generated_topics.append({
+                "source_key": source_key,
+                "hierarchy": hierarchy,
+                "name": name[:150],
+                "description": str(
+                    item.get("description") or ""
+                ),
+                "difficulty_level": max(
+                    1, min(5, difficulty)
+                ),
+                "estimated_minutes": estimated_minutes,
+                "source_chunk_ids": source_chunk_ids,
+                "content_sections": content_sections
+            })
 
         # 5. Loại bỏ chủ đề trùng lặp và gộp nội dung
         unique_topics = {}
@@ -11438,6 +11148,7 @@ def analyze_study_material(material_id: UUID):
                 )
 
         generated_topics = list(unique_topics.values())
+        _separate_same_name_chapters(generated_topics, material)
 
         # 6. Lấy chủ đề AI cũ theo đúng khóa duy nhất
         existing_response = (
@@ -11528,7 +11239,6 @@ def analyze_study_material(material_id: UUID):
             "success": True,
             "message": "AI đã phân tích tài liệu thành công!",
             "analyzer": analyzer_used,
-            "analyzer_fallback_reason": claude_error,
             "material_id": str(material_id),
             "total_chunks": len(chunks),
             "total_topics": len(generated_topics),

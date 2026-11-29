@@ -29,6 +29,8 @@ export type ReviewQuestion = {
   selected_answer: string | string[] | null;
   correct_answer: string | string[];
   is_correct: boolean;
+  /* điền khuyết đúng nhưng không khớp nguyên văn */
+  close_match?: boolean;
   explanation: string | null;
   source_location?: {
     page_number: number | null;
@@ -116,6 +118,7 @@ export function ScoreSummaryCard({
 }) {
   const groups = buildGroups(results);
   const wrongCount = results.filter((item) => !item.is_correct).length;
+  const closeItems = results.map((item, index) => ({ item, number: index + 1 })).filter(({ item }) => item.is_correct && item.close_match);
   const level = scoreLevel(percent);
   const tone = level === "pass" ? "text-emerald-700" : level === "mid" ? "text-[var(--sp-amber-dark)]" : "text-[var(--sp-pink-dark)]";
 
@@ -137,6 +140,23 @@ export function ScoreSummaryCard({
           </p>
         </div>
       </div>
+
+      {closeItems.length > 0 && (
+        <div className="mt-4 rounded-xl border-2 border-emerald-200 bg-emerald-50 px-3.5 py-2.5">
+          <p className="text-[12px] font-extrabold uppercase tracking-wide text-emerald-700">{tx("Đúng · gần đúng")}</p>
+          <ul className="mt-1 grid gap-1 text-[13.5px] text-emerald-900">
+            {closeItems.map(({ item, number }) => (
+              <li key={number}>
+                {tx("Câu {0}: bạn ghi “{1}” · cách viết chuẩn “{2}”", [
+                  number,
+                  String(item.selected_answer ?? ""),
+                  String(Array.isArray(item.correct_answer) ? item.correct_answer[0] : item.correct_answer ?? ""),
+                ])}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {groups.length > 1 && (
         <ul className="mt-5 space-y-3">

@@ -934,13 +934,6 @@ function NotificationCard({ email }: { email: string }) {
       setSettings(result.data);
     });
 
-  const sendTest = (kind: "schedule" | "weak") =>
-    run(`test-${kind}`, async () => {
-      if (email) await notificationRequest("/settings", { method: "PUT", body: JSON.stringify({ email }) });
-      const result = await notificationRequest<{ message: string }>("/test", { method: "POST", body: JSON.stringify({ kind }) });
-      setNotice({ tone: "ok", text: tx("{0} Kiểm tra cả mục Spam nếu chưa thấy.", [result.message]) });
-    });
-
   return (
     <SettingsCard id="notifications" tone="blue" grow icon={<IconBell size={22} />} title={tx("Thông báo học tập")} subtitle={tx("Gửi tới Gmail bạn dùng để đăng nhập")}>
       {!settings ? (
@@ -983,21 +976,6 @@ function NotificationCard({ email }: { email: string }) {
             />
           </div>
           <div className="mt-auto space-y-3">
-            <SettingLine title={tx("Gửi thử")} description={tx("Xem trước email sẽ trông thế nào.")}>
-              <div className="flex gap-2">
-                {(["schedule", "weak"] as const).map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    disabled={busy !== "" || !settings.enabled}
-                    onClick={() => sendTest(kind)}
-                    className="sp-btn sp-btn-secondary h-10 px-3.5 text-[13.5px] disabled:opacity-50"
-                  >
-                    {busy === `test-${kind}` ? tx("Đang gửi...") : kind === "schedule" ? tx("Lịch học") : tx("Phần còn yếu")}
-                  </button>
-                ))}
-              </div>
-            </SettingLine>
             {notice && (
               <p
                 className={`rounded-xl px-3 py-2 text-[13px] ${

@@ -1,6 +1,6 @@
 // Chạy: node src/lib/study-calendar.test.ts
 import assert from "node:assert/strict";
-import { buildMonth, dayResult, monthsBetween, type CalendarEntry } from "./study-calendar.ts";
+import { buildMonth, dayResult, monthsBetween, shiftMonth, type CalendarEntry } from "./study-calendar.ts";
 
 const entry = (dateKey: string, kind: CalendarEntry["kind"], done: boolean, late = false): CalendarEntry => ({
   key: `${dateKey}-${kind}-${done}`,
@@ -57,5 +57,10 @@ assert.equal(dayResult([withResult("passed"), withResult("needs_attention")]), "
 assert.equal(dayResult([withResult("needs_attention"), withResult("pending_review")]), "pending_review");
 assert.equal(dayResult([withResult("pending_review"), withResult("final_required")]), "final_required");
 assert.equal(dayResult([entry("2026-11-02", "learn", true)]), null);
+
+// Chuyển tháng qua năm
+assert.equal(shiftMonth("2026-11", 1), "2026-12");
+assert.equal(shiftMonth("2026-12", 1), "2027-01");
+assert.equal(shiftMonth("2026-01", -1), "2025-12");
 
 console.log("OK: study calendar");

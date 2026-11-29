@@ -17,6 +17,8 @@ export type LessonMatch = {
   label: string;
   /* các dòng nên tô (khoá: "c:<i>" dòng nội dung, "k:<i>" ghi nhớ, "r:<i>" dòng bảng) */
   hits: Set<string>;
+  /* dòng khớp nhất (để trỏ thẳng vào trang tóm tắt), rỗng nếu không dòng nào đủ khớp */
+  bestLine?: string;
 };
 
 const words = (text: string) =>
@@ -70,10 +72,18 @@ export function matchLesson(sections: LessonSection[], queryText: string): Lesso
   ];
   // Chỉ tô dòng khớp rõ: ít nhất một cặp từ và gần bằng dòng khớp nhất cùng loại (bảng ngắn hơn câu)
   const scored = lines.map(([key, line]) => [key, score(query, line)] as const);
+  let bestLine = "";
+  let bestScore = 2;
+  scored.forEach(([, value], index) => {
+    if (value > bestScore) {
+      bestScore = value;
+      bestLine = lines[index][1];
+    }
+  });
   for (const kind of ["c", "k", "r"]) {
     const group = scored.filter(([key]) => key[0] === kind);
     const top = Math.max(0, ...group.map(([, value]) => value));
     for (const [key, value] of group) if (value >= 3 && value >= top * 0.7) found.hits.add(key);
   }
-  return { section: found.section, parent: found.parent, label: found.label, hits: found.hits };
+  return { section: found.section, parent: found.parent, label: found.label, hits: found.hits, bestLine };
 }

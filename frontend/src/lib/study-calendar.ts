@@ -2,10 +2,25 @@
  * Dữ liệu cho lịch tháng của trang Kế hoạch. Ngày dạng "YYYY-MM-DD".
  */
 
+import type { LessonStatus } from "./lesson-status.ts";
+
 export type CalendarKind = "learn" | "review" | "exam";
 /* Kết quả của buổi trên lịch (L5): xanh / hồng (còn buổi ôn) / vàng (cần chú ý) / chờ bài tổng hợp */
 export type CalendarResult = "passed" | "pending_review" | "needs_attention" | "final_required";
 export type CalendarAction = "learn" | "review" | "revisit";
+/* Một dòng chữ trong ô ngày: "Học B3 · 40%", "Ôn B2 · trễ", "Tổng hợp B3"... */
+export type CalendarPillTone =
+  | "learn"
+  | "learn_ok"
+  | "learn_warn"
+  | "learn_todo"
+  | "review"
+  | "review_late"
+  | "review_done"
+  | "final"
+  | "attention"
+  | "exam";
+
 
 export type CalendarEntry = {
   key: string;
@@ -19,6 +34,8 @@ export type CalendarEntry = {
   /* Mỗi phần tử là một dòng thông tin phụ */
   lines: { text: string; tone?: "weak" | "mid" }[];
   action?: { kind: CalendarAction; href: string; locked?: boolean; lockReason?: string | null };
+  pill?: { text: string; tone: CalendarPillTone };
+  lesson?: LessonStatus;
 };
 
 export type CalendarDay = {
@@ -57,6 +74,13 @@ const pad = (value: number) => String(value).padStart(2, "0");
 
 export function monthKey(dateKey: string) {
   return dateKey.slice(0, 7);
+}
+
+/* Tháng trước / sau ("YYYY-MM"), dùng cho nút chuyển tháng không giới hạn */
+export function shiftMonth(month: string, delta: number) {
+  const [y, m] = month.split("-").map(Number);
+  const index = y * 12 + (m - 1) + delta;
+  return `${Math.floor(index / 12)}-${pad((index % 12) + 1)}`;
 }
 
 /* Các tháng từ tháng đầu tiên đến tháng cuối cùng có trong danh sách ngày */
