@@ -1100,48 +1100,24 @@ export default function StudyPlansPage() {
         );
       }
 
-      // 9. Tạo tuần tự để tránh gửi nhiều yêu cầu AI cùng lúc.
+      // 9. Chỉ tạo bài kiểm tra cho buổi học đầu tiên (người học bắt đầu được ngay). Các buổi sau được tạo
+      // ngầm khi người học mở buổi đó ở trang học (ensure-quiz), nên kế hoạch dài không phải chờ hàng chục phút
+      // và buổi chưa học thì chưa tốn tiền AI.
       currentStep = tx("Tạo các bài kiểm tra");
-      setSubmissionStep(tx("Đang tạo các bài kiểm tra liên kết..."));
+      setSubmissionStep(tx("Đang tạo bài kiểm tra buổi 1..."));
 
-      // Buổi chưa tạo được bài kiểm tra: không chặn kế hoạch, sẽ tạo bù khi người học mở buổi (L1)
-      const quizFailures: number[] = [];
+      const firstSession = [...sessionsData]
+        .map((record) => record as Record<string, unknown>)
+        .sort((a, b) => String(a.scheduled_start || "").localeCompare(String(b.scheduled_start || "")))[0];
+      let firstQuizCreated = false;
 
-      for (let index = 0; index < sessionsData.length; index += 1) {
-        const sessionRecord = sessionsData[index] as Record<string, unknown>;
-        const sessionId = sessionRecord.id;
-
-        if (typeof sessionId !== "string" || !sessionId) {
-          quizFailures.push(index + 1);
-          continue;
-        }
-
-        setSubmissionStep(
-          tx("Đang tạo bài kiểm tra {0}/{1}...", [index + 1, sessionsData.length])
-        );
-
-        let quizCreated = false;
-
-        for (let attempt = 1; attempt <= 2 && !quizCreated; attempt += 1) {
-          try {
-            // ensure-quiz tự tìm đúng tài liệu của buổi (môn nhiều file) và không tạo trùng
-            const quizResponse = await fetch(
-              `${API_URL}/api/study-sessions/${sessionId}/ensure-quiz`,
-              { method: "POST" }
-            );
-
-            await readApiResponse(
-              quizResponse,
-              tx("Không thể tạo bài kiểm tra cho buổi học thứ {0}.", [index + 1])
-            );
-            quizCreated = true;
-          } catch {
-            // thử lại 1 lần; vẫn lỗi thì để tạo bù sau
-          }
-        }
-
-        if (!quizCreated) {
-          quizFailures.push(index + 1);
+      for (let attempt = 1; attempt <= 2 && !firstQuizCreated && typeof firstSession?.id === "string"; attempt += 1) {
+        try {
+          const quizResponse = await fetch(`${API_URL}/api/study-sessions/${firstSession.id}/ensure-quiz`, { method: "POST" });
+          await readApiResponse(quizResponse, tx("Không thể tạo bài kiểm tra cho buổi học thứ {0}.", [1]));
+          firstQuizCreated = true;
+        } catch {
+          // thử lại 1 lần; vẫn lỗi thì trang học tạo bù khi người học mở buổi
         }
       }
 
@@ -1160,12 +1136,10 @@ export default function StudyPlansPage() {
       // 13. Thông báo hoàn tất toàn bộ quy trình.
       setFeedback(
         tx("Đã tạo xong kế hoạch ôn thi! AI đã xử lý tài liệu và tạo {0} buổi học.", [sessionsData.length]) +
-          (quizFailures.length > 0
-            ? " " +
-              tx("Bài kiểm tra của buổi {0} chưa tạo được, StudyPilot sẽ tự tạo khi bạn vào học buổi đó.", [
-                quizFailures.join(", "),
-              ])
-            : ""),
+          " " +
+          (firstQuizCreated
+            ? tx("Bài kiểm tra các buổi sau sẽ được tạo khi bạn vào học buổi đó.")
+            : tx("Bài kiểm tra sẽ được tạo khi bạn vào học từng buổi.")),
         "success"
       );
 

@@ -896,6 +896,29 @@ function MaterialReader({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day, practiceByTopic, practiceRetry, practiceError, dayGate, openedFromPlan]);
 
+  /* Đang học ngày này: tạo ngầm bài kiểm tra của các buổi chưa có (lúc tạo kế hoạch chỉ tạo buổi 1).
+     Đọc bài mất vài chục phút nên bài kiểm tra thường xong trước khi bấm "Làm bài kiểm tra";
+     máy chủ có khoá theo buổi nên bấm lúc đang tạo sẽ chờ bài này, không tạo trùng / tốn tiền hai lần. */
+  const quizWarmed = useRef(new Set<string>());
+  useEffect(() => {
+    if (!day || dayGate !== "open" || openedFromPlan) return;
+    const ids = day.parts
+      .map((part) => (part.session.status === "completed" ? "" : part.session.id))
+      .filter((id) => id && !quizWarmed.current.has(id));
+    ids.forEach((id) => quizWarmed.current.add(id));
+    // Lần lượt từng buổi (một ngày có thể có nhiều buổi): gọi AI cùng lúc dễ bị Claude chặn (429)
+    void (async () => {
+      for (const id of ids) {
+        try {
+          const response = await fetch(`${API_URL}/api/study-sessions/${id}/ensure-quiz`, { method: "POST" });
+          if (!response.ok) quizWarmed.current.delete(id);
+        } catch {
+          quizWarmed.current.delete(id);
+        }
+      }
+    })();
+  }, [day, dayGate, openedFromPlan]);
+
   /* Tải đoạn gốc khi chuyển sang "Bản gốc" */
   useEffect(() => {
     if (mode !== "source" || !day) return;
