@@ -1,5 +1,6 @@
 "use client";
 
+import { checkFit, sessionCap } from "@/lib/plan-limits";
 import { currentLocale, tx } from "@/lib/i18n";
 import {
   useCallback,
@@ -24,6 +25,7 @@ import {
   PlanPreviewDialog,
   type CapacityCheck,
   CapacityWarning,
+  FitBlock,
   type OutlineChapter,
   type OutlineState,
   type PlanMode,
@@ -278,7 +280,7 @@ export default function StudyPlansPage() {
   );
   // Kết quả AI nhận diện chương của từng file (khoá = fileKey) + chương trọng tâm theo id "file#chương"
   const [fileOutlines, setFileOutlines] = useState<
-    Record<string, { state: OutlineState; pages: number | null; hash?: string; checking?: boolean }>
+    Record<string, { state: OutlineState; pages: number | null; chars?: number; hash?: string; checking?: boolean }>
   >({});
   const [focusIds, setFocusIds] = useState<Set<string>>(new Set());
 
@@ -466,11 +468,11 @@ export default function StudyPlansPage() {
       formData.append("detect_chapters", "false");
       const response = await fetch(`${API_URL}/api/study-materials/preview-outline`, { method: "POST", body: formData });
       const result = await readApiResponse<OutlineChapter>(response, tx("Không đọc được tài liệu."));
-      const extra = result as { text_pages?: number; content_hash?: string };
+      const extra = result as { text_pages?: number; total_chars?: number; content_hash?: string };
       const pages = Number(extra.text_pages);
       setFileOutlines((current) => ({
         ...current,
-        [key]: { state: { status: "idle" }, pages: Number.isFinite(pages) ? pages : null, hash: extra.content_hash },
+        [key]: { state: { status: "idle" }, pages: Number.isFinite(pages) ? pages : null, chars: Number(extra.total_chars) || 0, hash: extra.content_hash },
       }));
     } catch (error) {
       // Bản scan, file hỏng, vượt 100 trang: báo đỏ ngay (pages = null)
@@ -506,6 +508,7 @@ export default function StudyPlansPage() {
           // AI chưa nhận diện được chương: vẫn có số trang + mã nội dung để cộng tổng trang và báo file trùng
           state: extra.outline_error ? { status: "error", message: extra.outline_error } : { status: "done", chapters },
           pages: Number.isFinite(pages) ? pages : null,
+          chars: current[key]?.chars,
           hash: extra.content_hash,
         },
       }));
@@ -525,6 +528,7 @@ export default function StudyPlansPage() {
             message: error instanceof Error ? error.message : tx("Chưa nhận diện được chương của tài liệu."),
           },
           pages: current[key]?.pages ?? null,
+          chars: current[key]?.chars,
           hash: current[key]?.hash,
         },
       }));
@@ -589,6 +593,12 @@ export default function StudyPlansPage() {
     return known.length ? known.reduce((sum, pages) => sum + pages, 0) : null;
   }, [usableFiles, fileOutlines]);
 
+  // Tài liệu có vừa lịch không (chỉ đếm chữ, chưa tốn tiền AI): trần 60'/buổi, 4 buổi/ngày, 50 buổi/môn
+  const totalChars = useMemo(
+    () => usableFiles.reduce((sum, file) => sum + (fileOutlines[fileKey(file)]?.chars || 0), 0),
+    [usableFiles, fileOutlines]
+  );
+
   const changeFiles = (files: File[]) => {
     setSelectedFiles(files);
     if (files.length === 0) setFileInputKey((current) => current + 1);
@@ -599,6 +609,7 @@ export default function StudyPlansPage() {
 
   // Bấm "Xem kế hoạch dự kiến": lúc này AI mới nhận diện chương (file đã nhận diện thì không gọi lại)
   const openPreview = () => {
+    if (fit) return;
     usableFiles.forEach((file) => {
       const entry = fileOutlines[fileKey(file)];
       if (!entry || entry.checking || entry.pages === null) return; // chưa đọc xong / không đọc được chữ
@@ -869,6 +880,10 @@ export default function StudyPlansPage() {
       setFeedback(tx("Bỏ file trùng nội dung trước khi tạo kế hoạch: {0}", [duplicateNames.join(", ")]), "error");
       return;
     }
+    if (fit) {
+      setFeedback(tx("Tài liệu chưa vừa lịch học. Hãy bỏ bớt file hoặc chọn thêm ngày."), "error");
+      return;
+    }
     if (totalPages !== null && totalPages > 300) {
       setFeedback(tx("Môn này có {0} trang có chữ, vượt mức 300 trang. Hãy bỏ bớt file.", [totalPages]), "error");
       return;
@@ -1010,7 +1025,9 @@ export default function StudyPlansPage() {
       const planId = createdPlan.id;
       createdPlanId = planId;
 
-      // 3-6. Từng file theo thứ tự (thứ tự tải lên = thứ tự học): tải lên → chia đoạn → AI đọc và soạn bài
+      // 3-6. Tải và chia đoạn MỌI file trước (miễn phí) để máy chủ biết tổng lượng chữ mà chia trần số buổi,
+      // rồi mới cho AI soạn bài từng file theo thứ tự (thứ tự tải lên = thứ tự học)
+      const materialIds: { id: string; tag: string }[] = [];
       for (let fileIndex = 0; fileIndex < selectedFiles.length; fileIndex += 1) {
         const file = selectedFiles[fileIndex];
         const fileTag = selectedFiles.length > 1 ? tx("File {0}/{1} · {2}: ", [fileIndex + 1, selectedFiles.length, file.name]) : "";
@@ -1038,10 +1055,16 @@ export default function StudyPlansPage() {
         setSubmissionStep(fileTag + tx("Đang đọc và chia nhỏ nội dung tài liệu..."));
         const processResponse = await fetch(`${API_URL}/api/study-materials/${materialId}/process`, { method: "POST" });
         await readApiResponse(processResponse, tx("Không thể xử lý tài liệu."));
+        materialIds.push({ id: materialId, tag: fileTag });
+      }
 
-        currentStep = fileTag + tx("Phân tích tài liệu bằng AI");
-        setSubmissionStep(fileTag + tx("AI đang phân tích và chia chương/mục..."));
-        const analyzeResponse = await fetch(`${API_URL}/api/study-materials/${materialId}/analyze`, { method: "POST" });
+      for (const material of materialIds) {
+        currentStep = material.tag + tx("Phân tích tài liệu bằng AI");
+        setSubmissionStep(material.tag + tx("AI đang phân tích và chia chương/mục..."));
+        const analyzeResponse = await fetch(
+          `${API_URL}/api/study-materials/${material.id}/analyze?study_days=${selectedStudyDates.length}`,
+          { method: "POST" }
+        );
         await readApiResponse(analyzeResponse, tx("Không thể phân tích tài liệu bằng AI."));
       }
 
@@ -1305,6 +1328,9 @@ export default function StudyPlansPage() {
     const diff = Date.parse(`${examDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`);
     return Math.round(diff / 86_400_000);
   }, [today, examDate]);
+  const fit = isScheduleConfirmed
+    ? checkFit(totalChars, selectedStudyDates.length, Number(dailyHours), daysToExam ?? Infinity)
+    : null;
 
   const estimatedStudyDays = useMemo(() => {
     if (selectedStudyDates.length > 0) return selectedStudyDates.length;
@@ -1534,7 +1560,7 @@ export default function StudyPlansPage() {
                       onChange={(e) => setDailyHours(e.target.value)}
                       className="h-[46px] w-full appearance-none rounded-xl border-2 border-[var(--sp-line)] bg-white pl-3 pr-10 text-sm text-[var(--sp-ink)] outline-none focus:border-[var(--sp-peri)]"
                     >
-                      {["1", "2", "3", "4", "5", "6"].map((hours) => (
+                      {["1", "2", "3", "4"].map((hours) => (
                         <option key={hours} value={hours}>
                           {tx("{0} giờ / ngày", [hours])}
                         </option>
@@ -1659,16 +1685,24 @@ export default function StudyPlansPage() {
                 </li>
               ))}
             </ul>
-            {allReady && capacityCheck && (
+            {fit && (
+              <div className="sm:col-span-2">
+                <FitBlock
+                  fit={fit}
+                  onPickDays={() => setIsScheduleDialogOpen(true)}
+                />
+              </div>
+            )}
+            {allReady && !fit && capacityCheck && (
               <div className="mb-3">
                 <CapacityWarning check={capacityCheck} compact />
               </div>
             )}
             <button
               type="button"
-              disabled={!allReady || isSubmitting}
+              disabled={!allReady || isSubmitting || Boolean(fit)}
               onClick={openPreview}
-              className="sp-btn sp-btn-primary h-[46px] w-full justify-center text-[15px] disabled:cursor-not-allowed disabled:border-[#b8b2c8] disabled:bg-[#c9c4d6] disabled:shadow-none"
+              className="sp-btn sp-btn-primary h-[46px] w-full justify-center text-[15px] disabled:cursor-not-allowed disabled:border-[#b8b2c8] disabled:bg-[#c9c4d6] disabled:shadow-none sm:col-start-2"
             >
               <Sparkle size={16} />
 
@@ -1731,6 +1765,7 @@ export default function StudyPlansPage() {
         reviewDayCount={reviewDayCount}
         dailyHours={Number(dailyHours)}
         outline={outline}
+        maxSessions={sessionCap(selectedStudyDates.length)}
         focus={focusChapters}
         capacity={capacityCheck}
         onRaiseHours={(hours) => setDailyHours(String(hours))}

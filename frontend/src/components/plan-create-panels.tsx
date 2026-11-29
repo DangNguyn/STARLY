@@ -1,7 +1,8 @@
 "use client";
 
-import { tx } from "@/lib/i18n";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { currentLocale, tx } from "@/lib/i18n";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import type { FitProblem } from "@/lib/plan-limits";
 import { IconCheck, IconLayers, IconTarget, IconX, Sparkle } from "@/components/icons";
 import { PilotMascot } from "@/components/loading-play";
 import { stripOutlineNumbers } from "@/lib/content-titles";
@@ -37,7 +38,7 @@ export type CapacityCheck = {
   suggestedHours: number;
 };
 
-const MAX_DAILY_HOURS = 6;
+const MAX_DAILY_HOURS = 4; // khớp lựa chọn "Học mỗi ngày" (lib/plan-limits)
 /* 100 → "1 giờ 40 phút", 120 → "2 giờ", 45 → "45 phút" (làm tròn 5 phút) */
 const hoursText = (minutes: number) => {
   const rounded = Math.max(5, Math.round(minutes / 5) * 5);
@@ -114,6 +115,44 @@ export type OutlineState =
   | { status: "error"; message: string };
 
 export type CreateStep = { title: string; complete: boolean };
+
+/* Tài liệu không vừa lịch (vượt trần 60'/buổi, 4 buổi/ngày, 50 buổi/môn): chặn trước khi gọi AI */
+export function FitBlock({ fit, onPickDays }: { fit: FitProblem; onPickDays: () => void }) {
+  const rows = [
+    [tx("Tài liệu cần"), tx("khoảng {0} giờ học bài mới", [fit.needHours])],
+    [tx("Lịch chứa được"), tx("{0} giờ · {1} ngày × {2} giờ", [fit.newHours.toLocaleString(currentLocale()), fit.studyDays, fit.hoursPerDay])],
+  ];
+  return (
+    <div role="alert" className="sp-task-expand rounded-2xl border-2 border-[var(--sp-red)] bg-[var(--sp-red-bg)] p-4">
+      <p className="text-[15px] font-extrabold text-[var(--sp-red-dark)]">{tx("Tài liệu chưa vừa lịch học")}</p>
+      <dl className="mt-2 grid grid-cols-[130px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13.5px]">
+        {rows.map(([label, value]) => (
+          <Fragment key={label}>
+            <dt className="text-[var(--sp-muted)]">{label}</dt>
+            <dd className="font-bold text-[var(--sp-ink)]">{value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      <p className="mt-1.5 text-[12px] text-[var(--sp-muted)]">{tx("Đã chừa 20% thời gian để ôn lại và làm lại bài kiểm tra.")}</p>
+      <p className="mt-3 text-[13px] font-semibold text-[var(--sp-ink)]">{tx("Chọn một cách:")}</p>
+      <ul className="mt-1 list-disc space-y-1 pl-5 text-[13px] text-[var(--sp-ink)]">
+        <li>{tx("Bỏ bớt file (khoảng {0} trang chữ).", [fit.cutPages])}</li>
+        {fit.needDays !== null ? (
+          <li>{tx("Hoặc chọn ít nhất {0} ngày học.", [fit.needDays])}</li>
+        ) : fit.overCourse ? (
+          <li>{tx("Thêm ngày học vẫn không đủ: môn này vượt mức 50 buổi.")}</li>
+        ) : (
+          <li>{tx("Thêm ngày học vẫn không đủ: không còn đủ ngày trước ngày thi.")}</li>
+        )}
+      </ul>
+      {fit.needDays !== null && (
+        <button type="button" onClick={onPickDays} className="sp-btn sp-btn-secondary mt-3 w-full justify-center py-2 text-[13px] sm:w-[220px]">
+          {tx("Chọn thêm ngày học")}
+        </button>
+      )}
+    </div>
+  );
+}
 
 /* Tỷ lệ thời gian của chế độ trọng tâm (khớp với backend) */
 export const FOCUS_SHARE = 75;
@@ -506,7 +545,10 @@ export function PlanPreviewDialog({
   onPickDays,
   onFocusMode,
   focusPicker,
+  maxSessions,
 }: {
+  /* Trần số buổi của môn theo số ngày học */
+  maxSessions?: number;
   /* Chế độ trọng tâm: ô chọn chương (chương chỉ có sau khi bấm xem kế hoạch) */
   focusPicker?: ReactNode;
   capacity?: CapacityCheck | null;
@@ -551,7 +593,10 @@ export function PlanPreviewDialog({
   const effectiveFocus = mode === "focus" ? focus : new Set<number>();
   const isFocus = mode === "focus" && focus.size > 0 && focus.size < chapters.length;
   const { shares, review } = chapterShares(chapters, mode, effectiveFocus, reviewDayCount > 0);
-  const lessonCount = chapters.reduce((sum, chapter) => sum + chapter.lesson_count, 0);
+  const rawLessonCount = chapters.reduce((sum, chapter) => sum + chapter.lesson_count, 0);
+  // Vượt trần số buổi: máy chủ gom cho buổi dài hơn
+  const capped = Boolean(maxSessions && rawLessonCount > maxSessions);
+  const lessonCount = capped ? (maxSessions as number) : rawLessonCount;
 
   // Tuần đầu tiên có buổi học
   const sorted = [...studyDates].sort();
@@ -565,7 +610,7 @@ export function PlanPreviewDialog({
   const stats = [
     { value: daysToExam ?? "—", label: tx("ngày đến thi"), shadow: "var(--sp-pink-line)" },
     { value: studyDayCount || "—", label: tx("ngày học"), shadow: "var(--sp-lav-line)" },
-    { value: lessonCount || "—", label: tx("bài học"), shadow: "#f3dc9b" },
+    { value: lessonCount || "—", label: tx("buổi học"), shadow: "#f3dc9b" },
     { value: tx("{0} giờ", [dailyHours]), label: tx("mỗi ngày"), shadow: "#e3cdf0" },
   ];
 
@@ -610,6 +655,12 @@ export function PlanPreviewDialog({
             </div>
           ))}
         </div>
+
+        {capped && (
+          <p className="mt-3 rounded-2xl border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-lav)] px-4 py-2.5 text-[13px] font-semibold text-[var(--sp-ink)]">
+            {tx("Tài liệu nhiều nên được gom thành {0} buổi, mỗi buổi dài hơn.", [lessonCount])}
+          </p>
+        )}
 
         {capacity && (
           <div className="mt-4">

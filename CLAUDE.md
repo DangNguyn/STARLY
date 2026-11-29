@@ -127,3 +127,8 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 - Bài kiểm tra buổi: chia đều câu hỏi cho các phần; buổi < 1.500 ký tự giáo trình chỉ 5 câu; AI trả thiếu (≥ 80% số câu) vẫn nhận, không gọi lại. Test: `test_session_grouping.py`, `test_schedule_capacity.py`.
 - Trang học: ngày nhiều buổi hiện hàng chọn buổi, mỗi lần một buổi (nội dung, câu hỏi lồng, 1 nút bài kiểm tra); buổi đã trả lời câu hỏi lồng (`in_progress`) hiện ngay nút bài kiểm tra (`PracticeQuizPanel alreadyDone`).
 
+## Trần mỗi môn (29/11/2026)
+- Tối đa 50 buổi/môn, 4 buổi/ngày, buổi ≤ 60 phút (~11.250 ký tự giáo trình). Giờ cho bài mới = số ngày × min(giờ/ngày, 4) × 80% (20% để ôn). `frontend/src/lib/plan-limits.ts` và `backend/plan_limits.py` phải cùng công thức. Bán: 59.000đ/môn; gói nạp thêm 29.000đ (+100 trang, +25 buổi) chưa làm.
+- Không vừa: trang tạo kế hoạch hiện `FitBlock`, khoá "Xem kế hoạch dự kiến" (kiểm tra bằng `total_chars` từ bước chọn file, miễn phí); `analyze?study_days=N` kiểm tra lại (400).
+- Trang tạo kế hoạch tải + chia đoạn mọi file trước rồi mới `analyze`; trần buổi chia cho file theo tỉ lệ chữ. Vượt trần thì `group_small_lessons(max_sessions)` gom buổi dài hơn (bản bị gom lưu riêng trong thư viện). Test: `test_plan_limits.py`, `plan-limits.test.ts`.
+

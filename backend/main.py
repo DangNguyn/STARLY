@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from uuid import UUID, uuid4
 from typing import Literal
 from document_processor import count_text_pages, extract_text, split_into_chunks
+import plan_limits
 from groq_client import generate_text
 from ai_text import generate_light_text
 from claude_client import generate_claude_text
@@ -3661,6 +3662,8 @@ def preview_material_outline(file: UploadFile = File(...), detect_chapters: bool
         # Mã nội dung (cùng cách so với _check_duplicate_material) để trang tạo kế hoạch báo file trùng ngay lúc chọn
         content_hash = hashlib.sha256("\x00".join(chunk["content"] for chunk in chunks).encode("utf-8")).hexdigest()
         text_pages = count_text_pages(pages)
+        # Lượng chữ để trang tạo kế hoạch kiểm tra "vừa lịch" (miễn phí, trước khi gọi AI)
+        total_chars = sum(len(chunk["content"]) for chunk in chunks)
 
         if not detect_chapters:
             return {
@@ -3668,6 +3671,7 @@ def preview_material_outline(file: UploadFile = File(...), detect_chapters: bool
                 "file_name": original_name,
                 "total_chunks": len(chunks),
                 "text_pages": text_pages,
+                "total_chars": total_chars,
                 "content_hash": content_hash,
                 "data": [],
             }
@@ -3681,6 +3685,7 @@ def preview_material_outline(file: UploadFile = File(...), detect_chapters: bool
                 "file_name": original_name,
                 "total_chunks": len(chunks),
                 "text_pages": text_pages,
+                "total_chars": total_chars,
                 "content_hash": content_hash,
                 "outline_error": f"Không nhận diện được chương của tài liệu: {str(outline_error)[:300]}",
                 "data": [],
@@ -3698,6 +3703,7 @@ def preview_material_outline(file: UploadFile = File(...), detect_chapters: bool
             "total_chunks": len(chunks),
             # Số trang/slide có chữ (đã bỏ trang chỉ có ảnh) để trang tạo kế hoạch cộng tổng trang của môn
             "text_pages": text_pages,
+            "total_chars": total_chars,
             "content_hash": content_hash,
             "data": chapters
         }
@@ -5835,6 +5841,32 @@ def _check_duplicate_material(material: dict, contents: list[str]) -> None:
 
 
 MAX_PLAN_TEXT_PAGES = 300
+
+
+def _material_session_cap(exam_plan_id: str, chunks: list, study_days: int) -> int:
+    """Phần trần số buổi của một file. Báo 400 nếu cả kế hoạch không vừa lịch (giờ đã chọn, chừa 20% ôn)."""
+    plan = (
+        supabase.table("exam_plans").select("daily_available_minutes").eq("id", exam_plan_id)
+        .eq("user_id", current_user_id()).limit(1).execute()
+    ).data or []
+    daily_hours = float((plan[0].get("daily_available_minutes") if plan else 0) or 0) / 60
+    material_ids = [
+        str(row["id"])
+        for row in (
+            supabase.table("study_materials").select("id").eq("exam_plan_id", exam_plan_id).eq("user_id", current_user_id()).execute()
+        ).data or []
+    ]
+    rows = (
+        supabase.table("material_chunks").select("content").in_("material_id", material_ids).eq("user_id", current_user_id()).execute()
+    ).data or []
+    file_chars = sum(len(str(chunk.get("content") or "")) for chunk in chunks)
+    plan_chars = max(file_chars, sum(len(str(row.get("content") or "")) for row in rows))
+    if not plan_limits.fits(plan_chars, study_days, daily_hours):
+        raise HTTPException(
+            status_code=400,
+            detail="Tài liệu chưa vừa lịch học (tối đa 50 buổi, 4 buổi mỗi ngày). Hãy bỏ bớt file, chọn thêm ngày hoặc tăng giờ học.",
+        )
+    return max(1, plan_limits.session_cap(study_days) * file_chars // max(1, plan_chars))
 
 
 def _check_plan_page_cap(material: dict, new_pages: int) -> None:
@@ -10847,7 +10879,7 @@ def get_weak_areas():
 
 
 @app.post("/api/study-materials/{material_id}/analyze")
-def analyze_study_material(material_id: UUID):
+def analyze_study_material(material_id: UUID, study_days: int | None = None):
     _require_claude()
     try:
         # 1. Kiểm tra tài liệu
@@ -10903,6 +10935,10 @@ def analyze_study_material(material_id: UUID):
                 status_code=400,
                 detail="Tài liệu chưa có nội dung để phân tích."
             )
+
+        # Trần số buổi (cần study_days; mọi file của kế hoạch đã xử lý xong): chặn tài liệu không vừa lịch
+        # trước khi tốn tiền AI, và chia trần cho file này theo tỉ lệ lượng chữ
+        max_sessions = _material_session_cap(exam_plan_id, chunks, study_days) if study_days else None
 
         # 3. Hàm gộp các mục nội dung, tránh trùng tiêu đề
         def merge_content_sections(existing_sections, new_sections):
@@ -11001,6 +11037,7 @@ def analyze_study_material(material_id: UUID):
                 chunks,
                 material.get("file_name") or "",
                 content_lang,
+                **({"max_sessions": max_sessions} if max_sessions else {}),
             )
         except Exception as analysis_error:
             print("Claude không phân tích được tài liệu:", str(analysis_error))
