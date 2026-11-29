@@ -36,6 +36,8 @@ SESSION_TARGET_CHARS = 2500
 # Tối đa số bài nhỏ trong một buổi: slide rất ít chữ (cả chương ~3.800 ký tự) không bị gom thành 1 buổi 12 phần,
 # và 10 câu bài kiểm tra vẫn phủ được mọi phần
 SESSION_MAX_PARTS = 4
+# Khi môn vượt trần số buổi: buổi được dài hơn, tối đa 60 phút (~11.250 ký tự giáo trình)
+SESSION_MAX_CHARS = 11_250
 
 # Số bài được Claude biên soạn song song.
 MAX_CONCURRENCY = max(1, int(os.getenv("CLAUDE_MAX_CONCURRENCY", "4")))
@@ -957,7 +959,7 @@ def _estimate_minutes(chunks) -> int:
     return max(15, min(60, 15 + round(_chunk_chars(chunks) / 250)))
 
 
-def group_small_lessons(planned, chunk_by_index, target_chars: int = SESSION_TARGET_CHARS):
+def _group_lessons(planned, chunk_by_index, target_chars, max_parts, max_chars):
     """
     Gom các bài liền nhau CÙNG chương cho tới khi đủ khoảng target_chars ký tự giáo trình, để mỗi buổi học
     đủ nội dung (tài liệu slide hay bị AI chia vụn mỗi bài 1 slide). Không gộp hai chương; phần cuối chương
@@ -973,8 +975,8 @@ def group_small_lessons(planned, chunk_by_index, target_chars: int = SESSION_TAR
             last
             and last["chapter"] == topic["chapter"]
             and last["chars"] < target_chars
-            and last["chars"] + chars(topic) <= MAX_TOPIC_CHARS
-            and len(last["items"]) < SESSION_MAX_PARTS
+            and last["chars"] + chars(topic) <= max_chars
+            and len(last["items"]) < max_parts
         ):
             last["items"].append(topic)
             last["chars"] += chars(topic)
@@ -989,34 +991,65 @@ def group_small_lessons(planned, chunk_by_index, target_chars: int = SESSION_TAR
             prev
             and prev["chapter"] == group["chapter"]
             and group["chars"] < target_chars / 2
-            and prev["chars"] + group["chars"] <= MAX_TOPIC_CHARS
-            and len(prev["items"]) + len(group["items"]) <= SESSION_MAX_PARTS
+            and prev["chars"] + group["chars"] <= max_chars
+            and len(prev["items"]) + len(group["items"]) <= max_parts
         ):
             prev["items"].extend(group["items"])
             prev["chars"] += group["chars"]
         else:
             merged.append(group)
 
-    result = []
-    for group in merged:
-        items = group["items"]
-        if len(items) == 1:
-            result.append(items[0])
-            continue
-        names = list(dict.fromkeys(item["name"] for item in items))
-        sections = list(dict.fromkeys(item["section"] for item in items if item.get("section")))
-        result.append({
-            "chapter": group["chapter"],
-            "section": "; ".join(sections)[:150],
-            "name": " · ".join(names)[:140],
-            "description": " ".join(item["description"] for item in items if item.get("description"))[:500],
-            "difficulty_level": max(_to_int(item.get("difficulty_level"), 3) for item in items),
-            "estimated_minutes": None,
-            "source_chunk_indices": [index for item in items for index in item["source_chunk_indices"]],
-            "lesson_parts": names,
-        })
-    return result
+    return [_merge_group(group) for group in merged]
 
+
+def _merge_group(group):
+    """Một nhóm bài liền nhau → một bài (buổi), mỗi bài cũ là một phần."""
+    items = group["items"]
+    if len(items) == 1:
+        return items[0]
+    names = list(dict.fromkeys(part for item in items for part in (item.get("lesson_parts") or [item["name"]])))
+    sections = list(dict.fromkeys(item["section"] for item in items if item.get("section")))
+    return {
+        "chapter": group["chapter"],
+        "section": "; ".join(sections)[:150],
+        "name": " · ".join(names)[:140],
+        "description": " ".join(item["description"] for item in items if item.get("description"))[:500],
+        "difficulty_level": max(_to_int(item.get("difficulty_level"), 3) for item in items),
+        "estimated_minutes": None,
+        "source_chunk_indices": [index for item in items for index in item["source_chunk_indices"]],
+        "lesson_parts": names,
+    }
+
+
+def group_small_lessons(planned, chunk_by_index, target_chars: int = SESSION_TARGET_CHARS, max_sessions=None):
+    """
+    Bình thường: buổi ~25 phút (target_chars, tối đa SESSION_MAX_PARTS phần, không gộp chương).
+    Vượt max_sessions (trần số buổi): gom tiếp cho buổi dài hơn (tối đa SESSION_MAX_CHARS, bỏ giới hạn số phần);
+    vẫn vượt (quá nhiều chương nhỏ) thì chia đều thành đúng max_sessions nhóm liên tiếp, được gộp qua chương.
+    """
+    result = _group_lessons(planned, chunk_by_index, target_chars, SESSION_MAX_PARTS, MAX_TOPIC_CHARS)
+    if not max_sessions or len(result) <= max_sessions:
+        return result
+
+    sizes = [_chunk_chars([chunk_by_index[index] for index in topic["source_chunk_indices"]]) for topic in planned]
+    total = sum(sizes)
+    target = max(target_chars, -(-total // max_sessions))
+    while target <= SESSION_MAX_CHARS:
+        result = _group_lessons(planned, chunk_by_index, target, len(planned), SESSION_MAX_CHARS)
+        if len(result) <= max_sessions:
+            return result
+        target = int(target * 1.15) + 1
+
+    # Chia đều theo lượng chữ thành max_sessions nhóm liên tiếp
+    groups = []
+    done = 0
+    for position, (topic, size) in enumerate(zip(planned, sizes)):
+        bucket = min(max_sessions - 1, int((done + size / 2) * max_sessions / max(1, total)))
+        if not groups or bucket > groups[-1]["bucket"]:
+            groups.append({"bucket": bucket, "chapter": topic["chapter"], "items": []})
+        groups[-1]["items"].append(topic)
+        done += size
+    return [_merge_group(group) for group in groups]
 
 def _make_unique_names(topics):
     counts = {}
@@ -1043,35 +1076,42 @@ ANALYSIS_VERSION = 2  # 2: gom bài nhỏ thành buổi (group_small_lessons), t
 _ANALYSIS_CACHE_DIR = os.path.join(_OUTLINE_CACHE_DIR, "analysis")
 
 
-def analyze_document_with_claude(chunks, document_name: str = "", language: str = "vi"):
+def analyze_document_with_claude(chunks, document_name: str = "", language: str = "vi", max_sessions=None):
     """Như _analyze_document_uncached, nhưng tài liệu trùng nội dung thì trả kết quả đã có (không gọi AI)."""
     import copy
     import hashlib
     import json as _json
 
     ordered = sorted(chunks or [], key=lambda chunk: _to_int(chunk.get("chunk_index"), -1))
-    key = hashlib.sha256(
-        f"v{ANALYSIS_VERSION}:{language}:{_outline_cache_key(ordered)}".encode()
-    ).hexdigest()
-    cache_path = os.path.join(_ANALYSIS_CACHE_DIR, key + ".json")
+    base = f"v{ANALYSIS_VERSION}:{language}:{_outline_cache_key(ordered)}"
     label = _document_label(document_name)
 
-    try:
-        with open(cache_path, encoding="utf-8") as cache_file:
-            cached = _json.load(cache_file)
-        topics = copy.deepcopy(cached["topics"])
-        # Tài liệu không có chương thì chương mang tên file: đổi sang tên file của người đang tải
-        old_label = cached.get("label")
-        if old_label and old_label != label:
-            for topic in topics:
-                root, sep, rest = str(topic.get("hierarchy") or "").partition(" > ")
-                if root == old_label:
-                    topic["hierarchy"] = label + sep + rest
-        return topics
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
+    def path(suffix):
+        return os.path.join(_ANALYSIS_CACHE_DIR, hashlib.sha256((base + suffix).encode()).hexdigest() + ".json")
 
-    topics = _analyze_document_uncached(chunks, document_name, language)
+    # Bản chia bình thường dùng được nếu không vượt trần; môn bị gom theo trần lưu riêng
+    for suffix in [""] + ([f":m{max_sessions}"] if max_sessions else []):
+        try:
+            with open(path(suffix), encoding="utf-8") as cache_file:
+                cached = _json.load(cache_file)
+            topics = copy.deepcopy(cached["topics"])
+            if not suffix and max_sessions and len(topics) > max_sessions:
+                continue
+            # Tài liệu không có chương thì chương mang tên file: đổi sang tên file của người đang tải
+            old_label = cached.get("label")
+            if old_label and old_label != label:
+                for topic in topics:
+                    root, sep, rest = str(topic.get("hierarchy") or "").partition(" > ")
+                    if root == old_label:
+                        topic["hierarchy"] = label + sep + rest
+            return topics
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    info = {}
+    limits = {"max_sessions": max_sessions, "info": info} if max_sessions else {}
+    topics = _analyze_document_uncached(chunks, document_name, language, **limits)
+    cache_path = path(f":m{max_sessions}" if info.get("capped") else "")
 
     try:
         os.makedirs(_ANALYSIS_CACHE_DIR, exist_ok=True)
@@ -1083,7 +1123,7 @@ def analyze_document_with_claude(chunks, document_name: str = "", language: str 
     return topics
 
 
-def _analyze_document_uncached(chunks, document_name: str = "", language: str = "vi"):
+def _analyze_document_uncached(chunks, document_name: str = "", language: str = "vi", max_sessions=None, info=None):
     """
     Phân tích toàn bộ tài liệu và trả về danh sách chủ đề theo định dạng:
     hierarchy, name, description, difficulty_level, estimated_minutes,
@@ -1133,7 +1173,10 @@ def _analyze_document_uncached(chunks, document_name: str = "", language: str = 
             "source_chunk_indices": list(lesson["source_chunk_indices"]),
         }, chunk_by_index))
 
-    planned_topics = group_small_lessons(planned_topics, chunk_by_index)
+    uncapped = len(group_small_lessons(planned_topics, chunk_by_index))
+    planned_topics = group_small_lessons(planned_topics, chunk_by_index, max_sessions=max_sessions)
+    if info is not None:
+        info["capped"] = len(planned_topics) < uncapped
     document_title = document_name or "Giáo trình"
 
     # 2. Biên soạn nội dung từng bài (song song)
