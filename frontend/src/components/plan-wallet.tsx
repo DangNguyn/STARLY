@@ -2,36 +2,37 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { IconCheck, IconX } from "@/components/icons";
+import { IconCheck, IconChevronLeft, IconX } from "@/components/icons";
 import { tx } from "@/lib/i18n";
 import {
   ADDON_MAX_PER_SUBJECT,
   ADDON_PRICE,
-  ADDON_STEP,
-  BILLING_DEMO,
+  CODE_LENGTH,
   PRODUCTS,
   TRIAL_DAYS,
+  TRIAL_LIMITS,
   createOrder,
-  claimOrder,
-  clearPurchaseIntent,
-  peekPurchaseIntent,
-  redeemTrial,
-  simulatePaid,
   fetchOrder,
   fetchWallet,
   formatDate,
   formatVnd,
   limitsWith,
+  normalizeCode,
+  redeemCode,
+  simulatePaid,
+  type CourseCode,
   type Order,
   type OrderRequest,
-  type ProductCode,
+  type RedeemResult,
   type Wallet,
 } from "@/lib/billing";
 
 /*
- * Nút "Còn N lượt môn" trên thanh trên cùng (cạnh chuông thông báo):
- * - Bấm mở khung: số lượt, hạn dùng, hạn mức từng môn, nút Nạp thêm cho từng môn, nút Mua thêm gói.
- * - Cửa sổ Mua gói: 3 gói môn + thẻ gói nạp 29.000đ (bấm thẻ là chọn), đơn hàng, QR, kết quả trước → sau.
+ * Gói và mã kích hoạt (đặt trong thanh trên cùng, cạnh chuông thông báo).
+ * - Tài khoản chưa kích hoạt gói / dùng thử (wallet.locked): cửa sổ gói phủ trang chủ, không đóng được, phải nhập mã.
+ * - Mua gói môn: thanh toán xong máy chủ gửi mã 6 ký tự vào Gmail; nhập mã mới cộng lượt.
+ * - Gói nạp: thanh toán xong áp dụng ngay cho môn đã chọn.
+ * - Bản dùng thử chỉ hiện khi máy chủ báo trial_offer.active (trước TRIAL_OFFER_END, chưa dùng thử, chưa mua).
  */
 
 function IconTicket({ size = 18 }: { size?: number }) {
@@ -48,15 +49,14 @@ function percent(used: number, max: number) {
   return `${Math.min(100, Math.round((used / max) * 100))}%`;
 }
 
-type Gain = { credits?: number; subjectId?: string; trial?: boolean } | null;
+type Gain = { credits?: number; subjectId?: string } | null;
+type ModalState = { view: "plans" | "redeem"; addonFor?: string } | null;
 
 export default function PlanWallet() {
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [problem, setProblem] = useState("");
   const [open, setOpen] = useState(false);
-  const [shop, setShop] = useState<{ addonFor?: string; product?: Exclude<ProductCode, "addon_100"> } | null>(null);
-  const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-  const intentHandled = useRef(false);
+  const [modal, setModal] = useState<ModalState>(null);
   const [gain, setGain] = useState<Gain>(null);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -66,8 +66,12 @@ export default function PlanWallet() {
         .then((data) => {
           setWallet(data);
           setProblem(data ? "" : tx("Máy chủ chưa có chức năng gói. Hãy cập nhật backend mới nhất và khởi động lại."));
+          return data;
         })
-        .catch((error: Error) => setProblem(error.message || tx("Không tải được thông tin gói."))),
+        .catch((error: Error) => {
+          setProblem(error.message || tx("Không tải được thông tin gói."));
+          return null;
+        }),
     [],
   );
 
@@ -75,57 +79,8 @@ export default function PlanWallet() {
     reload();
   }, [reload]);
 
-  // Gói / mã dùng thử đã chọn ở màn đăng nhập: làm tiếp sau khi đăng nhập (chờ màn chào chạy xong)
-  // Không huỷ hẹn giờ khi ví tải lại (đổi wallet) hoặc React chạy effect 2 lần: trước đây làm mất đơn đã trả.
-  // Chỉ xoá lựa chọn đã lưu sau khi xử lý xong.
-  const ready = wallet !== null;
-  useEffect(() => {
-    if (!ready || intentHandled.current) return;
-    const intent = peekPurchaseIntent();
-    if (!intent) return;
-    intentHandled.current = true;
-    window.setTimeout(async () => {
-      if (intent.kind === "pack") {
-        clearPurchaseIntent();
-        setShop({ product: intent.product });
-        return;
-      }
-      if (intent.kind === "claim") {
-        const product = PRODUCTS.find((item) => item.code === intent.product);
-        try {
-          const { added } = await claimOrder(intent.code, intent.token);
-          clearPurchaseIntent();
-          await reload();
-          setGain({ credits: added || product?.credits || 0 });
-          setNotice({
-            tone: "ok",
-            text: tx("Đã nhận {0}: cộng {1} lượt tạo môn vào tài khoản. Hoá đơn đã gửi vào Gmail.", [tx(product?.name ?? ""), added || product?.credits || 0]),
-          });
-        } catch (error) {
-          const message = error instanceof Error ? error.message : "";
-          // Đơn của người khác / không tồn tại thì bỏ; còn lại (ngân hàng chưa báo kịp, mất mạng) giữ để lần sau nhận tiếp
-          if (message.includes("tài khoản khác") || message.includes("Không tìm thấy")) clearPurchaseIntent();
-          setNotice({ tone: "error", text: message || tx("Chưa nhận được gói đã mua. Liên hệ hỗ trợ kèm mã đơn {0}.", [intent.code]) });
-        }
-        setOpen(true);
-        return;
-      }
-      clearPurchaseIntent();
-      try {
-        await redeemTrial(intent.code);
-        await reload();
-        setGain({ trial: true });
-        setNotice({ tone: "ok", text: tx("Đã kích hoạt bản dùng thử {0} ngày. Bạn có 1 lượt tạo môn.", [TRIAL_DAYS]) });
-      } catch (error) {
-        setNotice({ tone: "error", text: error instanceof Error ? error.message : tx("Không kích hoạt được mã dùng thử.") });
-      }
-      setOpen(true);
-    }, 2800);
-  }, [ready, reload]);
-
   const close = useCallback(() => {
     setOpen(false);
-    setNotice(null);
     setGain(null); // nhãn "+N lượt" chỉ hiện một lần
   }, []);
 
@@ -168,10 +123,43 @@ export default function PlanWallet() {
       </div>
     );
   }
-  const empty = wallet.credits <= 0;
 
+  const locked = Boolean(wallet.locked);
+  const showModal = locked || modal !== null;
+  const empty = wallet.credits <= 0;
+  const planModal = showModal
+    ? createPortal(
+        // Gắn thẳng vào <body>: thanh trên cùng có backdrop-blur nên "fixed" bên trong nó bị cắt
+        <PlanModal
+          key="plan-modal"
+          wallet={wallet}
+          locked={locked}
+          initialView={modal?.view ?? "plans"}
+          addonFor={modal?.addonFor}
+          onClose={() => {
+            if (locked) return;
+            setModal(null);
+          }}
+          onWallet={(next, nextGain) => {
+            // Giữ cửa sổ mở để xem kết quả kể cả khi vừa mở khoá trang chủ
+            setModal((current) => current ?? { view: "redeem" });
+            setWallet(next);
+            setGain(nextGain);
+          }}
+          onDone={() => {
+            setModal(null);
+            setOpen(true);
+          }}
+        />,
+        document.body,
+      )
+    : null;
+
+  // Chưa kích hoạt: không có nút gói trên thanh, chỉ có cửa sổ gói bắt buộc.
+  // Cửa sổ gói luôn nằm cùng một chỗ trong cây để khi vừa mở khoá vẫn giữ màn "Đã kích hoạt".
   return (
     <div ref={ref} className="relative">
+      {!locked && (
       <button
         type="button"
         aria-expanded={open}
@@ -186,12 +174,15 @@ export default function PlanWallet() {
         }`}
       >
         <IconTicket />
-        <span className="hidden sm:inline">{tx("Còn {0} lượt môn", [wallet.credits])}</span>
+        <span className="hidden sm:inline">
+          {wallet.trial ? tx("Dùng thử · còn {0} lượt", [wallet.credits]) : tx("Còn {0} lượt môn", [wallet.credits])}
+        </span>
         <span className="sm:hidden">{wallet.credits}</span>
         {empty && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border-2 border-white bg-[var(--sp-pink)]" />}
       </button>
+      )}
 
-      {open && (
+      {!locked && open && (
         <div
           role="dialog"
           aria-label={tx("Gói và hạn mức")}
@@ -209,46 +200,23 @@ export default function PlanWallet() {
                   </span>
                 ) : null}
               </p>
-              {wallet.trial ? (
+              {wallet.expires_at && (
                 <p className="mt-1 text-[12.5px] text-[var(--sp-muted)]">
-                  <span className="mr-1.5 rounded-full bg-[var(--sp-amber-bg)] px-2 py-0.5 text-[11.5px] font-bold text-[var(--sp-amber-dark)]">{tx("Bản dùng thử")}</span>
-                  {wallet.expires_at ? tx("đến {0}", [formatDate(wallet.expires_at)]) : ""}
+                  {wallet.trial ? (
+                    <span className="mr-1.5 rounded-full bg-[var(--sp-amber-bg)] px-2 py-0.5 text-[11.5px] font-bold text-[var(--sp-amber-dark)]">{tx("Bản dùng thử")}</span>
+                  ) : null}
+                  {tx("Dùng đến {0}", [formatDate(wallet.expires_at)])}
                 </p>
-              ) : (
-                wallet.expires_at && (
-                  <p className="mt-1 text-[12.5px] text-[var(--sp-muted)]">
-                    {tx("Dùng đến {0} · đã mua {1} gói", [formatDate(wallet.expires_at), wallet.purchases])}
-                  </p>
-                )
               )}
             </div>
-            <button
-              type="button"
-              aria-label={tx("Đóng")}
-              onClick={close}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--sp-line)] text-[var(--sp-text-2)]"
-            >
+            <button type="button" aria-label={tx("Đóng")} onClick={close} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--sp-line)] text-[var(--sp-text-2)]">
               <IconX size={16} />
             </button>
           </div>
 
-          {notice && (
-            <p
-              role={notice.tone === "error" ? "alert" : "status"}
-              className={`mt-3 rounded-xl px-3 py-2 text-[13px] font-semibold ${
-                notice.tone === "error" ? "bg-[var(--sp-red-bg)] text-[var(--sp-red-dark)]" : "bg-emerald-50 text-emerald-800"
-              }`}
-            >
-              {notice.text}
-            </p>
-          )}
           {wallet.trial && (
             <p className="mt-3 rounded-xl border border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] px-3 py-2 text-[12.5px] leading-relaxed text-[var(--sp-amber-dark)]">
-              {tx("Dùng thử: 1 môn, 1 file tối đa {0} MB và {1} trang, tối đa {2} buổi. Chưa có flashcard và mindmap.", [
-                wallet.trial_limits?.file_mb ?? 20,
-                wallet.trial_limits?.pages ?? 30,
-                wallet.trial_limits?.sessions ?? 5,
-              ])}
+              {tx("Dùng thử: 1 môn, 1 file tối đa {0} MB và {1} trang, tối đa {2} buổi. Chưa có flashcard và mindmap.", [TRIAL_LIMITS.file_mb, TRIAL_LIMITS.pages, TRIAL_LIMITS.sessions])}
             </p>
           )}
 
@@ -277,17 +245,19 @@ export default function PlanWallet() {
                           </span>
                         )}
                       </p>
-                      <button
-                        type="button"
-                        disabled={full}
-                        onClick={() => {
-                          close();
-                          setShop({ addonFor: subject.exam_plan_id });
-                        }}
-                        className="shrink-0 py-1 text-[13px] font-bold text-[var(--sp-peri-dark)] disabled:cursor-not-allowed disabled:text-[var(--sp-soft)]"
-                      >
-                        {full ? tx("Đã nạp tối đa") : tx("Nạp thêm")}
-                      </button>
+                      {!wallet.trial && (
+                        <button
+                          type="button"
+                          disabled={full}
+                          onClick={() => {
+                            close();
+                            setModal({ view: "plans", addonFor: subject.exam_plan_id });
+                          }}
+                          className="shrink-0 py-1 text-[13px] font-bold text-[var(--sp-peri-dark)] disabled:cursor-not-allowed disabled:text-[var(--sp-soft)]"
+                        >
+                          {full ? tx("Đã nạp tối đa") : tx("Nạp thêm")}
+                        </button>
+                      )}
                     </div>
                     <div className="mt-1.5 flex flex-col gap-1">
                       {rows.map(([label, used, max]) => (
@@ -312,133 +282,123 @@ export default function PlanWallet() {
             type="button"
             onClick={() => {
               close();
-              setShop({});
+              setModal({ view: "plans" });
             }}
-            className="sp-btn-primary mt-4 flex h-12 w-full items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] text-[14.5px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]"
+            className="mt-4 flex h-12 w-full items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] text-[14.5px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]"
           >
             {tx("Mua thêm gói")}
           </button>
         </div>
       )}
 
-      {/* Cửa sổ mua gói gắn thẳng vào <body>: thanh trên cùng có backdrop-blur nên "fixed" bên trong nó bị cắt */}
-      {shop &&
-        createPortal(
-        <PurchaseModal
-          wallet={wallet}
-          addonFor={shop.addonFor}
-          initialProduct={shop.product}
-          onClose={() => setShop(null)}
-          onPaid={(next, nextGain) => {
-            setWallet(next);
-            setGain(nextGain);
-          }}
-          onDone={() => {
-            setShop(null);
-            setOpen(true);
-          }}
-        />,
-          document.body,
-        )}
+      {planModal}
     </div>
   );
 }
 
-type Choice = { kind: "pack"; code: Exclude<ProductCode, "addon_100"> } | { kind: "addon" };
+type Choice = { kind: "pack"; code: CourseCode } | { kind: "addon" };
 type ResultRow = { label: string; before: string; after: string };
 
-function PurchaseModal({
+function PlanModal({
   wallet,
+  locked,
+  initialView,
   addonFor,
-  initialProduct,
   onClose,
-  onPaid,
+  onWallet,
   onDone,
 }: {
   wallet: Wallet;
+  locked: boolean;
+  initialView: "plans" | "redeem";
   addonFor?: string;
-  initialProduct?: Exclude<ProductCode, "addon_100">;
   onClose: () => void;
-  onPaid: (wallet: Wallet, gain: Gain) => void;
+  onWallet: (wallet: Wallet, gain: Gain) => void;
   onDone: () => void;
 }) {
+  const [view, setView] = useState<"plans" | "redeem">(initialView);
   const firstOpen = wallet.subjects.find((item) => item.addons < ADDON_MAX_PER_SUBJECT);
-  const [choice, setChoice] = useState<Choice>(addonFor ? { kind: "addon" } : { kind: "pack", code: initialProduct ?? "course_3" });
+  // Thẻ gói nạp luôn hiện khi đã vào trang chủ; chỉ chọn được khi có môn còn chỗ nạp
+  const showAddon = !locked;
+  const canAddon = showAddon && !wallet.trial && Boolean(firstOpen);
+  const addonBlocked = wallet.trial
+    ? tx("Bản dùng thử chưa nạp thêm được. Mua gói môn trước.")
+    : wallet.subjects.length === 0
+      ? tx("Tạo môn trước, rồi nạp thêm cho môn đó.")
+      : tx("Các môn đều đã nạp tối đa 2 gói.");
+  const [choice, setChoice] = useState<Choice>(addonFor && canAddon ? { kind: "addon" } : { kind: "pack", code: "course_3" });
   const [target, setTarget] = useState<string>(addonFor || firstOpen?.exam_plan_id || "");
   const [quantity, setQuantity] = useState(1);
   const [order, setOrder] = useState<Order | null>(null);
-  const [result, setResult] = useState<{ text: string; rows: ResultRow[] } | null>(null);
+  const [paidCourse, setPaidCourse] = useState<{ code: string | null } | null>(null);
+  const [addonRows, setAddonRows] = useState<ResultRow[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState("");
+  const [codeError, setCodeError] = useState("");
+  const [redeemed, setRedeemed] = useState<RedeemResult | null>(null);
   const snapshot = useRef<Wallet>(wallet);
 
+  const trialOffer = wallet.trial_offer?.active ? wallet.trial_offer : null;
   const subject = wallet.subjects.find((item) => item.exam_plan_id === target);
   const room = subject ? ADDON_MAX_PER_SUBJECT - subject.addons : 0;
   const qty = Math.max(1, Math.min(quantity, Math.max(room, 1)));
   const pack = choice.kind === "pack" ? PRODUCTS.find((item) => item.code === choice.code)! : null;
-
   const request: OrderRequest | null =
     choice.kind === "pack" ? { product: choice.code } : subject && room > 0 ? { product: "addon_100", exam_plan_id: subject.exam_plan_id, quantity: qty } : null;
   const amount = pack ? pack.price : ADDON_PRICE * qty;
-  const itemLabel = pack ? tx(pack.name) : tx("{0} gói nạp · {1}", [qty, subject?.name ?? ""]);
-  const gets = pack
-    ? tx("+{0} lượt tạo môn, dùng trong 6 tháng", [pack.credits])
-    : tx("+{0} trang, +{1} file, +{2} buổi cho môn {3}", [ADDON_STEP.pages * qty, ADDON_STEP.files * qty, ADDON_STEP.sessions * qty, subject?.name ?? ""]);
+  const locking = Boolean(order) || Boolean(paidCourse) || Boolean(addonRows);
 
   useEffect(() => {
+    if (locked) return;
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [locked, onClose]);
 
-  const finish = useCallback(async () => {
-    const before = snapshot.current;
-    const next = await fetchWallet();
-    if (!next) return;
-    if (choice.kind === "pack") {
-      const added = next.credits - before.credits;
-      setResult({
-        text: tx("Đã cộng {0} lượt tạo môn và gia hạn tất cả lượt còn lại thêm 6 tháng kể từ hôm nay.", [added]),
-        rows: [
-          { label: tx("Lượt tạo môn"), before: String(before.credits), after: String(next.credits) },
-          { label: tx("Hạn dùng"), before: formatDate(before.expires_at) || "—", after: formatDate(next.expires_at) },
-        ],
-      });
-      onPaid(next, { credits: added });
-    } else {
+  const afterPaid = useCallback(
+    async (activationCode: string | null) => {
+      if (choice.kind === "pack") {
+        setOrder(null);
+        setPaidCourse({ code: activationCode });
+        const next = await fetchWallet();
+        if (next) onWallet(next, null);
+        return;
+      }
+      const before = snapshot.current;
+      const next = await fetchWallet();
+      if (!next) return;
       const old = before.subjects.find((item) => item.exam_plan_id === target);
       const now = next.subjects.find((item) => item.exam_plan_id === target);
       const b = old?.limit ?? limitsWith(0);
       const a = now?.limit ?? b;
-      setResult({
-        text: tx("Đã nâng hạn mức cho môn {0}. Áp dụng ngay, không cần tạo lại môn.", [now?.name ?? ""]),
-        rows: [
-          { label: tx("Trang"), before: String(b.pages), after: String(a.pages) },
-          { label: tx("File"), before: String(b.files), after: String(a.files) },
-          { label: tx("Buổi học"), before: String(b.sessions), after: String(a.sessions) },
-        ],
-      });
-      onPaid(next, { subjectId: target });
-    }
-    setOrder((current) => (current ? { ...current, status: "paid" } : current));
-  }, [choice.kind, onPaid, target]);
+      setOrder(null);
+      setAddonRows([
+        { label: tx("Trang"), before: String(b.pages), after: String(a.pages) },
+        { label: tx("File"), before: String(b.files), after: String(a.files) },
+        { label: tx("Buổi học"), before: String(b.sessions), after: String(a.sessions) },
+      ]);
+      onWallet(next, { subjectId: target });
+    },
+    [choice.kind, onWallet, target],
+  );
 
-  // Hỏi trạng thái đơn vài giây một lần; máy chủ cấp quyền khi webhook báo tiền vào
+  // Đang chờ chuyển khoản thật (QR): hỏi trạng thái đơn vài giây một lần
   useEffect(() => {
-    if (!order || order.status !== "pending" || BILLING_DEMO) return;
+    if (!order || order.status !== "pending" || order.simulate) return;
     const timer = window.setInterval(async () => {
       const latest = await fetchOrder(order.code).catch(() => null);
       if (!latest) return;
       if (latest.status === "paid") {
         window.clearInterval(timer);
-        await finish();
+        await afterPaid(null);
       } else if (latest.status !== "pending") {
         window.clearInterval(timer);
         setOrder(latest);
       }
     }, 4000);
     return () => window.clearInterval(timer);
-  }, [order, finish]);
+  }, [order, afterPaid]);
 
   const pay = async () => {
     if (!request) return;
@@ -447,11 +407,10 @@ function PurchaseModal({
     snapshot.current = wallet;
     try {
       const created = await createOrder(request);
-      // Chạy trên máy (BILLING_ALLOW_SIMULATE=true): bỏ qua QR, coi như đã nhận tiền. Trên hosting thì hiện QR.
-      if (BILLING_DEMO || created.simulate) {
-        await simulatePaid(created.code);
-        setOrder(created);
-        await finish();
+      if (created.simulate) {
+        // Chạy ở máy (localhost): coi như đã nhận tiền, không hiện QR. Trên hosting thì hiện QR.
+        const activationCode = await simulatePaid(created.code);
+        await afterPaid(activationCode);
       } else {
         setOrder(created);
       }
@@ -462,277 +421,502 @@ function PurchaseModal({
     }
   };
 
-  const locked = Boolean(order);
-  const pick = (next: Choice) => !locked && setChoice(next);
+  const redeem = async () => {
+    const value = normalizeCode(code);
+    if (value.length !== CODE_LENGTH) {
+      setCodeError(tx("Mã gồm {0} ký tự, xem lại trong Gmail.", [CODE_LENGTH]));
+      return;
+    }
+    setBusy(true);
+    setCodeError("");
+    try {
+      const result = await redeemCode(value);
+      setRedeemed(result);
+      const next = await fetchWallet();
+      if (next) onWallet(next, { credits: result.added });
+    } catch (err) {
+      setCodeError(err instanceof Error ? err.message : tx("Có lỗi xảy ra, vui lòng thử lại."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openRedeem = () => {
+    setView("redeem");
+    setCode("");
+    setCodeError("");
+    setRedeemed(null);
+  };
 
   const selectedCard = "border-[var(--sp-pink)] bg-[var(--sp-pink-bg)] shadow-[4px_4px_0_var(--sp-pink)]";
-  const idleCard = "border-[#e4dde9] bg-white hover:border-[#b9a9c9]";
+  const idleCard = "border-[var(--sp-purple-deep)] bg-white shadow-[3px_3px_0_var(--sp-purple-deep)]";
+  const title = view === "redeem" ? tx("Nhập mã kích hoạt") : tx("Chọn gói học");
+  const subtitle =
+    view === "redeem"
+      ? tx("Mã gói đã mua hoặc mã dùng thử, {0} ký tự. Mỗi mã dùng một lần cho đúng tài khoản nhận mã.", [CODE_LENGTH])
+      : tx("Mua theo môn. Thanh toán xong bạn nhận mã kích hoạt qua Gmail.");
+  const unusedCodes = (wallet.codes ?? []).filter((item) => !item.used);
+
+  const redeemStrip = (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] border-2 border-[var(--sp-purple-deep)] px-4 py-3 shadow-[3px_3px_0_var(--sp-purple-deep)]">
+      <div>
+        <p className="text-[15px] font-bold text-[var(--sp-ink)]">{tx("Đã có mã kích hoạt?")}</p>
+        <p className="text-[13px] text-[var(--sp-muted)]">{tx("Mã {0} ký tự gửi trong Gmail sau khi bạn mua gói.", [CODE_LENGTH])}</p>
+      </div>
+      <button type="button" onClick={openRedeem} className="flex h-11 shrink-0 items-center rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] px-4 text-[14.5px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]">
+        {tx("Nhập mã kích hoạt")}
+        {unusedCodes.length > 0 && <span className="ml-2 rounded-full bg-white px-1.5 text-[11px] text-[var(--sp-peri-dark)]">{unusedCodes.length}</span>}
+      </button>
+    </div>
+  );
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(36,18,58,0.45)] p-3" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(36,18,58,0.45)] p-3 backdrop-blur-[6px]"
+      onMouseDown={(event) => !locked && event.target === event.currentTarget && onClose()}
+    >
       <div
         role="dialog"
         aria-modal="true"
-        aria-labelledby="purchase-title"
-        className="flex max-h-[92vh] w-full max-w-[1000px] flex-col overflow-hidden rounded-[26px] border-2 border-[var(--sp-purple-deep)] bg-white shadow-[8px_8px_0_var(--sp-purple-deep)]"
+        aria-labelledby="plan-title"
+        className="flex max-h-[94vh] w-full max-w-[1080px] flex-col overflow-hidden rounded-[26px] border-2 border-[var(--sp-purple-deep)] bg-white shadow-[8px_8px_0_var(--sp-purple-deep)]"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--sp-line)] px-6 py-4">
-          <h2 id="purchase-title" className="font-[family-name:var(--font-sp-display)] text-[26px] text-[var(--sp-purple-deep)]">
-            {tx("Mua gói")}
-          </h2>
-          <button type="button" aria-label={tx("Đóng")} onClick={onClose} className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--sp-line)] text-[var(--sp-text-2)]">
-            <IconX size={16} />
-          </button>
-        </div>
-
-        <div className="grid gap-5 overflow-y-auto px-6 py-5 lg:grid-cols-[minmax(0,1fr)_300px]">
-          <div className="flex flex-col gap-4">
-            <div role="radiogroup" aria-label={tx("Chọn gói")} className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              {PRODUCTS.map((item) => {
-                const on = choice.kind === "pack" && choice.code === item.code;
-                return (
-                  <button
-                    key={item.code}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    disabled={locked && !on}
-                    onClick={() => pick({ kind: "pack", code: item.code as Exclude<ProductCode, "addon_100"> })}
-                    className={`relative flex min-h-[150px] flex-col items-start gap-1 rounded-[18px] border-2 px-4 py-3.5 text-left transition disabled:opacity-50 ${on ? selectedCard : idleCard}`}
-                  >
-                    <Tick on={on} />
-                    {item.badge && (
-                      <span className="absolute -top-3 left-3.5 rounded-[10px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-2 py-0.5 text-[11.5px] font-bold text-[var(--sp-purple-deep)]">
-                        {tx(item.badge)}
-                      </span>
-                    )}
-                    <span className="mt-1 text-[14.5px] font-bold text-[var(--sp-ink)]">{tx(item.name)}</span>
-                    <span className={`font-[family-name:var(--font-sp-display)] text-[28px] leading-tight ${on ? "text-[var(--sp-pink)]" : "text-[var(--sp-purple)]"}`}>{formatVnd(item.price)}</span>
-                    <span className="text-[12.5px] text-[var(--sp-muted)]">{tx("{0} mỗi môn", [formatVnd(item.perCourse)])}</span>
-                    {item.save > 0 && <span className="mt-auto text-[12px] font-bold text-emerald-700">{tx("Tiết kiệm {0}", [formatVnd(item.save)])}</span>}
-                  </button>
-                );
-              })}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--sp-line)] px-6 py-4">
+          <div className="flex items-center gap-3.5">
+            {view === "redeem" && !redeemed && (
               <button
                 type="button"
-                role="radio"
-                aria-checked={choice.kind === "addon"}
-                disabled={(locked && choice.kind !== "addon") || !firstOpen}
-                onClick={() => {
-                  pick({ kind: "addon" });
-                  if (!subject || room <= 0) setTarget(firstOpen?.exam_plan_id || "");
-                }}
-                className={`relative flex min-h-[150px] flex-col items-start gap-1 rounded-[18px] border-2 px-4 py-3.5 text-left transition disabled:opacity-50 ${
-                  choice.kind === "addon" ? selectedCard : `${idleCard} border-dashed`
-                }`}
+                onClick={() => setView("plans")}
+                aria-label={tx("Quay lại chọn gói")}
+                className="flex h-11 items-center gap-1 rounded-xl border border-[var(--sp-line)] pl-2 pr-3.5 text-[13.5px] font-bold text-[var(--sp-text-2)]"
               >
-                <Tick on={choice.kind === "addon"} />
-                <span className="mt-1 pr-6 text-[14.5px] font-bold text-[var(--sp-ink)]">{tx("Nạp thêm cho 1 môn")}</span>
-                <span className={`font-[family-name:var(--font-sp-display)] text-[28px] leading-tight ${choice.kind === "addon" ? "text-[var(--sp-pink)]" : "text-[var(--sp-purple)]"}`}>
-                  {formatVnd(ADDON_PRICE)}
-                </span>
-                <span className="text-[12.5px] leading-snug text-[var(--sp-muted)]">{tx("+100 trang, +2 file, +25 buổi cho môn bạn chọn")}</span>
-                <span className="mt-auto text-[12px] font-bold text-emerald-700">
-                  {firstOpen ? tx("Tối đa 2 gói mỗi môn") : tx("Chưa có môn để nạp")}
-                </span>
+                <IconChevronLeft size={18} />
+                {tx("Quay lại")}
               </button>
+            )}
+            <div>
+              <h2 id="plan-title" className="font-[family-name:var(--font-sp-display)] text-[26px] text-[var(--sp-purple-deep)]">
+                {title}
+              </h2>
+              <p className="text-[13.5px] text-[var(--sp-muted)]">{subtitle}</p>
             </div>
+          </div>
+          {locked ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--sp-pink-bg)] px-3 py-1.5 text-[12.5px] font-bold text-[var(--sp-pink-dark)]">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="4" y="11" width="16" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              </svg>
+              {tx("Kích hoạt mã để vào trang chủ")}
+            </span>
+          ) : (
+            <button type="button" aria-label={tx("Đóng")} onClick={onClose} className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--sp-line)] text-[var(--sp-text-2)]">
+              <IconX size={16} />
+            </button>
+          )}
+        </div>
 
-            {choice.kind === "addon" ? (
-              <section className="rounded-[20px] border border-[var(--sp-line)] bg-[var(--sp-paper)] px-4 py-4" aria-labelledby="addon-for">
-                <h3 id="addon-for" className="text-[14.5px] font-bold text-[var(--sp-ink)]">
-                  {tx("Nạp cho môn nào?")}
-                </h3>
-                <div role="radiogroup" aria-labelledby="addon-for" className="mt-2 flex flex-wrap gap-2">
-                  {wallet.subjects.map((item) => {
-                    const full = item.addons >= ADDON_MAX_PER_SUBJECT;
-                    const on = item.exam_plan_id === target;
-                    return (
-                      <button
-                        key={item.exam_plan_id}
-                        type="button"
-                        role="radio"
-                        aria-checked={on}
-                        disabled={full || locked}
-                        onClick={() => {
-                          setTarget(item.exam_plan_id);
-                          setQuantity(1);
-                        }}
-                        className={`min-h-[38px] rounded-full border-[1.5px] px-3.5 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
-                          on ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white" : "border-[#d9d0e3] bg-white text-[var(--sp-purple-deep)]"
-                        }`}
-                      >
-                        {item.name}
-                        {full ? ` · ${tx("đủ 2 gói")}` : ""}
-                      </button>
-                    );
-                  })}
-                </div>
-                <h3 className="mt-3 text-[14.5px] font-bold text-[var(--sp-ink)]">{tx("Số gói")}</h3>
-                <div role="radiogroup" aria-label={tx("Số gói nạp")} className="mt-2 flex gap-2">
-                  {[1, 2].map((count) => (
+        {view === "plans" ? (
+          <div className={`grid gap-5 overflow-y-auto px-6 py-5 ${trialOffer ? "lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" : ""}`}>
+            <section className="flex flex-col gap-3.5">
+              <div role="radiogroup" aria-label={tx("Chọn gói")} className={`grid grid-cols-1 gap-3 ${showAddon ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}>
+                {PRODUCTS.map((item) => {
+                  const on = choice.kind === "pack" && choice.code === item.code;
+                  return (
                     <button
-                      key={count}
+                      key={item.code}
                       type="button"
                       role="radio"
-                      aria-checked={count === qty}
-                      disabled={count > room || locked}
-                      onClick={() => setQuantity(count)}
-                      className={`min-h-[38px] rounded-full border-[1.5px] px-3.5 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
-                        count === qty ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white" : "border-[#d9d0e3] bg-white text-[var(--sp-purple-deep)]"
-                      }`}
+                      aria-checked={on}
+                      disabled={locking && !on}
+                      onClick={() => !locking && setChoice({ kind: "pack", code: item.code })}
+                      className={`relative flex min-h-[118px] flex-col items-start gap-0.5 rounded-[18px] border-2 p-3.5 text-left transition disabled:opacity-45 ${on ? selectedCard : idleCard}`}
                     >
-                      {tx("{0} gói · {1}", [count, formatVnd(ADDON_PRICE * count)])}
+                      {item.badge && (
+                        <span className="absolute -top-3 right-3 rounded-[10px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-2.5 py-0.5 text-[12px] font-bold text-[var(--sp-purple-deep)]">
+                          {tx(item.badge)}
+                        </span>
+                      )}
+                      <span className="text-[15px] font-bold text-[var(--sp-ink)]">{tx(item.name)}</span>
+                      <span className={`font-[family-name:var(--font-sp-display)] text-[30px] leading-tight ${on ? "text-[var(--sp-pink)]" : "text-[var(--sp-purple)]"}`}>{formatVnd(item.price)}</span>
+                      <span className="text-[12.5px] text-[var(--sp-muted)]">{tx("{0} mỗi môn", [formatVnd(item.perCourse)])}</span>
+                      <span className="min-h-[18px] text-[12.5px] font-bold text-emerald-700">{item.save > 0 ? tx("Tiết kiệm {0}", [formatVnd(item.save)]) : ""}</span>
                     </button>
-                  ))}
-                </div>
-                {subject && room > 0 && (
-                  <p className="mt-3 text-[13px] font-semibold text-emerald-800">
-                    {tx("Môn {0}: {1} → {2} trang · {3} → {4} file · {5} → {6} buổi", [
-                      subject.name,
-                      subject.limit.pages,
-                      limitsWith(subject.addons + qty).pages,
-                      subject.limit.files,
-                      limitsWith(subject.addons + qty).files,
-                      subject.limit.sessions,
-                      limitsWith(subject.addons + qty).sessions,
-                    ])}
-                  </p>
+                  );
+                })}
+                {showAddon && (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={choice.kind === "addon"}
+                    aria-disabled={!canAddon}
+                    disabled={(locking && choice.kind !== "addon") || !canAddon}
+                    title={canAddon ? undefined : addonBlocked}
+                    onClick={() => {
+                      if (locking || !canAddon) return;
+                      setChoice({ kind: "addon" });
+                      if (!subject || room <= 0) setTarget(firstOpen?.exam_plan_id || "");
+                    }}
+                    className={`relative flex min-h-[118px] flex-col items-start gap-0.5 rounded-[18px] border-2 p-3.5 text-left transition disabled:cursor-not-allowed ${
+                      choice.kind === "addon" ? selectedCard : "border-dashed border-[#b9a9c9] bg-white"
+                    } ${canAddon ? "disabled:opacity-45" : "bg-[#faf8fc]"}`}
+                  >
+                    <span className="text-[15px] font-bold text-[var(--sp-ink)]">{tx("Nạp thêm cho 1 môn")}</span>
+                    <span className={`font-[family-name:var(--font-sp-display)] text-[30px] leading-tight ${choice.kind === "addon" ? "text-[var(--sp-pink)]" : canAddon ? "text-[var(--sp-purple)]" : "text-[var(--sp-soft)]"}`}>{formatVnd(ADDON_PRICE)}</span>
+                    <span className="text-[12.5px] leading-snug text-[var(--sp-muted)]">{tx("+100 trang, +2 file, +25 buổi cho môn bạn chọn")}</span>
+                    {!canAddon && <span className="mt-1 text-[12px] font-bold leading-snug text-[var(--sp-pink-dark)]">{addonBlocked}</span>}
+                  </button>
                 )}
-              </section>
-            ) : (
-              <section className="rounded-[20px] border border-[var(--sp-line)] bg-[var(--sp-paper)] px-4 py-4" aria-labelledby="feat-title">
-                <h3 id="feat-title" className="text-[14.5px] font-bold text-[var(--sp-ink)]">
-                  {tx("Mỗi môn bạn mua đều có đủ")}
-                </h3>
-                <ul className="mt-2.5 grid gap-x-5 gap-y-2 sm:grid-cols-2">
-                  {FEATURES.map(([strong, rest]) => (
-                    <li key={strong} className="grid grid-cols-[18px_minmax(0,1fr)] items-start gap-2 text-[13.5px] leading-snug text-[var(--sp-purple-deep)]">
-                      <span className="mt-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-emerald-500 text-white">
-                        <IconCheck size={12} />
+              </div>
+
+              {choice.kind === "addon" ? (
+                <section className="rounded-[18px] bg-[#f4f1fb] px-4 py-3.5" aria-labelledby="addon-for">
+                  <h3 id="addon-for" className="text-[14.5px] font-bold text-[var(--sp-ink)]">
+                    {tx("Nạp cho môn nào?")}
+                  </h3>
+                  <div role="radiogroup" aria-labelledby="addon-for" className="mt-2 flex flex-wrap gap-2">
+                    {wallet.subjects.map((item) => {
+                      const full = item.addons >= ADDON_MAX_PER_SUBJECT;
+                      const on = item.exam_plan_id === target;
+                      return (
+                        <button
+                          key={item.exam_plan_id}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          disabled={full || locking}
+                          onClick={() => {
+                            setTarget(item.exam_plan_id);
+                            setQuantity(1);
+                          }}
+                          className={`min-h-[38px] rounded-full border-[1.5px] px-3.5 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
+                            on ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white" : "border-[#d9d0e3] bg-white text-[var(--sp-purple-deep)]"
+                          }`}
+                        >
+                          {item.name}
+                          {full ? ` · ${tx("đủ 2 gói")}` : ""}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <h3 className="mt-3 text-[14.5px] font-bold text-[var(--sp-ink)]">{tx("Số gói")}</h3>
+                  <div role="radiogroup" aria-label={tx("Số gói nạp")} className="mt-2 flex gap-2">
+                    {[1, 2].map((count) => (
+                      <button
+                        key={count}
+                        type="button"
+                        role="radio"
+                        aria-checked={count === qty}
+                        disabled={count > room || locking}
+                        onClick={() => setQuantity(count)}
+                        className={`min-h-[38px] rounded-full border-[1.5px] px-3.5 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
+                          count === qty ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white" : "border-[#d9d0e3] bg-white text-[var(--sp-purple-deep)]"
+                        }`}
+                      >
+                        {tx("{0} gói · {1}", [count, formatVnd(ADDON_PRICE * count)])}
+                      </button>
+                    ))}
+                  </div>
+                  {subject && room > 0 && (
+                    <p className="mt-3 text-[13px] font-semibold text-emerald-800">
+                      {tx("Môn {0}: {1} → {2} trang · {3} → {4} file · {5} → {6} buổi", [
+                        subject.name,
+                        subject.limit.pages,
+                        limitsWith(subject.addons + qty).pages,
+                        subject.limit.files,
+                        limitsWith(subject.addons + qty).files,
+                        subject.limit.sessions,
+                        limitsWith(subject.addons + qty).sessions,
+                      ])}
+                    </p>
+                  )}
+                </section>
+              ) : (
+                !paidCourse && (
+                  <div className="rounded-[18px] bg-[#f4f1fb] px-4 py-3.5">
+                    <p className="mb-2.5 text-[14.5px] font-bold text-[var(--sp-ink)]">{tx("Mỗi môn bạn mua đều có đủ")}</p>
+                    <ul className="grid gap-x-5 gap-y-2 sm:grid-cols-2">
+                      {FEATURES.map(([strong, rest]) => (
+                        <li key={strong} className="grid grid-cols-[18px_minmax(0,1fr)] items-start gap-2 text-[13.5px] leading-snug text-[var(--sp-purple-deep)]">
+                          <span className="mt-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-emerald-500 text-white">
+                            <IconCheck size={12} />
+                          </span>
+                          <span>
+                            <b>{tx(strong)}</b> {tx(rest)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )
+              )}
+
+              {error && (
+                <p role="alert" className="text-[13px] font-semibold text-[var(--sp-red-dark)]">
+                  {error}
+                </p>
+              )}
+
+              {!order && !paidCourse && !addonRows && (
+                <>
+                  {choice.kind === "pack" && (
+                    <div className="flex items-center gap-3 rounded-2xl bg-[var(--sp-lav)] px-3.5 py-3">
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--sp-peri-dark)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+                        <rect x="3" y="5" width="18" height="14" rx="2" />
+                        <path d="m3 7 9 6 9-6" />
+                      </svg>
+                      <p className="text-[13.5px] leading-snug text-[var(--sp-purple-deep)]">
+                        {tx("Thanh toán xong, StudyPilot gửi mã kích hoạt {0} ký tự vào Gmail của bạn. Nhập mã lúc bạn muốn bắt đầu học; thời hạn 6 tháng tính từ lúc kích hoạt.", [CODE_LENGTH])}
+                      </p>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!request || busy}
+                    onClick={pay}
+                    className="flex h-12 w-full items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] text-[15px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+                  >
+                    {busy
+                      ? tx("Đang xử lý...")
+                      : pack
+                        ? tx("Mua {0} · {1}", [tx(pack.name).toLowerCase(), formatVnd(amount)])
+                        : tx("Thanh toán {0}", [formatVnd(amount)])}
+                  </button>
+                </>
+              )}
+
+              {order && order.status === "pending" && (
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center gap-5 rounded-[18px] bg-[#f4f1fb] p-4">
+                    {order.qr_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={order.qr_url} alt={tx("Mã QR chuyển khoản")} width={160} height={160} className="h-40 w-40 shrink-0 rounded-xl border-2 border-[var(--sp-purple-deep)] bg-white object-contain" />
+                    ) : (
+                      <div className="flex h-40 w-40 shrink-0 items-center justify-center rounded-xl border-2 border-[var(--sp-purple-deep)] bg-white text-[12px] font-semibold text-[var(--sp-muted)]">QR</div>
+                    )}
+                    <div className="min-w-0 text-[14.5px] leading-relaxed">
+                      <p className="text-[17px] font-bold">{tx("Quét mã để chuyển khoản")}</p>
+                      <p>
+                        {tx("Số tiền:")} <b>{formatVnd(order.amount)}</b>
+                      </p>
+                      <p>
+                        {tx("Nội dung:")} <b>{order.code}</b>
+                      </p>
+                      <p className="text-[13px] text-[var(--sp-muted)]">{tx("Đơn giữ trong 30 phút. Chuyển đúng số tiền và nội dung để xử lý tự động.")}</p>
+                    </div>
+                  </div>
+                  <p className="flex items-center gap-2 text-[14px] font-semibold text-[var(--sp-pink-dark)]">
+                    <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-[var(--sp-pink)]" />
+                    {tx("Đang chờ ngân hàng xác nhận...")}
+                  </p>
+                  <button type="button" onClick={() => setOrder(null)} className="self-center py-1 text-[13.5px] font-bold text-[var(--sp-peri-dark)]">
+                    {tx("Chọn gói khác")}
+                  </button>
+                </div>
+              )}
+
+              {order && (order.status === "expired" || order.status === "review") && (
+                <div className="flex flex-col gap-2">
+                  <p role="alert" className="rounded-2xl bg-[var(--sp-amber-bg)] px-4 py-3 text-[14px] font-semibold text-[var(--sp-amber-dark)]">
+                    {order.status === "expired"
+                      ? tx("Đơn đã hết hạn. Nếu bạn đã chuyển khoản, hãy liên hệ hỗ trợ kèm mã đơn {0}.", [order.code])
+                      : tx("Giao dịch cần kiểm tra thủ công (sai số tiền hoặc nội dung). Liên hệ hỗ trợ kèm mã đơn {0}.", [order.code])}
+                  </p>
+                  <button type="button" onClick={() => setOrder(null)} className="self-start py-1 text-[13.5px] font-bold text-[var(--sp-peri-dark)]">
+                    {tx("Chọn gói khác")}
+                  </button>
+                </div>
+              )}
+
+              {paidCourse && pack && (
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-1.5 rounded-[18px] border-2 border-emerald-700 bg-emerald-50 p-4">
+                    <p className="text-[18px] font-bold text-emerald-900">{tx("Thanh toán thành công")}</p>
+                    <p className="text-[14.5px] leading-relaxed text-emerald-900">
+                      {tx("Mã kích hoạt {0} đã được gửi vào Gmail của bạn. Mã chỉ dùng cho tài khoản này, nhập lúc nào cũng được trong 6 tháng.", [tx(pack.name)])}
+                    </p>
+                    {paidCourse.code && (
+                      <p className="mt-1 text-[13px] text-emerald-900">
+                        {tx("Chạy thử trên máy, mã là:")}{" "}
+                        <b className="rounded-md bg-white px-2 py-0.5 font-mono text-[15px] tracking-[3px]">{paidCourse.code}</b>
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openRedeem();
+                      if (paidCourse.code) setCode(paidCourse.code);
+                    }}
+                    className="flex h-12 w-full items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-[15px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]"
+                  >
+                    {locked ? tx("Nhập mã để vào học") : tx("Nhập mã ngay")}
+                  </button>
+                  {!locked && (
+                    <button type="button" onClick={onClose} className="self-center py-1 text-[13.5px] font-bold text-[var(--sp-muted)]">
+                      {tx("Để sau")}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {addonRows && (
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-2 rounded-[18px] border-2 border-emerald-700 bg-emerald-50 p-4">
+                    <p className="text-[18px] font-bold text-emerald-900">{tx("Thanh toán thành công")}</p>
+                    <p className="text-[13.5px] text-emerald-900">{tx("Đã nâng hạn mức cho môn {0}. Áp dụng ngay, không cần tạo lại môn.", [subject?.name ?? ""])}</p>
+                    {addonRows.map((row) => (
+                      <div key={row.label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-[10px] bg-white px-2.5 py-1.5 text-[13px]">
+                        <span className="text-[var(--sp-text-2)]">{row.label}</span>
+                        <span className="whitespace-nowrap font-bold">
+                          <span className="text-[var(--sp-soft)] line-through">{row.before}</span> → <span className="text-emerald-700">{row.after}</span>
+                        </span>
+                      </div>
+                    ))}
+                    <p className="text-[12px] text-emerald-900">{tx("Hoá đơn đã được gửi vào Gmail của bạn.")}</p>
+                  </div>
+                  <button type="button" onClick={onDone} className="flex h-12 w-full items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-emerald-500 text-[15px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]">
+                    {tx("Xem gói của bạn")}
+                  </button>
+                </div>
+              )}
+
+              {!trialOffer && redeemStrip}
+            </section>
+
+            {trialOffer && (
+              <section className="flex flex-col gap-3">
+                <div className="flex flex-col gap-2.5 rounded-[20px] border-2 border-[var(--sp-purple-deep)] p-4 shadow-[4px_4px_0_var(--sp-purple-deep)]">
+                  <p className="text-[15px] font-bold text-[var(--sp-ink)]">{tx("Đã có mã?")}</p>
+                  <p className="text-[13px] text-[var(--sp-muted)]">{tx("Mã gói đã mua hoặc mã dùng thử, {0} ký tự.", [CODE_LENGTH])}</p>
+                  <button type="button" onClick={openRedeem} className="flex h-11 items-center justify-center rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-[14.5px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]">
+                    {tx("Nhập mã kích hoạt")}
+                    {unusedCodes.length > 0 && <span className="ml-2 rounded-full bg-white px-1.5 text-[11px] text-[var(--sp-peri-dark)]">{unusedCodes.length}</span>}
+                  </button>
+                </div>
+                <div className="rounded-[20px] border border-[var(--sp-line)] bg-[var(--sp-paper)] p-4">
+                  <div className="mb-1.5 flex items-center gap-2.5">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src="/brand/pilot-wave.png" alt="" width={44} height={46} className="h-auto w-11" />
+                    <div>
+                      <p className="text-[13px] font-bold text-emerald-700">{tx("Bản dùng thử")}</p>
+                      <p className="font-[family-name:var(--font-sp-display)] text-[22px] leading-tight text-[var(--sp-purple)]">{tx("Miễn phí {0} ngày", [TRIAL_DAYS])}</p>
+                    </div>
+                  </div>
+                  {TRIAL_ROWS.map(([label, value, ok]) => (
+                    <div key={label} className="grid min-h-[30px] grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-2 border-b border-dashed border-[#e4dde9] text-[13px]">
+                      <span className={`flex h-4 w-4 items-center justify-center rounded-full ${ok ? "bg-emerald-500 text-white" : "bg-[#e4dde9] text-[var(--sp-muted)]"}`}>
+                        {ok ? <IconCheck size={11} /> : <IconX size={10} />}
                       </span>
-                      <span>
-                        <b>{tx(strong)}</b> {tx(rest)}
-                      </span>
-                    </li>
+                      <span className={ok ? "" : "text-[var(--sp-muted)] line-through"}>{tx(label)}</span>
+                      <span className={`text-right font-bold ${ok ? "text-emerald-700" : "text-[var(--sp-muted)]"}`}>{tx(value)}</span>
+                    </div>
                   ))}
-                </ul>
+                  <p className="mt-2 text-[12px] text-[var(--sp-muted)]">{tx("Có mã dùng thử thì nhập ở ô \"Nhập mã kích hoạt\". Mỗi tài khoản dùng thử 1 lần.")}</p>
+                  {trialOffer.ends_at && (
+                    <p className="mt-1.5 rounded-[10px] bg-[var(--sp-amber-bg)] px-2.5 py-1.5 text-[12.5px] font-bold text-[var(--sp-amber-dark)]">
+                      {tx("Nhận và nhập mã dùng thử đến hết {0}", [formatDate(trialOffer.ends_at)])}
+                    </p>
+                  )}
+                </div>
               </section>
             )}
           </div>
-
-          <aside className="flex flex-col gap-2.5 rounded-[20px] border-2 border-[var(--sp-purple-deep)] p-4">
-            <p className="text-[15px] font-bold text-[var(--sp-ink)]">{tx("Đơn hàng")}</p>
-            <div className="flex justify-between gap-3 text-[13.5px]">
-              <span>{itemLabel}</span>
-              <b className="whitespace-nowrap">{formatVnd(amount)}</b>
-            </div>
-            <p className="text-[12.5px] text-[var(--sp-muted)]">{gets}</p>
-            <div className="h-px bg-[var(--sp-line)]" />
-            <div className="flex justify-between text-[17px] font-bold">
-              <span>{tx("Tổng")}</span>
-              <span className="text-[var(--sp-pink)]">{formatVnd(amount)}</span>
-            </div>
-
-            {error && <p role="alert" className="text-[13px] font-semibold text-[var(--sp-red-dark)]">{error}</p>}
-
-            {!order && (
-              <button
-                type="button"
-                disabled={!request || busy}
-                onClick={pay}
-                className="mt-auto flex h-12 w-full items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] text-[14.5px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
-              >
-                {busy ? tx("Đang xử lý...") : tx("Thanh toán {0}", [formatVnd(amount)])}
-              </button>
-            )}
-
-            {order && order.status === "pending" && (
-              <div className="mt-1 flex flex-col gap-2.5">
-                <div className="flex items-center gap-3">
-                  {order.qr_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={order.qr_url} alt={tx("Mã QR chuyển khoản")} width={96} height={96} className="h-24 w-24 shrink-0 rounded-[10px] border-2 border-[var(--sp-purple-deep)] object-contain" />
-                  ) : (
-                    <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-[10px] border-2 border-[var(--sp-purple-deep)] text-[11px] font-semibold text-[var(--sp-muted)]">QR</div>
-                  )}
-                  <div className="text-[12.5px] leading-relaxed">
-                    <p>
-                      {tx("Nội dung:")} <b>{order.code}</b>
+        ) : (
+          <div className="grid gap-6 overflow-y-auto px-6 py-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <section className="flex flex-col gap-3.5">
+              {!redeemed ? (
+                <>
+                  <label htmlFor="activation-code" className="text-[15px] font-bold text-[var(--sp-ink)]">
+                    {tx("Mã kích hoạt ({0} ký tự)", [CODE_LENGTH])}
+                  </label>
+                  <input
+                    id="activation-code"
+                    value={code}
+                    onChange={(event) => {
+                      setCode(normalizeCode(event.target.value));
+                      setCodeError("");
+                    }}
+                    onKeyDown={(event) => event.key === "Enter" && redeem()}
+                    maxLength={CODE_LENGTH}
+                    placeholder="······"
+                    autoComplete="off"
+                    autoFocus
+                    className="h-14 w-full rounded-[14px] border-2 border-[var(--sp-purple-deep)] text-center font-[family-name:var(--font-sp-display)] text-[28px] uppercase tracking-[12px] text-[var(--sp-purple-deep)] outline-none focus:shadow-[0_0_0_3px_#c9d3fb]"
+                  />
+                  {codeError && (
+                    <p role="alert" className="text-[13.5px] font-semibold text-[var(--sp-red-dark)]">
+                      {codeError}
                     </p>
-                    <p className="font-semibold text-[var(--sp-pink-dark)]">{tx("Đang chờ ngân hàng xác nhận...")}</p>
-                  </div>
-                </div>
-                <p className="text-[12px] leading-snug text-[var(--sp-muted)]">{tx("Chuyển đúng số tiền và nội dung. Quyền được cấp tự động khi tiền vào.")}</p>
-                {(BILLING_DEMO || order.simulate) && (
+                  )}
                   <button
                     type="button"
-                    onClick={async () => {
-                      try {
-                        await simulatePaid(order.code);
-                        await finish();
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : tx("Có lỗi xảy ra, vui lòng thử lại."));
-                      }
-                    }}
-                    className="flex h-10 w-full items-center justify-center rounded-xl border-2 border-[var(--sp-purple-deep)] bg-white text-[13px] font-bold text-[var(--sp-purple-deep)]"
+                    disabled={busy}
+                    onClick={redeem}
+                    className="flex h-12 items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-[15px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)] disabled:opacity-50"
                   >
-                    {tx("Giả lập: đã nhận tiền")}
+                    {busy ? tx("Đang xử lý...") : tx("Kích hoạt")}
                   </button>
-                )}
-                <button type="button" onClick={() => setOrder(null)} className="self-center py-1 text-[13px] font-bold text-[var(--sp-peri-dark)]">
-                  {tx("Huỷ đơn")}
-                </button>
-              </div>
-            )}
-
-            {order && (order.status === "expired" || order.status === "review") && (
-              <p role="alert" className="rounded-xl bg-[var(--sp-amber-bg)] px-3 py-2 text-[13px] font-semibold text-[var(--sp-amber-dark)]">
-                {order.status === "expired"
-                  ? tx("Đơn đã hết hạn. Nếu bạn đã chuyển khoản, hãy liên hệ hỗ trợ kèm mã đơn.")
-                  : tx("Giao dịch cần kiểm tra thủ công (sai số tiền hoặc nội dung). Nhóm sẽ xử lý và báo qua email.")}
-              </p>
-            )}
-
-            {result && (
-              <>
-                <div className="flex flex-col gap-2 rounded-[14px] border-[1.5px] border-emerald-700 bg-emerald-50 px-3.5 py-3">
-                  <p className="font-bold text-emerald-900">{tx("Thanh toán thành công")}</p>
-                  <p className="text-[12.5px] leading-snug text-emerald-900">{result.text}</p>
-                  {result.rows.map((row) => (
-                    <div key={row.label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-[10px] bg-white px-2.5 py-1.5 text-[13px]">
-                      <span className="text-[var(--sp-text-2)]">{row.label}</span>
-                      <span className="whitespace-nowrap font-bold">
-                        <span className="text-[var(--sp-soft)] line-through">{row.before}</span> → <span className="text-emerald-700">{row.after}</span>
-                      </span>
+                  <p className="text-[12.5px] leading-relaxed text-[var(--sp-muted)]">{tx("Không thấy thư? Xem thêm mục Quảng cáo hoặc Spam trong Gmail. Mã chỉ dùng được cho tài khoản đã mua.")}</p>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-4 rounded-[20px] border-2 border-emerald-700 bg-emerald-50 p-5">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src="/brand/pilot-wave.png" alt="" width={88} height={90} className="h-auto w-[88px] shrink-0" />
+                    <div>
+                      <p className="font-[family-name:var(--font-sp-display)] text-[24px] text-emerald-900">
+                        {redeemed.kind === "trial" ? tx("Đã kích hoạt dùng thử {0} ngày", [TRIAL_DAYS]) : tx("Đã kích hoạt {0}", [tx(redeemed.name ?? "")])}
+                      </p>
+                      <p className="mt-1 text-[14.5px] leading-relaxed text-emerald-900">
+                        {tx("Cộng {0} lượt tạo môn, bạn đang có {1} lượt. Dùng đến {2}.", [redeemed.added, redeemed.credits, formatDate(redeemed.expires_at)])}
+                      </p>
                     </div>
-                  ))}
-                  <p className="text-[12px] text-emerald-900">{tx("Hoá đơn đã được gửi vào Gmail của bạn.")}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onDone}
-                  className="mt-auto flex h-12 w-full items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-emerald-500 text-[14.5px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]"
-                >
-                  {tx("Xem gói của bạn")}
-                </button>
-              </>
-            )}
-          </aside>
-        </div>
+                  </div>
+                  {redeemed.kind === "trial" && (
+                    <p className="rounded-2xl border-[1.5px] border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] px-4 py-3 text-[13.5px] leading-relaxed text-[var(--sp-amber-dark)]">
+                      {tx("Bản dùng thử: 1 môn, 1 file ≤ {0} MB, ≤ {1} trang, tối đa {2} buổi. Có AI soạn bài, quiz, làm lại, nhắc học. Không có flashcard và mindmap. Hết {3} ngày thì mua gói môn để học tiếp.", [
+                        TRIAL_LIMITS.file_mb,
+                        TRIAL_LIMITS.pages,
+                        TRIAL_LIMITS.sessions,
+                        TRIAL_DAYS,
+                      ])}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onDone}
+                    className="flex h-12 items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-[15px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]"
+                  >
+                    {tx("Vào trang chủ")}
+                  </button>
+                </>
+              )}
+            </section>
+            <aside className="flex flex-col gap-2.5 rounded-[20px] border border-[var(--sp-line)] bg-[var(--sp-paper)] p-4">
+              <p className="text-[14.5px] font-bold text-[var(--sp-ink)]">{tx("Mã của bạn")}</p>
+              {(wallet.codes ?? []).length === 0 ? (
+                <p className="text-[13px] text-[var(--sp-muted)]">{tx("Chưa có mã nào. Mua gói để nhận mã qua Gmail.")}</p>
+              ) : (
+                (wallet.codes ?? []).map((item, index) => (
+                  <div key={`${item.masked}-${index}`} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-[var(--sp-line)] bg-white px-3 py-2 text-[13px]">
+                    <span>
+                      <b>{tx(item.name)}</b>
+                      <br />
+                      <span className="text-[var(--sp-muted)]">
+                        {item.created_at ? tx("Mua {0}", [formatDate(item.created_at)]) : ""} · {tx("mã {0}", [item.masked])}
+                      </span>
+                    </span>
+                    <span className={`font-bold ${item.used ? "text-[var(--sp-muted)]" : "text-emerald-700"}`}>{item.used ? tx("Đã kích hoạt") : tx("Chưa dùng")}</span>
+                  </div>
+                ))
+              )}
+              <p className="text-[12px] leading-snug text-[var(--sp-muted)]">{tx("Mã đầy đủ nằm trong Gmail, ở đây chỉ hiện 2 ký tự cuối để tránh lộ mã.")}</p>
+            </aside>
+          </div>
+        )}
       </div>
     </div>
-  );
-}
-
-function Tick({ on }: { on: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`absolute right-3 top-3 h-[22px] w-[22px] rounded-full border-2 ${
-        on ? "border-[var(--sp-pink)] bg-[var(--sp-pink)] shadow-[inset_0_0_0_4px_white]" : "border-[#d9d0e3] bg-white"
-      }`}
-    />
   );
 }
 
@@ -746,5 +930,16 @@ const FEATURES: [string, string][] = [
   ["Flashcard", "cho môn đã mua"],
   ["1 mindmap tổng quát", "của cả môn"],
   ["Lộ trình học", "và nhắc học qua Gmail"],
-  ["Dùng trong 6 tháng", "kể từ khi mua"],
+  ["Dùng 6 tháng", "tính từ lúc kích hoạt"],
+];
+
+const TRIAL_ROWS: [string, string, boolean][] = [
+  ["Số môn", "1 môn", true],
+  ["Tài liệu", `1 file, ≤ ${TRIAL_LIMITS.file_mb} MB`, true],
+  ["Độ dài tài liệu", `≤ ${TRIAL_LIMITS.pages} trang`, true],
+  ["Buổi học", `Tối đa ${TRIAL_LIMITS.sessions} buổi`, true],
+  ["AI soạn bài, quiz, làm lại", "Có", true],
+  ["Nhắc học qua Gmail", "Có", true],
+  ["Flashcard", "Không có", false],
+  ["Mindmap", "Không có", false],
 ];

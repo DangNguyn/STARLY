@@ -219,3 +219,108 @@ def send_receipt(order: dict, change: dict) -> None:
         raise RuntimeError("Đơn không có email người mua")
     subject, body, text = build_receipt(order, change)
     send_email(email, subject, body, text)
+
+
+# ============================================================
+# Thư gửi mã kích hoạt (thanh toán gói môn xong)
+# ============================================================
+
+def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
+    from billing import PRODUCTS
+
+    product = PRODUCTS[activation["product"]]
+    code = activation["code"]
+    amount = int(order["amount"])
+    email = order.get("email") or ""
+    image = f"{_app_url()}/brand/pilot-wave.png"
+    expires = _date(activation.get("expires_at"))
+    subject = f"Mã kích hoạt {product['name']} của bạn: {code}"
+    rows_html = "".join(
+        _row(key, value)
+        for key, value in [
+            ("Gói", product["name"]),
+            ("Sau khi kích hoạt", f"{product['credits']} lượt tạo môn, dùng 6 tháng"),
+            ("Tài khoản", _mask(email)),
+            ("Hạn nhập mã", expires),
+        ]
+    )
+    steps = [
+        ("Mở StudyPilot và đăng nhập", "Đúng tài khoản Gmail đã mua gói."),
+        ("Nhập mã 6 ký tự", "Ô nhập mã hiện ngay khi vào trang chủ, hoặc trong cửa sổ gói."),
+        ("Tạo môn đầu tiên", "Tải giáo trình lên, chọn ngày thi, AI soạn lộ trình cho bạn."),
+    ]
+    steps_html = "".join(
+        f'<tr><td width="40" valign="top" style="padding:8px 0"><div style="width:30px;height:30px;line-height:30px;border-radius:50%;'
+        f'background:{PERI};color:#fff;text-align:center;font-weight:700;font-size:14px">{index + 1}</div></td>'
+        f'<td style="padding:8px 0;font-size:14px;line-height:1.5;color:#4d4366"><b style="color:{INK}">{_e(head)}</b><br>{_e(body)}</td></tr>'
+        for index, (head, body) in enumerate(steps)
+    )
+    body = f"""<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&amp;display=swap" rel="stylesheet"></head>
+<body style="margin:0;background:{PAPER}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};font-family:{FONT};color:{INK}">
+<tr><td align="center" style="padding:26px 12px 36px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px">
+<tr><td style="padding:0 4px 14px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td style="width:30px;height:30px;background:{PERI};border:2px solid {PURPLE_DEEP};border-radius:9px;text-align:center;color:#fff;font-weight:700;font-size:15px">S</td>
+<td style="padding-left:9px;font-size:18px;font-weight:700;color:{PURPLE_DEEP}">StudyPilot</td></tr></table></td></tr>
+<tr><td style="background:#fff;border:2px solid {PURPLE_DEEP};border-radius:24px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td style="background:{LAV};border-bottom:2px solid {PURPLE_DEEP};padding:24px 28px 0">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td valign="top" style="padding-bottom:22px">
+<span style="display:inline-block;background:{GREEN_BG};border:1.5px solid {GREEN};color:{GREEN};font-size:12.5px;font-weight:700;border-radius:999px;padding:5px 12px">&#10003;&nbsp; Đã thanh toán</span>
+<div style="font-size:28px;line-height:1.2;font-weight:700;color:{PURPLE_DEEP};margin-top:14px">Mã kích hoạt<br>{_e(product['name'])}</div>
+<div style="font-size:15px;line-height:1.6;color:#4d4366;margin-top:8px">Cảm ơn bạn đã mua gói. Nhập mã bên dưới lúc bạn muốn bắt đầu học.</div>
+</td>
+<td width="140" valign="bottom" align="right"><img src="{_e(image)}" width="128" alt="Pilot" style="display:block;width:128px;height:auto;border:0"></td>
+</tr></table></td></tr>
+<tr><td align="center" style="padding:26px 28px 8px">
+<div style="font-size:13px;color:{MUTED}">Mã kích hoạt của bạn</div>
+<div style="margin-top:10px;display:inline-block;border:2px dashed {PINK};border-radius:18px;background:#fdedf3;padding:14px 28px;font-size:40px;line-height:1;font-weight:700;letter-spacing:12px;color:#a3204f;font-family:'Courier New',Courier,monospace">{_e(code)}</div>
+<div style="font-size:13px;color:#4d4366;margin-top:12px">Chỉ dùng được cho tài khoản <b>{_e(_mask(email))}</b>, mỗi mã một lần.</div>
+</td></tr>
+<tr><td align="center" style="padding:16px 28px 6px">
+<a href="{_e(_app_url())}" style="display:inline-block;background:{PINK};color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 32px;border-radius:14px;border:2px solid {PURPLE_DEEP}">Mở StudyPilot để nhập mã &rarr;</a>
+</td></tr>
+<tr><td style="padding:18px 28px 6px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};border-radius:16px">
+<tr><td style="padding:16px 18px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td style="font-size:13px;font-weight:700;color:{PURPLE_DEEP};text-transform:uppercase;letter-spacing:.6px">Hoá đơn</td>
+<td align="right" style="font-size:13px;color:{MUTED}">#{_e(order['code'])}</td></tr></table></td></tr>
+<tr><td style="padding:4px 18px 6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{rows_html}
+<tr><td style="padding:12px 0 4px;font-size:15px;font-weight:700;color:{INK}">Đã thanh toán</td><td align="right" style="padding:12px 0 4px;font-size:22px;font-weight:700;color:{PINK}">{_vnd(amount)}</td></tr>
+</table></td></tr>
+<tr><td style="padding:0 18px 14px;font-size:12px;color:{MUTED}">Chuyển khoản ngân hàng · {_now_text()}</td></tr>
+</table></td></tr>
+<tr><td style="padding:16px 28px 20px">
+<div style="font-size:13px;font-weight:700;color:{PERI};text-transform:uppercase;letter-spacing:.6px;margin-bottom:2px">Cách kích hoạt</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{steps_html}</table>
+</td></tr>
+<tr><td style="padding:0 28px 24px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff5d6;border:1.5px solid #f3dc9b;border-radius:14px"><tr>
+<td style="padding:12px 16px;font-size:13px;line-height:1.55;color:#7a5200"><b>Giữ mã cẩn thận:</b> không gửi mã cho người khác. Thời hạn 6 tháng của lượt tạo môn tính từ lúc bạn nhập mã, không phải từ hôm nay.</td></tr></table>
+</td></tr>
+</table></td></tr>
+<tr><td style="padding:18px 8px 0;font-size:12px;line-height:1.7;color:{MUTED};text-align:center">
+Thư gửi tự động sau khi thanh toán, kể cả khi bạn đã tắt thông báo học tập.<br>
+Cần hỗ trợ? Trả lời thư này kèm mã đơn <b style="color:{INK}">{_e(order['code'])}</b>.<br>
+<span style="color:#a39db3">StudyPilot · Học đúng cách hơn mỗi ngày</span>
+</td></tr>
+</table></td></tr></table></body></html>"""
+    text = (
+        f"Cảm ơn bạn đã mua {product['name']}.\n"
+        f"Mã kích hoạt: {code} (chỉ dùng cho tài khoản {_mask(email)}, hạn nhập {expires}).\n"
+        f"Mở {_app_url()} , đăng nhập và nhập mã để nhận {product['credits']} lượt tạo môn (dùng 6 tháng từ lúc kích hoạt).\n"
+        f"Mã đơn: {order['code']}. Đã thanh toán: {_vnd(amount)}.\n"
+    )
+    return subject, body, text
+
+
+def send_code(order: dict, activation: dict) -> None:
+    email = order.get("email")
+    if not email:
+        raise RuntimeError("Đơn không có email người mua")
+    subject, body, text = build_code_email(order, activation)
+    send_email(email, subject, body, text)

@@ -17,6 +17,7 @@ from document_processor import count_text_pages, extract_text, split_into_chunks
 import plan_limits
 import billing
 from billing import router as billing_router
+from feedback import router as feedback_router
 from groq_client import generate_text
 from ai_text import generate_light_text
 from claude_client import generate_claude_text
@@ -345,6 +346,7 @@ app.include_router(notifications_router)
 app.include_router(mindmaps_router)
 app.include_router(flashcard_decks_router)
 app.include_router(billing_router)
+app.include_router(feedback_router)
 
 
 @app.on_event("startup")

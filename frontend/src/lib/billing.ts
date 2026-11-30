@@ -1,11 +1,12 @@
 /*
- * Gói môn và gói nạp thêm.
+ * Gói môn, gói nạp thêm, mã kích hoạt.
  *
- * Giá, số lượt và hạn mức do máy chủ quyết định (GET /api/billing/me, POST /api/billing/orders).
- * Trình duyệt chỉ hiển thị, không tự cộng lượt.
+ * Giá, số lượt và hạn mức do máy chủ quyết định (backend/billing.py). Trình duyệt chỉ hiển thị.
+ * - Gói môn: thanh toán xong máy chủ gửi mã 6 ký tự vào Gmail; nhập mã (POST /redeem) mới cộng lượt.
+ * - Gói nạp: thanh toán xong áp dụng ngay cho môn đã chọn.
+ * - Mã dùng thử: nhập cùng ô với mã gói.
  *
- * Khi backend chưa có các API này: nếu NEXT_PUBLIC_BILLING_DEMO=true thì dùng dữ liệu giả
- * trong bộ nhớ để xem giao diện (bấm "Giả lập: đã nhận tiền"); không bật thì ẩn nút gói.
+ * NEXT_PUBLIC_BILLING_DEMO=true: dữ liệu giả trong bộ nhớ để xem giao diện khi chưa có backend.
  */
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -13,6 +14,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 export const BILLING_DEMO = process.env.NEXT_PUBLIC_BILLING_DEMO === "true";
 
 export type Limits = { pages: number; files: number; sessions: number };
+export type TrialLimits = Limits & { file_mb: number };
 
 export type SubjectUsage = {
   exam_plan_id: string;
@@ -22,7 +24,14 @@ export type SubjectUsage = {
   addons: number;
 };
 
-export type TrialLimits = { pages: number; files: number; sessions: number; file_mb: number };
+export type CodeInfo = {
+  masked: string;
+  product: string;
+  name: string;
+  created_at: string | null;
+  expires_at: string | null;
+  used: boolean;
+};
 
 export type Wallet = {
   credits: number;
@@ -31,12 +40,17 @@ export type Wallet = {
   trial?: boolean;
   trial_limits?: TrialLimits | null;
   subjects: SubjectUsage[];
+  /* Chưa kích hoạt gói / dùng thử: trang chủ bị khoá, phải nhập mã */
+  locked?: boolean;
+  trial_offer?: { active: boolean; ends_at: string | null };
+  codes?: CodeInfo[];
 };
 
-export type ProductCode = "course_1" | "course_3" | "course_5" | "addon_100";
+export type CourseCode = "course_1" | "course_3" | "course_5";
+export type ProductCode = CourseCode | "addon_100";
 
 export type Product = {
-  code: ProductCode;
+  code: CourseCode;
   name: string;
   price: number;
   credits: number;
@@ -45,9 +59,7 @@ export type Product = {
   badge?: string;
 };
 
-export type OrderRequest =
-  | { product: Exclude<ProductCode, "addon_100"> }
-  | { product: "addon_100"; exam_plan_id: string; quantity: number };
+export type OrderRequest = { product: CourseCode } | { product: "addon_100"; exam_plan_id: string; quantity: number };
 
 export type Order = {
   code: string;
@@ -55,18 +67,26 @@ export type Order = {
   status: "pending" | "paid" | "expired" | "review";
   qr_url: string | null;
   expires_at: string | null;
-  /* Máy chủ bật BILLING_ALLOW_SIMULATE: hiện nút "Giả lập: đã nhận tiền" (chỉ để chạy thử) */
+  /* Máy chủ chạy ở máy (localhost): bấm thanh toán là xong, không hiện QR */
   simulate?: boolean;
 };
 
-export const TRIAL_LIMITS: TrialLimits = { pages: 30, files: 1, sessions: 5, file_mb: 20 };
-export const TRIAL_DAYS = 7;
+export type RedeemResult = {
+  kind: "course" | "trial";
+  name?: string;
+  added: number;
+  credits: number;
+  expires_at: string;
+};
 
 /* Giá hiển thị; máy chủ vẫn tự tính lại khi tạo đơn */
 export const ADDON_PRICE = 29000;
 export const ADDON_MAX_PER_SUBJECT = 2;
 export const ADDON_STEP: Limits = { pages: 100, files: 2, sessions: 25 };
 export const BASE_LIMITS: Limits = { pages: 300, files: 5, sessions: 50 };
+export const TRIAL_LIMITS: TrialLimits = { pages: 30, files: 1, sessions: 5, file_mb: 20 };
+export const TRIAL_DAYS = 7;
+export const CODE_LENGTH = 6;
 
 export const PRODUCTS: Product[] = [
   { code: "course_1", name: "Gói 1 môn", price: 59000, credits: 1, perCourse: 59000, save: 0 },
@@ -86,69 +106,94 @@ export function formatVnd(amount: number): string {
   return `${amount.toLocaleString("vi-VN")}đ`;
 }
 
-export function formatDate(value: string | null): string {
+export function formatDate(value: string | null | undefined): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
+export function normalizeCode(value: string): string {
+  return value
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, CODE_LENGTH);
+}
+
 /* ---------- Dữ liệu giả khi chưa có backend (chỉ khi BILLING_DEMO) ---------- */
 
 const demo = {
   wallet: {
-    credits: 2,
-    expires_at: "2027-04-15",
-    purchases: 1,
-    subjects: [
-      {
-        exam_plan_id: "demo-micro",
-        name: "Kinh tế vi mô",
-        used: { pages: 210, files: 3, sessions: 38 },
-        limit: limitsWith(0),
-        addons: 0,
-      },
-      {
-        exam_plan_id: "demo-history",
-        name: "Lịch sử Đảng",
-        used: { pages: 148, files: 2, sessions: 18 },
-        limit: limitsWith(0),
-        addons: 0,
-      },
-    ],
+    credits: 0,
+    expires_at: null,
+    purchases: 0,
+    trial: false,
+    locked: true,
+    trial_offer: { active: true, ends_at: "2026-12-31" },
+    codes: [],
+    subjects: [],
   } as Wallet,
   pending: null as (OrderRequest & { code: string; amount: number }) | null,
-  paidGuest: null as string | null,
+  issued: [] as { code: string; product: CourseCode; used: boolean }[],
+  trialUsed: false,
 };
 
 function demoCopy(): Wallet {
-  return JSON.parse(JSON.stringify(demo.wallet)) as Wallet;
+  const wallet = demo.wallet;
+  wallet.codes = demo.issued.map((item) => ({
+    masked: `••••${item.code.slice(-2)}`,
+    product: item.product,
+    name: PRODUCTS.find((p) => p.code === item.product)?.name ?? "",
+    created_at: null,
+    expires_at: null,
+    used: item.used,
+  }));
+  wallet.locked = wallet.purchases === 0 && !wallet.trial;
+  wallet.trial_offer = { active: !demo.trialUsed && wallet.purchases === 0, ends_at: "2026-12-31" };
+  return JSON.parse(JSON.stringify(wallet)) as Wallet;
 }
 
-function priceOf(request: OrderRequest): number {
-  if (request.product === "addon_100") return ADDON_PRICE * request.quantity;
-  return PRODUCTS.find((item) => item.code === request.product)?.price ?? 0;
+function demoCode(): string {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  return Array.from({ length: CODE_LENGTH }, () => letters[Math.floor(Math.random() * letters.length)]).join("");
 }
 
-/* Cộng quyền trong bộ nhớ, mô phỏng việc máy chủ làm khi webhook báo tiền vào */
-export function demoConfirmPayment(): void {
+function demoPay(): string | null {
   const order = demo.pending;
-  if (!order) return;
+  if (!order) return null;
+  demo.pending = null;
   if (order.product === "addon_100") {
     const subject = demo.wallet.subjects.find((item) => item.exam_plan_id === order.exam_plan_id);
     if (subject) {
       subject.addons = Math.min(ADDON_MAX_PER_SUBJECT, subject.addons + order.quantity);
       subject.limit = limitsWith(subject.addons);
     }
-  } else {
-    const product = PRODUCTS.find((item) => item.code === order.product);
-    demo.wallet.credits += product?.credits ?? 0;
-    const expires = new Date();
-    expires.setMonth(expires.getMonth() + 6);
-    demo.wallet.expires_at = expires.toISOString().slice(0, 10);
+    return null;
   }
-  demo.wallet.purchases += 1;
-  demo.pending = { ...order, code: `${order.code}-paid` };
+  const code = demoCode();
+  demo.issued.push({ code, product: order.product, used: false });
+  return code;
+}
+
+function demoRedeem(code: string): RedeemResult {
+  const issued = demo.issued.find((item) => item.code === code);
+  const expires = new Date();
+  if (issued) {
+    if (issued.used) throw new Error("Mã này đã được kích hoạt rồi.");
+    issued.used = true;
+    const product = PRODUCTS.find((p) => p.code === issued.product)!;
+    expires.setMonth(expires.getMonth() + 6);
+    demo.wallet = { ...demo.wallet, credits: demo.wallet.credits + product.credits, purchases: demo.wallet.purchases + 1, trial: false, expires_at: expires.toISOString() };
+    return { kind: "course", name: product.name, added: product.credits, credits: demo.wallet.credits, expires_at: demo.wallet.expires_at as string };
+  }
+  if (code === "THU7NG") {
+    if (demo.trialUsed || demo.wallet.purchases > 0) throw new Error("Tài khoản đã dùng thử hoặc đã kích hoạt gói.");
+    demo.trialUsed = true;
+    expires.setDate(expires.getDate() + TRIAL_DAYS);
+    demo.wallet = { ...demo.wallet, credits: 1, trial: true, trial_limits: TRIAL_LIMITS, expires_at: expires.toISOString() };
+    return { kind: "trial", added: 1, credits: 1, expires_at: demo.wallet.expires_at as string };
+  }
+  throw new Error("Mã không đúng. Xem lại mã trong Gmail.");
 }
 
 /* ---------- Gọi API ---------- */
@@ -167,13 +212,13 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-/* null = chưa có API gói (backend cũ) và không bật chế độ demo: giao diện ẩn nút gói */
+/* null = backend cũ chưa có API gói (404) và không bật chế độ demo */
 export async function fetchWallet(): Promise<Wallet | null> {
+  if (BILLING_DEMO) return demoCopy();
   try {
     const result = await call<{ data: Wallet }>("/me");
     return result.data;
   } catch (error) {
-    if (BILLING_DEMO) return demoCopy();
     const status = (error as { status?: number }).status;
     if (status === 404) return null;
     if (status === undefined) throw new Error("Không kết nối được backend. Hãy kiểm tra backend (cổng 8000) đang chạy.");
@@ -183,126 +228,33 @@ export async function fetchWallet(): Promise<Wallet | null> {
 
 export async function createOrder(request: OrderRequest): Promise<Order> {
   if (BILLING_DEMO) {
-    const code = `SP${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    const amount = priceOf(request);
+    const code = `SP${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+    const amount = request.product === "addon_100" ? ADDON_PRICE * request.quantity : PRODUCTS.find((p) => p.code === request.product)!.price;
     demo.pending = { ...request, code, amount };
-    return { code, amount, status: "pending", qr_url: null, expires_at: null };
+    return { code, amount, status: "pending", qr_url: null, expires_at: null, simulate: true };
   }
   const result = await call<{ data: Order }>("/orders", { method: "POST", body: JSON.stringify(request) });
   return result.data;
 }
 
 export async function fetchOrder(code: string): Promise<Order> {
-  if (BILLING_DEMO) {
-    const paid = demo.pending?.code === `${code}-paid`;
-    return { code, amount: demo.pending?.amount ?? 0, status: paid ? "paid" : "pending", qr_url: null, expires_at: null };
-  }
   const result = await call<{ data: Order }>(`/orders/${encodeURIComponent(code)}`);
   return result.data;
 }
 
-/* Giả lập ngân hàng báo đã nhận tiền (máy chủ chỉ cho khi BILLING_ALLOW_SIMULATE=true) */
-export async function simulatePaid(code: string): Promise<void> {
-  if (BILLING_DEMO) {
-    demoConfirmPayment();
-    return;
-  }
-  await call(`/orders/${encodeURIComponent(code)}/simulate-paid`, { method: "POST" });
-}
-
-/* ---------- Mua ở màn đăng nhập (chưa có tài khoản) ---------- */
-
-export type GuestOrder = Order & { claim_token: string };
-
-export async function createGuestOrder(product: Exclude<ProductCode, "addon_100">): Promise<GuestOrder> {
-  if (BILLING_DEMO) {
-    const order = await createOrder({ product });
-    return { ...order, claim_token: "demo" };
-  }
-  const result = await call<{ data: GuestOrder }>("/guest/orders", { method: "POST", body: JSON.stringify({ product }) });
-  return result.data;
-}
-
-export async function fetchGuestOrder(code: string, token: string): Promise<Order> {
-  if (BILLING_DEMO) return fetchOrder(code);
-  const result = await call<{ data: Order }>(`/guest/orders/${encodeURIComponent(code)}?token=${encodeURIComponent(token)}`);
-  return result.data;
-}
-
-export async function simulateGuestPaid(code: string, token: string): Promise<void> {
-  if (BILLING_DEMO) {
-    demo.paidGuest = code;
-    return;
-  }
-  await call(`/guest/orders/${encodeURIComponent(code)}/simulate-paid?token=${encodeURIComponent(token)}`, { method: "POST" });
-}
-
-/* Đăng nhập xong: gắn đơn đã trả vào tài khoản, máy chủ cộng lượt và gửi thư hoá đơn */
-export async function claimOrder(code: string, token: string): Promise<{ added: number }> {
-  if (BILLING_DEMO) {
-    if (demo.paidGuest === code) demoConfirmPayment();
-    demo.paidGuest = null;
-    return { added: 0 };
-  }
-  const result = await call<{ data: { added?: number } }>(`/orders/${encodeURIComponent(code)}/claim`, {
+/* Chạy ở máy: coi như ngân hàng báo đã nhận tiền. Gói môn trả về mã kích hoạt (trên hosting không có) */
+export async function simulatePaid(code: string): Promise<string | null> {
+  if (BILLING_DEMO) return demoPay();
+  const result = await call<{ data: { activation_code?: string | null } }>(`/orders/${encodeURIComponent(code)}/simulate-paid`, {
     method: "POST",
-    body: JSON.stringify({ token }),
   });
-  return { added: result.data.added ?? 0 };
+  return result.data.activation_code ?? null;
 }
 
-/* Kích hoạt bản dùng thử bằng mã SP-XXXXX */
-export async function redeemTrial(code: string): Promise<{ credits: number; expires_at: string }> {
-  if (BILLING_DEMO) {
-    const expires = new Date();
-    expires.setDate(expires.getDate() + TRIAL_DAYS);
-    demo.wallet = { ...demo.wallet, credits: 1, purchases: 0, trial: true, trial_limits: TRIAL_LIMITS, expires_at: expires.toISOString().slice(0, 10) };
-    return { credits: 1, expires_at: demo.wallet.expires_at as string };
-  }
-  const result = await call<{ data: { credits: number; expires_at: string } }>("/trial", {
-    method: "POST",
-    body: JSON.stringify({ code }),
-  });
+/* Nhập mã: mã gói đã mua hoặc mã dùng thử */
+export async function redeemCode(code: string): Promise<RedeemResult> {
+  const value = normalizeCode(code);
+  if (BILLING_DEMO) return demoRedeem(value);
+  const result = await call<{ data: RedeemResult }>("/redeem", { method: "POST", body: JSON.stringify({ code: value }) });
   return result.data;
-}
-
-/* ---------- Lựa chọn ở màn đăng nhập, dùng sau khi đăng nhập xong ---------- */
-
-export type PurchaseIntent =
-  | { kind: "pack"; product: Exclude<ProductCode, "addon_100"> }
-  | { kind: "trial"; code: string }
-  | { kind: "claim"; product: Exclude<ProductCode, "addon_100">; code: string; token: string };
-
-const INTENT_KEY = "sp-buy-intent";
-const INTENT_MAX_AGE = 24 * 60 * 60 * 1000;
-
-export function savePurchaseIntent(intent: PurchaseIntent): void {
-  try {
-    window.localStorage.setItem(INTENT_KEY, JSON.stringify({ ...intent, at: Date.now() }));
-  } catch {
-    /* trình duyệt chặn lưu trữ: người dùng mua lại sau khi đăng nhập */
-  }
-}
-
-export function peekPurchaseIntent(): PurchaseIntent | null {
-  try {
-    const raw = window.localStorage.getItem(INTENT_KEY);
-    if (!raw) return null;
-    const data = JSON.parse(raw) as PurchaseIntent & { at?: number };
-    if (!data.at || Date.now() - data.at > INTENT_MAX_AGE) {
-      window.localStorage.removeItem(INTENT_KEY);
-      return null;
-    }
-    return data;
-  } catch {
-    return null;
-  }
-}
-
-export function clearPurchaseIntent(): void {
-  try {
-    window.localStorage.removeItem(INTENT_KEY);
-  } catch {
-    /* bỏ qua */
-  }
 }

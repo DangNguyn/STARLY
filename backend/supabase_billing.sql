@@ -49,7 +49,7 @@ alter table public.billing_accounts add column if not exists trial boolean not n
 alter table public.billing_accounts add column if not exists trial_used_at timestamptz;
 
 create table if not exists public.trial_codes (
-  code_hash text primary key,            -- sha256 của mã SP-XXXXX, không lưu mã gốc
+  code_hash text primary key,            -- sha256 của mã dùng thử 6 ký tự, không lưu mã gốc
   note text,
   expires_at timestamptz,
   used_by text,
@@ -58,11 +58,6 @@ create table if not exists public.trial_codes (
 );
 alter table public.trial_codes enable row level security;
 grant select, insert, update, delete on public.trial_codes to service_role;
-
--- Mua ở màn đăng nhập (30/11/2026): đơn chưa có tài khoản, nhận đơn sau khi đăng nhập
-alter table public.billing_orders alter column user_id drop not null;
-alter table public.billing_orders add column if not exists claim_hash text;
-alter table public.billing_orders add column if not exists claimed_at timestamptz;
 
 -- Trừ lượt khi tạo môn (30/11/2026): mỗi môn trừ 1 lượt một lần; xoá môn lỗi (abandon) thì hoàn
 create table if not exists public.plan_credits (
@@ -73,3 +68,18 @@ create table if not exists public.plan_credits (
 );
 alter table public.plan_credits enable row level security;
 grant select, insert, update, delete on public.plan_credits to service_role;
+
+-- Mã kích hoạt (30/11/2026): thanh toán gói môn xong gửi mã 6 ký tự qua Gmail, nhập mã mới cộng lượt
+create table if not exists public.activation_codes (
+  code text primary key,                  -- 6 ký tự, không có 0/O/1/I
+  user_id text not null,                  -- chỉ tài khoản đã mua mới nhập được
+  product text not null,                  -- course_1 | course_3 | course_5
+  credits int not null,
+  order_code text not null unique,        -- mỗi đơn đúng một mã
+  expires_at timestamptz,                 -- hạn nhập: 6 tháng kể từ ngày mua
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists activation_codes_user_idx on public.activation_codes (user_id, created_at desc);
+alter table public.activation_codes enable row level security;
+grant select, insert, update, delete on public.activation_codes to service_role;

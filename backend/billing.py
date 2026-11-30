@@ -55,6 +55,29 @@ ORDER_MINUTES = 30
 TRIAL_DAYS = 7
 TRIAL_LIMITS = {"pages": 30, "files": 1, "sessions": 5, "file_mb": 20}
 TRIALS = "trial_codes"
+CODES = "activation_codes"
+CODE_LENGTH = 6
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # bỏ 0/O, 1/I cho dễ đọc
+CODE_VALID_MONTHS = 6  # mã chưa nhập giữ được 6 tháng kể từ ngày mua
+VIETNAM_TZ = timezone(timedelta(hours=7))
+
+
+def trial_offer_end() -> datetime | None:
+    """TRIAL_OFFER_END=YYYY-MM-DD: hết ngày đó (giờ Việt Nam) thì ẩn bản dùng thử, không nhận mã thử nữa."""
+    raw = (os.getenv("TRIAL_OFFER_END") or "").strip()
+    if not raw:
+        return None
+    try:
+        day = datetime.strptime(raw, "%Y-%m-%d")
+    except ValueError:
+        log.warning("TRIAL_OFFER_END sai định dạng (cần YYYY-MM-DD): %s", raw)
+        return None
+    return day.replace(hour=23, minute=59, second=59, tzinfo=VIETNAM_TZ)
+
+
+def trial_offer_active() -> bool:
+    end = trial_offer_end()
+    return end is None or datetime.now(timezone.utc) <= end
 
 
 def simulate_allowed() -> bool:
@@ -132,6 +155,11 @@ def account(user_id: str) -> dict:
         "trial": bool(row.get("trial")) and not expired,
         "trial_used": bool(row.get("trial_used_at")),
     }
+
+
+def locked_from(info: dict) -> bool:
+    """Chưa kích hoạt gói nào (và không trong bản dùng thử): trang chủ bị khoá, phải nhập mã."""
+    return enforce_enabled() and info["purchases"] == 0 and not info["trial"]
 
 
 def _subjects_usage(user_id: str) -> list[dict]:
@@ -261,6 +289,12 @@ def my_wallet():
     except Exception as error:
         log.warning("Không đọc được dữ liệu gói: %s", error)
         raise HTTPException(status_code=500, detail=SETUP_HINT)
+    end = trial_offer_end()
+    try:
+        unused = _unused_codes(user_id)
+    except Exception as error:
+        log.warning("Không đọc được activation_codes: %s", error)
+        raise HTTPException(status_code=500, detail=SETUP_HINT)
     return {
         "data": {
             "credits": info["credits"],
@@ -269,6 +303,12 @@ def my_wallet():
             "trial": info["trial"],
             "trial_limits": TRIAL_LIMITS if info["trial"] else None,
             "subjects": subjects,
+            "locked": locked_from(info),
+            "trial_offer": {
+                "active": trial_offer_active() and not info["trial_used"] and info["purchases"] == 0,
+                "ends_at": end.date().isoformat() if end else None,
+            },
+            "codes": unused,
         }
     }
 
@@ -405,7 +445,8 @@ def _grant(order: dict) -> dict:
 def apply_billing_payment(order: dict, payload: dict) -> str:
     code = order["code"]
     if order["status"] == "paid":
-        return f"đơn {code} đã ghi nhận trước đó"
+        # SePay gửi lại webhook: nếu lần trước đã ghi paid nhưng tạo mã lỗi thì bù mã lúc này
+        return _deliver_code(order) if order["product"] in PRODUCTS else f"đơn {code} đã ghi nhận trước đó"
     amount = int(payload.get("transferAmount") or 0)
     transaction_id = payload.get("id")
     expires = _parse_time(order.get("expires_at"))
@@ -434,11 +475,11 @@ def apply_billing_payment(order: dict, payload: dict) -> str:
         .data
     )
     if not updated:
-        return f"đơn {code} đã ghi nhận trước đó"
+        return _deliver_code(order) if order["product"] in PRODUCTS else f"đơn {code} đã ghi nhận trước đó"
 
-    if not order.get("user_id"):
-        # Đơn mua ở màn đăng nhập: chưa biết tài khoản, cấp quyền + gửi thư khi người mua đăng nhập và nhận đơn
-        return f"đơn {code} đã thanh toán, chờ đăng nhập để nhận"
+    if order["product"] in PRODUCTS:
+        # Gói môn: không cộng lượt ngay, gửi mã kích hoạt 6 ký tự; người mua nhập mã lúc muốn bắt đầu học
+        return _deliver_code(order)
 
     change = _grant(order)
     try:
@@ -463,7 +504,10 @@ def simulate_paid(code: str):
     if not rows:
         raise HTTPException(status_code=404, detail="Không tìm thấy đơn.")
     note = apply_billing_payment(rows[0], {"id": -random.randint(1, 2**40), "transferAmount": rows[0]["amount"]})
-    return {"data": {"note": note, **_public_order(find_order(rows[0]["code"]) or rows[0])}}
+    issued = supabase.table(CODES).select("code").eq("order_code", rows[0]["code"]).limit(1).execute().data
+    # Chỉ khi chạy thử trên máy: trả luôn mã để khỏi phải mở Gmail (trên hosting không bao giờ trả mã)
+    return {"data": {"note": note, "activation_code": issued[0]["code"] if issued else None,
+                     **_public_order(find_order(rows[0]["code"]) or rows[0])}}
 
 
 # ============================================================
@@ -471,157 +515,162 @@ def simulate_paid(code: str):
 # ============================================================
 
 def hash_code(code: str) -> str:
-    return hashlib.sha256(code.strip().upper().encode("utf-8")).hexdigest()
+    return hashlib.sha256(_normalize(code).encode("utf-8")).hexdigest()
 
 
-class TrialRequest(BaseModel):
-    code: str = Field(min_length=4, max_length=32)
+def _new_activation_code() -> str:
+    for _ in range(20):
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+        if not supabase.table(CODES).select("code").eq("code", code).limit(1).execute().data:
+            return code
+    raise HTTPException(status_code=500, detail="Không tạo được mã kích hoạt, thử lại sau.")
 
 
-@router.post("/api/billing/trial")
-def redeem_trial(request: TrialRequest):
-    user_id = current_user_id()
-    code = request.code.strip().upper()
+def _code_of(order_code: str) -> dict | None:
+    rows = supabase.table(CODES).select("*").eq("order_code", order_code).limit(1).execute().data
+    return rows[0] if rows else None
+
+
+def issue_code(order: dict) -> dict:
+    """Tạo mã kích hoạt cho đơn gói môn đã trả (gắn với tài khoản mua). Gọi lại cho cùng đơn thì trả mã cũ."""
+    existing = _code_of(order["code"])
+    if existing:
+        return existing
+    product = PRODUCTS[order["product"]]
+    last_error: Exception | None = None
+    for _ in range(5):  # trùng mã (rất hiếm) thì tạo mã khác
+        row = {
+            "code": _new_activation_code(),
+            "user_id": order["user_id"],
+            "product": order["product"],
+            "credits": product["credits"],
+            "order_code": order["code"],
+            "expires_at": add_months(_now(), CODE_VALID_MONTHS).isoformat(),
+        }
+        try:
+            supabase.table(CODES).insert(row).execute()
+            return row
+        except Exception as error:
+            last_error = error
+            existing = _code_of(order["code"])  # webhook gửi trùng cùng lúc: đơn đã có mã
+            if existing:
+                return existing
+    raise RuntimeError(f"Không tạo được mã kích hoạt cho đơn {order['code']}: {last_error}")
+
+
+def _deliver_code(order: dict) -> str:
+    """Đơn gói môn đã trả: bảo đảm có mã; mã mới tạo thì gửi thư. Gọi nhiều lần cũng chỉ gửi thư một lần."""
+    code = order["code"]
+    fresh = _code_of(code) is None
+    activation = issue_code(order)
+    if not fresh:
+        return f"đơn {code} đã có mã kích hoạt"
     try:
-        info = account(user_id)
-    except Exception as error:
-        log.warning("Không đọc được billing_accounts: %s", error)
-        raise HTTPException(status_code=500, detail=SETUP_HINT)
+        from billing_mail import send_code
+
+        send_code(order, activation)
+        supabase.table(ORDERS).update({"email_sent_at": _now().isoformat()}).eq("code", code).execute()
+    except Exception as error:  # gửi thư lỗi: mã vẫn còn, xem lại ở mục "Mã của bạn"
+        log.warning("Không gửi được thư mã kích hoạt %s: %s", code, error)
+    return f"đơn {code} đã thanh toán, đã gửi mã kích hoạt"
+
+
+def _mask(code: str) -> str:
+    return "••••" + code[-2:]
+
+
+def _unused_codes(user_id: str) -> list[dict]:
+    rows = (
+        supabase.table(CODES).select("code, product, created_at, expires_at, used_at").eq("user_id", user_id)
+        .order("created_at", desc=True).limit(20).execute().data or []
+    )
+    return [
+        {
+            "masked": _mask(row["code"]),
+            "product": row["product"],
+            "name": PRODUCTS.get(row["product"], {}).get("name", "Gói môn"),
+            "created_at": row.get("created_at"),
+            "expires_at": row.get("expires_at"),
+            "used": bool(row.get("used_at")),
+        }
+        for row in rows
+    ]
+
+
+class RedeemRequest(BaseModel):
+    code: str = Field(min_length=4, max_length=16)
+
+
+def _normalize(code: str) -> str:
+    return "".join(ch for ch in code.upper() if ch.isalnum())
+
+
+@router.post("/api/billing/redeem")
+def redeem_code(request: RedeemRequest):
+    """Nhập mã: mã gói đã mua (cộng lượt, gia hạn 6 tháng) hoặc mã dùng thử (1 lượt, 7 ngày)."""
+    user_id = current_user_id()
+    code = _normalize(request.code)
+    info = _account_or_setup_error(user_id)
+
+    rows = supabase.table(CODES).select("*").eq("code", code).limit(1).execute().data
+    if rows:
+        activation = rows[0]
+        if activation["user_id"] != user_id:
+            raise HTTPException(status_code=403, detail="Mã này thuộc tài khoản khác. Mỗi mã chỉ dùng cho tài khoản đã mua.")
+        if activation.get("used_at"):
+            raise HTTPException(status_code=400, detail="Mã này đã được kích hoạt rồi.")
+        expires = _parse_time(activation.get("expires_at"))
+        if expires and expires < _now():
+            raise HTTPException(status_code=400, detail="Mã đã quá hạn nhập (6 tháng kể từ ngày mua). Liên hệ hỗ trợ kèm mã đơn.")
+        # Chỉ một lần kích hoạt: cập nhật khi used_at còn trống
+        taken = (
+            supabase.table(CODES).update({"used_at": _now().isoformat()})
+            .eq("code", code).is_("used_at", "null").execute().data
+        )
+        if not taken:
+            raise HTTPException(status_code=400, detail="Mã này đã được kích hoạt rồi.")
+        change = _grant({"user_id": user_id, "product": activation["product"]})
+        return {
+            "data": {
+                "kind": "course",
+                "product": activation["product"],
+                "name": PRODUCTS[activation["product"]]["name"],
+                "added": change["added"],
+                "credits": change["after"]["credits"],
+                "expires_at": change["after"]["expires_at"],
+            }
+        }
+
+    # Không phải mã gói: thử như mã dùng thử
+    demo_code = _normalize(os.getenv("TRIAL_DEMO_CODE") or "")
+    is_demo = bool(demo_code) and code == demo_code
+    trial = None if is_demo else (supabase.table(TRIALS).select("*").eq("code_hash", hash_code(code)).limit(1).execute().data or [None])[0]
+    if not is_demo and not trial:
+        raise HTTPException(status_code=400, detail="Mã không đúng. Xem lại mã trong Gmail.")
+    if not trial_offer_active():
+        raise HTTPException(status_code=400, detail="Đợt dùng thử đã kết thúc. Mua gói môn để học tiếp.")
     if info["trial_used"]:
         raise HTTPException(status_code=400, detail="Tài khoản này đã dùng thử rồi. Mua gói môn để học tiếp.")
     if info["purchases"] > 0:
-        raise HTTPException(status_code=400, detail="Tài khoản đã mua gói nên không cần mã dùng thử.")
-
-    demo_code = (os.getenv("TRIAL_DEMO_CODE") or "").strip().upper()
-    if not (demo_code and code == demo_code):
-        rows = supabase.table(TRIALS).select("*").eq("code_hash", hash_code(code)).limit(1).execute().data
-        if not rows:
-            raise HTTPException(status_code=400, detail="Mã không đúng. Xem lại mã trong Gmail (dạng SP-XXXXX).")
-        trial = rows[0]
+        raise HTTPException(status_code=400, detail="Tài khoản đã kích hoạt gói nên không dùng mã thử được nữa.")
+    if trial:
         expires = _parse_time(trial.get("expires_at"))
         if trial.get("used_by") or (expires and expires < _now()):
-            raise HTTPException(status_code=400, detail="Mã này đã được dùng hoặc đã hết hạn.")
-        # Chỉ một tài khoản giành được mã: cập nhật khi used_by còn trống
+            raise HTTPException(status_code=400, detail="Mã dùng thử này đã được dùng hoặc đã hết hạn.")
         taken = (
             supabase.table(TRIALS).update({"used_by": user_id, "used_at": _now().isoformat()})
             .eq("code_hash", trial["code_hash"]).is_("used_by", "null").execute().data
         )
         if not taken:
-            raise HTTPException(status_code=400, detail="Mã này đã được dùng hoặc đã hết hạn.")
+            raise HTTPException(status_code=400, detail="Mã dùng thử này đã được dùng hoặc đã hết hạn.")
 
     expires_at = (_now() + timedelta(days=TRIAL_DAYS)).isoformat()
     supabase.table(ACCOUNTS).upsert(
-        {
-            "user_id": user_id,
-            "credits": 1,
-            "expires_at": expires_at,
-            "purchases": 0,
-            "trial": True,
-            "trial_used_at": _now().isoformat(),
-        },
+        {"user_id": user_id, "credits": 1, "expires_at": expires_at, "purchases": 0, "trial": True,
+         "trial_used_at": _now().isoformat()},
         on_conflict="user_id",
     ).execute()
-    return {"data": {"credits": 1, "expires_at": expires_at, "trial": True, "trial_limits": TRIAL_LIMITS}}
-
-
-# ============================================================
-# Mua ở màn đăng nhập (chưa có tài khoản)
-# Đơn tạo không có user_id, kèm mã nhận đơn (claim token) chỉ trình duyệt người mua giữ.
-# Tiền vào thì đơn thành paid; đăng nhập xong gọi /claim để gắn đơn vào tài khoản và cấp quyền.
-# ============================================================
-
-def _token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-def _guest_order(code: str, token: str) -> dict:
-    order = find_order(code.upper())
-    if not order or not token or order.get("claim_hash") != _token_hash(token):
-        raise HTTPException(status_code=404, detail="Không tìm thấy đơn.")
-    return order
-
-
-class GuestOrderRequest(BaseModel):
-    product: str = Field(max_length=20)
-
-
-@router.post("/api/billing/guest/orders")
-def create_guest_order(request: GuestOrderRequest):
-    if request.product not in PRODUCTS:
-        raise HTTPException(status_code=400, detail="Gói không hợp lệ.")
-    if not os.getenv("SEPAY_BANK_ACCOUNT") and not simulate_allowed():
-        raise HTTPException(status_code=503, detail="Chưa cấu hình tài khoản nhận tiền (SEPAY_BANK_ACCOUNT trong .env).")
-    token = secrets.token_urlsafe(24)
-    row = {
-        "user_id": None,
-        "code": _new_code(),
-        "product": request.product,
-        "quantity": 1,
-        "amount": PRODUCTS[request.product]["price"],
-        "status": "pending",
-        "claim_hash": _token_hash(token),
-        "expires_at": (_now() + timedelta(minutes=ORDER_MINUTES)).isoformat(),
-    }
-    try:
-        created = supabase.table(ORDERS).insert(row).execute().data
-    except Exception as error:
-        log.warning("Lỗi tạo đơn khách: %s", error)
-        raise HTTPException(status_code=500, detail=SETUP_HINT)
-    return {"data": {**_public_order(created[0] if created else row), "claim_token": token}}
-
-
-@router.get("/api/billing/guest/orders/{code}")
-def guest_order_status(code: str, token: str = ""):
-    order = _guest_order(code, token)
-    expires = _parse_time(order.get("expires_at"))
-    if order["status"] == "pending" and expires and expires < _now():
-        supabase.table(ORDERS).update({"status": "expired"}).eq("code", order["code"]).eq("status", "pending").execute()
-        order = {**order, "status": "expired"}
-    return {"data": _public_order(order)}
-
-
-@router.post("/api/billing/guest/orders/{code}/simulate-paid")
-def guest_simulate_paid(code: str, token: str = ""):
-    if not simulate_allowed():
-        raise HTTPException(status_code=404, detail="Not Found")
-    order = _guest_order(code, token)
-    note = apply_billing_payment(order, {"id": -random.randint(1, 2**40), "transferAmount": order["amount"]})
-    return {"data": {"note": note, **_public_order(find_order(order["code"]) or order)}}
-
-
-class ClaimRequest(BaseModel):
-    token: str = Field(min_length=8, max_length=128)
-
-
-@router.post("/api/billing/orders/{code}/claim")
-def claim_order(code: str, request: ClaimRequest):
-    """Đăng nhập xong: gắn đơn đã trả ở màn đăng nhập vào tài khoản, cấp lượt và gửi thư hoá đơn."""
-    user_id = current_user_id()
-    order = _guest_order(code, request.token)
-    if order.get("user_id"):
-        if order["user_id"] == user_id:
-            return {"data": {"status": "claimed", "code": order["code"]}}
-        raise HTTPException(status_code=409, detail="Đơn này đã được gắn vào tài khoản khác.")
-    if order["status"] != "paid":
-        raise HTTPException(status_code=400, detail="Đơn chưa thanh toán xong.")
-    # Chỉ một tài khoản nhận được đơn: cập nhật khi user_id còn trống
-    taken = (
-        supabase.table(ORDERS)
-        .update({"user_id": user_id, "email": current_user_email() or None, "claimed_at": _now().isoformat()})
-        .eq("code", order["code"]).is_("user_id", "null").execute().data
-    )
-    if not taken:
-        raise HTTPException(status_code=409, detail="Đơn này đã được gắn vào tài khoản khác.")
-    claimed = {**order, "user_id": user_id, "email": current_user_email() or None}
-    change = _grant(claimed)
-    try:
-        from billing_mail import send_receipt
-
-        send_receipt(claimed, change)
-        supabase.table(ORDERS).update({"email_sent_at": _now().isoformat()}).eq("code", order["code"]).execute()
-    except Exception as error:
-        log.warning("Không gửi được thư hoá đơn %s: %s", order["code"], error)
-    return {"data": {"status": "claimed", "code": order["code"], "added": change.get("added", 0)}}
+    return {"data": {"kind": "trial", "added": 1, "credits": 1, "expires_at": expires_at, "trial_limits": TRIAL_LIMITS}}
 
 
 # ============================================================

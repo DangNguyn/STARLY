@@ -17,6 +17,8 @@ import BrandMark from "@/components/brand-mark";
 import { getAuthClient, isAuthPath, isAuthRedirectHeld } from "@/lib/auth";
 import NotificationBell from "@/components/notification-settings";
 import PlanWallet from "@/components/plan-wallet";
+import NpsSurvey from "@/components/nps-survey";
+import { openNps, useNps } from "@/lib/nps";
 import type { ComponentType, SVGProps } from "react";
 import {
   IconCalendar,
@@ -305,6 +307,9 @@ function UserMenu({ userName, onOpenHouse, onSignOut }: { userName: string; onOp
 
   const itemClass =
     "flex h-[42px] w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-[14px] font-semibold text-[var(--sp-text-2)] hover:bg-[var(--sp-lav)]";
+  // Khảo sát NPS: hiện mục góp ý khi đã học xong buổi đầu (hoặc đã gửi), chấm hồng khi chưa gửi
+  const nps = useNps().status;
+  const npsPending = Boolean(nps?.eligible && !nps.submitted);
 
   return (
     <div ref={rootRef} className="relative">
@@ -315,7 +320,12 @@ function UserMenu({ userName, onOpenHouse, onSignOut }: { userName: string; onOp
         aria-expanded={open}
         className="flex h-[46px] items-center gap-2.5 rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] py-0 pl-[5px] pr-3 shadow-[3px_3px_0_var(--sp-purple-deep)]"
       >
-        <UserAvatar size={34} />
+        <span className="relative">
+          <UserAvatar size={34} />
+          {npsPending && (
+            <span aria-hidden="true" className="absolute -right-1 -top-1 h-[11px] w-[11px] rounded-full border-2 border-[var(--sp-surface)] bg-[var(--sp-pink)]" />
+          )}
+        </span>
         <span className="hidden text-left leading-tight sm:block">
           <span className="block text-[11px] font-semibold text-[var(--sp-soft)]">{tx("Xin chào")}</span>
           <b className="block max-w-[180px] truncate text-[13.5px] text-[var(--sp-ink)]">{userName}</b>
@@ -325,7 +335,7 @@ function UserMenu({ userName, onOpenHouse, onSignOut }: { userName: string; onOp
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-[calc(100%+10px)] z-30 w-[240px] rounded-[18px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] p-2 shadow-[4px_4px_0_var(--sp-purple-deep)]"
+          className="absolute right-0 top-[calc(100%+10px)] z-30 w-[270px] rounded-[18px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] p-2 shadow-[4px_4px_0_var(--sp-purple-deep)]"
         >
           <button type="button" role="menuitem" className={itemClass} onClick={() => { setOpen(false); router.push("/settings"); }}>
             <IconUser size={17} /> {tx("Tài khoản & cài đặt")}
@@ -333,6 +343,18 @@ function UserMenu({ userName, onOpenHouse, onSignOut }: { userName: string; onOp
           <button type="button" role="menuitem" className={itemClass} onClick={() => { setOpen(false); onOpenHouse(); }}>
             <span className="w-[17px] text-center">🏠</span> {tx("Nhà của Pilot")}
           </button>
+          {npsPending && (
+            <button type="button" role="menuitem" className={`${itemClass} !text-[var(--sp-purple-deep)]`} onClick={() => { setOpen(false); openNps(); }}>
+              <span className="w-[17px] text-center">💬</span> {tx("Góp ý cho StudyPilot")}
+              <span className="ml-auto whitespace-nowrap rounded-full bg-[var(--sp-pink-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sp-pink-dark)]">{tx("30 giây")}</span>
+            </button>
+          )}
+          {nps?.submitted && (
+            <div role="menuitem" aria-disabled="true" className={`${itemClass} cursor-default !text-[var(--sp-muted)] hover:!bg-transparent`}>
+              <span className="w-[17px] text-center">💬</span> {tx("Đã gửi đánh giá")}
+              <span className="ml-auto rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800">✓</span>
+            </div>
+          )}
           <button type="button" role="menuitemcheckbox" aria-checked={dark} className={itemClass} onClick={toggleDark}>
             <IconMoon size={17} /> {tx("Chế độ tối")}
             <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-bold ${dark ? "bg-[var(--sp-peri)] text-white" : "bg-[var(--sp-surface-2)] text-[var(--sp-muted)]"}`}>
@@ -381,6 +403,7 @@ function SignedInShell({
   return (
     <div className="min-h-screen text-[var(--sp-ink)]">
       {bgMotion && <StudyBackdrop onStrip={setStrip} />}
+      <NpsSurvey pathname={pathname} />
 
       {/* Sidebar (máy tính) */}
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-[272px] flex-col overflow-y-auto border-r border-[var(--sp-line)] bg-[var(--sp-sidebar)] px-[18px] pb-[18px] pt-[26px] lg:flex">

@@ -1,0 +1,86 @@
+/*
+ * Khảo sát trải nghiệm + NPS (backend/feedback.py).
+ * Trạng thái dùng chung giữa popup (components/nps-survey.tsx) và mục "Góp ý cho StudyPilot" trong menu tài khoản.
+ */
+import { useSyncExternalStore } from "react";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+export type NpsStatus = { eligible: boolean; submitted: boolean; due: boolean };
+export type NpsAnswer = { csat: number; score: number; tags: string[]; comment: string };
+
+type Snapshot = { status: NpsStatus | null; open: boolean };
+
+let snapshot: Snapshot = { status: null, open: false };
+const listeners = new Set<() => void>();
+
+function set(next: Partial<Snapshot>) {
+  snapshot = { ...snapshot, ...next };
+  listeners.forEach((listener) => listener());
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+const serverSnapshot: Snapshot = { status: null, open: false };
+
+export function useNps(): Snapshot {
+  return useSyncExternalStore(subscribe, () => snapshot, () => serverSnapshot);
+}
+
+async function call(path: string, body?: unknown): Promise<NpsStatus> {
+  const response = await fetch(`${API_URL}/api/feedback${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.detail || "Có lỗi xảy ra, vui lòng thử lại.");
+  return data.data as NpsStatus;
+}
+
+/* Không làm phiền khi backend cũ chưa có API khảo sát hoặc đang lỗi */
+export async function refreshNps(): Promise<NpsStatus | null> {
+  try {
+    const status = await call("/nps");
+    set({ status });
+    return status;
+  } catch {
+    return snapshot.status;
+  }
+}
+
+export function openNps() {
+  set({ open: true });
+}
+
+export function closeNps() {
+  set({ open: false });
+}
+
+export async function dismissNps() {
+  set({ open: false });
+  try {
+    set({ status: await call("/nps/dismiss", {}) });
+  } catch {
+    // Không lưu được lần tắt: lần sau vào trang chủ có thể hỏi lại, không sao
+  }
+}
+
+export async function submitNps(answer: NpsAnswer) {
+  const status = await call("/nps", answer);
+  set({ status });
+}
+
+export function npsGroup(score: number): "detractor" | "passive" | "promoter" {
+  return score >= 9 ? "promoter" : score >= 7 ? "passive" : "detractor";
+}
+
+/* Link giới thiệu: mặc định là địa chỉ trang đang chạy; NEXT_PUBLIC_SITE_URL để đặt link khác */
+export function shareUrl(): string {
+  const fixed = process.env.NEXT_PUBLIC_SITE_URL;
+  if (fixed) return fixed;
+  return typeof window === "undefined" ? "" : window.location.origin;
+}
