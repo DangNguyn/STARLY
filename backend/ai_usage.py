@@ -10,6 +10,7 @@ Số tiền chính xác để thanh toán xem ở trang Cost của Claude Consol
 """
 
 import os
+import re
 import threading
 
 from auth import _current_user, current_path, current_user_email, request_state
@@ -78,6 +79,12 @@ def estimate_cost_usd(model: str, input_tokens: int, output_tokens: int,
     return round(cost, 6)
 
 
+def set_usage_exam_plan(exam_plan_id) -> None:
+    """Gắn chi phí AI của lần gọi API này vào một môn (exam plan) khi đường dẫn không chứa id môn."""
+    if exam_plan_id:
+        request_state()["exam_plan"] = str(exam_plan_id)
+
+
 def set_usage_document(material_id: str | None, file_name: str | None) -> None:
     """Đánh dấu tài liệu đang xử lý trong lần gọi API này (để gắn chi phí AI vào đúng tài liệu)."""
     request_state()["document"] = (str(material_id) if material_id else None, file_name)
@@ -91,7 +98,15 @@ def _insert(record: dict) -> None:
     try:
         from supabase_client import supabase
 
-        supabase.table("ai_usage").insert(record).execute()
+        _resolve_exam_plan(record)
+        try:
+            supabase.table("ai_usage").insert(record).execute()
+        except Exception as error:
+            if "exam_plan_id" not in str(error):
+                raise
+            # Chưa chạy SQL thêm cột exam_plan_id: vẫn ghi phần còn lại
+            record.pop("exam_plan_id", None)
+            supabase.table("ai_usage").insert(record).execute()
     except Exception as error:
         message = str(error)
         if "ai_usage" in message and not _warned_missing_table:
@@ -112,7 +127,79 @@ def _base_record() -> dict:
         "request_path": path[:200] or None,
         "material_id": material_id,
         "file_name": (file_name or "")[:300] or None,
+        "exam_plan_id": request_state().get("exam_plan"),
     }
+
+
+_UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
+_PATH_PLAN = re.compile(r"/api/exam-plans/" + _UUID)
+_PATH_LOOKUPS = (
+    (re.compile(r"/api/study-sessions/" + _UUID), "study_sessions"),
+    (re.compile(r"/api/quizzes/" + _UUID), "quizzes"),
+    (re.compile(r"/api/study-materials/" + _UUID), "study_materials"),
+)
+_PATH_REVIEW = re.compile(r"/api/review-plans/" + _UUID)
+_plan_cache: dict[tuple[str, str], str | None] = {}
+
+
+def _plan_of(table: str, row_id: str) -> str | None:
+    """exam_plan_id của một dòng (buổi học, quiz, tài liệu); nhớ tạm để không hỏi lại."""
+    key = (table, row_id)
+    if key in _plan_cache:
+        return _plan_cache[key]
+    plan = None
+    try:
+        from supabase_client import supabase
+
+        rows = supabase.table(table).select("exam_plan_id").eq("id", row_id).limit(1).execute().data or []
+        plan = rows[0].get("exam_plan_id") if rows else None
+    except Exception:
+        plan = None
+    if len(_plan_cache) > 5000:
+        _plan_cache.clear()
+    _plan_cache[key] = plan
+    return plan
+
+
+def _review_plan_exam(review_id: str) -> str | None:
+    try:
+        from supabase_client import supabase
+
+        rows = (
+            supabase.table("review_plans").select("retake_quiz_id, final_quiz_id").eq("id", review_id).limit(1).execute().data
+            or []
+        )
+    except Exception:
+        return None
+    for quiz_id in ((rows[0].get("retake_quiz_id"), rows[0].get("final_quiz_id")) if rows else ()):
+        if quiz_id:
+            plan = _plan_of("quizzes", str(quiz_id))
+            if plan:
+                return plan
+    return None
+
+
+def _resolve_exam_plan(record: dict) -> None:
+    """Tìm môn cho dòng chi phí: từ id trong đường dẫn hoặc tài liệu. Chạy ở luồng ghi, không làm chậm API."""
+    if record.get("exam_plan_id"):
+        return
+    path = record.get("request_path") or ""
+    found = _PATH_PLAN.search(path)
+    plan = found.group(1) if found else None
+    for pattern, table in _PATH_LOOKUPS:
+        if plan:
+            break
+        match = pattern.search(path)
+        if match:
+            plan = _plan_of(table, match.group(1))
+    if not plan:
+        match = _PATH_REVIEW.search(path)
+        if match:
+            plan = _review_plan_exam(match.group(1))
+    if not plan and record.get("material_id"):
+        plan = _plan_of("study_materials", str(record["material_id"]))
+    if plan:
+        record["exam_plan_id"] = str(plan)
 
 
 def _send(record: dict) -> None:

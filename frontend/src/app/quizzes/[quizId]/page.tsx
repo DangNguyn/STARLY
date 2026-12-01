@@ -311,7 +311,7 @@ export default function QuizTakingPage() {
     return (
       <SmartLoading
         text={tx("Đang chuẩn bị bài kiểm tra…")}
-        sub={tx("Pilot đang xáo câu hỏi, chuẩn bị bút nhé!")}
+        sub={tx("Starly đang xáo câu hỏi, chuẩn bị bút nhé!")}
         stages={[tx("Tải đề"), tx("Xếp câu hỏi"), tx("Hẹn giờ"), tx("Sẵn sàng")]}
         continueLabel={tx("Vào làm bài")}
         done={!loading}
@@ -325,7 +325,7 @@ export default function QuizTakingPage() {
     return (
       <SmartLoading
         text={tx("Đang nộp bài và chấm điểm…")}
-        sub={tx("Pilot đang chấm từng câu, chờ mình xíu nhé!")}
+        sub={tx("Starly đang chấm từng câu, chờ mình xíu nhé!")}
         stages={[tx("Nộp bài"), tx("Chấm điểm"), tx("Phân tích câu sai"), tx("Soạn bài ôn lại")]}
         continueLabel={tx("Xem kết quả")}
         done={finished}

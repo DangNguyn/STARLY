@@ -8,7 +8,7 @@
  * - Điểm hiện tại = lượt nộp mới nhất của quiz gốc / bài kiểm tra lại / bài tổng hợp.
  * - Một nút "việc tiếp theo" giống nhau ở mọi trang.
  */
-import { isPass, levelLabel, scoreLevel, type ScoreLevel, attemptPercent } from "./score-rules.ts";
+import { isPass, levelLabel, scoreLevel, type ScoreLevel, attemptPercent, retakeRequired } from "./score-rules.ts";
 
 type Translate = (vi: string, vars?: ReadonlyArray<unknown>) => string;
 const tx: Translate = (vi, vars) => {
@@ -149,6 +149,7 @@ export function lessonLinksFor(subjectId?: string | null): LessonLinks {
 
 /* Trang không gọi /lock: suy ra khoá từ bài kiểm tra lại / bài tổng hợp đang "final_required" */
 export function deriveLock(quizzes: LessonQuiz[]): PlanLock {
+  if (!retakeRequired()) return { locked: false };
   const waiting = quizzes.filter((quiz) => quiz.review_status === "final_required" && quiz.study_session_id);
   if (!waiting.length) return { locked: false };
   const pending = [...new Map(waiting.map((quiz) => [quiz.study_session_id, quiz])).values()].map((quiz) => ({
@@ -203,7 +204,7 @@ export function buildLessonStatuses({
   links: LessonLinks;
   lock?: PlanLock | null;
 }): LessonStatus[] {
-  if (lock === undefined) lock = deriveLock(quizzes);
+  if (lock === undefined || !retakeRequired()) lock = deriveLock(quizzes);
   const originalBySession = new Map<string, LessonQuiz>();
   const retakeBySession = new Map<string, LessonQuiz>();
   const finalBySession = new Map<string, LessonQuiz>();
@@ -246,8 +247,9 @@ export function buildLessonStatuses({
     const reviewStatus = reviewSource?.review_status || (planId ? first?.review_plan?.status || "pending" : null);
     const reviewDate = retake?.review_date || final?.review_date || null;
     const needsAttention = Boolean(retake?.needs_attention || final?.needs_attention);
+    // Không bắt buộc kiểm tra lại: nộp quiz gốc xong là xong buổi (buổi ôn cũ còn dở bỏ qua)
     const review =
-      planId && firstScore !== null && !isPass(firstScore)
+      retakeRequired() && planId && firstScore !== null && !isPass(firstScore)
         ? {
             planId,
             status: String(reviewStatus || "pending"),
@@ -410,6 +412,8 @@ export function lessonStateText(status: LessonStatus): { text: string; tone: Les
       return { text: tx("Chưa học"), tone: "muted" };
     default:
       if (status.level === "attention") return { text: tx("Xong · cần chú ý"), tone: "yellow" };
+      if (!review && status.currentScore !== null && !isPass(status.currentScore))
+        return { text: tx("Đã làm · {0}", [status.levelLabel]), tone: status.level === "weak" ? "amber" : "yellow" };
       return { text: review ? tx("Đã ôn đạt") : tx("Đạt"), tone: "green" };
   }
 }
@@ -454,6 +458,21 @@ export function lessonPath(status: LessonStatus, todayKey: string): PathNode[] {
   }
   const first = node("original", labels.original, scoreState(status.firstScore), dayMonthOf(original[0].submittedAt), original);
   if (isPass(status.firstScore)) return markHere([learn, first, skip("review"), skip("retake"), skip("final")]);
+  if (!retakeRequired()) {
+    // Chỉ làm 1 lần: các bước ôn chỉ hiện khi buổi đó đã làm theo luồng cũ
+    const oldRetake = status.trail.retake || [];
+    const oldFinal = status.trail.final || [];
+    const lastOld = oldRetake[oldRetake.length - 1];
+    return markHere([
+      learn,
+      first,
+      skip("review"),
+      lastOld ? node("retake", labels.retake, scoreState(lastOld.score), dayMonthOf(lastOld.submittedAt), oldRetake) : skip("retake"),
+      oldFinal.length
+        ? node("final", labels.final, isPass(oldFinal[0].score) ? "ok" : "mid", isPass(oldFinal[0].score) ? tx("Đạt") : tx("Cần chú ý"), oldFinal)
+        : skip("final"),
+    ]);
+  }
 
   const reviewDate = status.review?.reviewDate || null;
   const retake = status.trail.retake || [];

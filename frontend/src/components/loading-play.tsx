@@ -4,13 +4,14 @@ import { tx } from "@/lib/i18n";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { usePilotOutfit, type PilotOutfit } from "@/components/pilot-wear";
 import { PILOT_VIEWBOX, PilotFigure, type FigurePose } from "@/components/pilot-figure";
-import { IconBook, IconCheck, IconPlay } from "@/components/icons";
+import { IconBook, IconCheck } from "@/components/icons";
+import { JungleRunnerGame, StarlyChaseBar, StarlyChaseLoader, skipLoaderFinish } from "@/components/starly-runner";
 
 /*
- * Màn chờ có linh vật Pilot (quyển vở tím đội mũ phi công) và mini-game
- * "Pilot chạy deadline" để người dùng giải trí khi tải lâu.
- * - LoadingMascot: màn chờ ngắn, chỉ có Pilot.
- * - LoadingPlay: màn chờ dài, có thanh tiến độ ước lượng, 4 bước, Pilot nói chuyện và game.
+ * Màn chờ có linh vật Starly (quyển vở tím đội mũ phi công) và mini-game
+ * "Starly chạy rừng chuối" (components/starly-runner.tsx) để người dùng giải trí khi tải lâu; màn tải ngắn là Starly chibi đuổi chuối.
+ * - LoadingMascot: màn chờ ngắn, chỉ có Starly.
+ * - LoadingPlay: màn chờ dài, có thanh tiến độ ước lượng, 4 bước, Starly nói chuyện và game.
  */
 
 const SAY = [
@@ -48,7 +49,7 @@ export function PilotMascot({
   size?: number;
   interactive?: boolean;
   onPoke?: (event: React.MouseEvent<SVGSVGElement>) => void;
-  /* Bộ đồ để mặc thử (Nhà của Pilot); bỏ trống thì mặc bộ đã lưu của tài khoản */
+  /* Bộ đồ để mặc thử (Nhà của Starly); bỏ trống thì mặc bộ đã lưu của tài khoản */
   outfit?: PilotOutfit;
   /* happy: mừng rỡ (vd. bài đạt) */
   happy?: boolean;
@@ -87,7 +88,7 @@ export function PilotMascot({
       height={size}
       overflow="visible"
       role={interactive ? "button" : "img"}
-      aria-label={interactive ? tx("Pilot, linh vật StudyPilot. Bấm để Pilot nhảy") : tx("Pilot, linh vật StudyPilot")}
+      aria-label={interactive ? tx("Starly, chú khỉ linh vật. Bấm để Starly nhảy") : tx("Starly, chú khỉ linh vật")}
       className={`sp-pilot ${interactive ? "cursor-pointer" : ""} ${className}`}
       onClick={(event) => {
         if (!interactive) return;
@@ -102,10 +103,10 @@ export function PilotMascot({
   );
 }
 
-/* Màn chờ ngắn: Pilot nhỏ cạnh dòng chữ */
+/* Màn chờ ngắn: Starly nhỏ cạnh dòng chữ */
 export function LoadingMascot({
   text,
-  sub = tx("Pilot đang lật từng trang, chờ mình xíu nhé!"),
+  sub,
   className = "max-w-5xl",
   bare = false,
 }: {
@@ -115,20 +116,17 @@ export function LoadingMascot({
   /* bare: không viền/bóng, dùng bên trong một thẻ đã có sẵn */
   bare?: boolean;
 }) {
+  // Màn tải trang: Starly chibi đuổi chuối, chạy tới đâu thanh tải đầy tới đó
   return (
     <div
-      className={`grid grid-cols-[96px_minmax(0,1fr)] items-center gap-5 ${
+      data-loader-box
+      className={
         bare
-          ? "rounded-2xl bg-[var(--sp-surface-2)] px-5 py-4"
-          : "mx-auto rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white px-6 py-5 shadow-[6px_6px_0_var(--sp-lav-line)]"
-      } ${className}`}
-      role="status"
+          ? `rounded-2xl bg-[var(--sp-surface-2)] px-5 py-4 ${className}`
+          : `mx-auto rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white px-6 py-5 shadow-[6px_6px_0_var(--sp-lav-line)] ${className}`
+      }
     >
-      <PilotMascot size={96} pose="read" />
-      <div>
-        <p className="text-base font-extrabold text-[var(--sp-ink)]">{text}</p>
-        <p className="mt-0.5 text-sm text-[var(--sp-muted)]">{sub}</p>
-      </div>
+      <StarlyChaseLoader text={text} sub={sub} cover={bare ? "self" : "page"} />
     </div>
   );
 }
@@ -144,14 +142,14 @@ const SWITCH_AFTER_MS = 5000;
 const SMART_EXPECTED_S = 12;
 
 /*
- * 5 giây đầu: màn chờ ngắn (Pilot nhỏ + câu chữ của trang).
- * Quá 5 giây: thẻ nở ra, Pilot nhảy vào khung game "Pilot chạy deadline".
+ * 5 giây đầu: màn chờ ngắn (Starly nhỏ + câu chữ của trang).
+ * Quá 5 giây: thẻ nở ra thành khung game "Starly chạy rừng chuối".
  * Tải xong: chưa chơi thì tự vào trang; đang chơi thì dừng game, chờ người dùng bấm.
  * Trang hiển thị: if (loading || hold) return <SmartLoading done={!loading} onHoldChange={setHold} … />
  */
 export function SmartLoading({
   text,
-  sub = tx("Pilot đang lật từng trang, chờ mình xíu nhé!"),
+  sub = tx("Starly đang lật từng trang, chờ mình xíu nhé!"),
   stages,
   continueLabel = "Xem ngay",
   done = false,
@@ -169,8 +167,7 @@ export function SmartLoading({
   const [long, setLong] = useState(false);
   const [played, setPlayed] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const miniRef = useRef<HTMLDivElement>(null);
-  const before = useRef<{ height: number; pilot: DOMRect | null; svg: string }>({ height: 0, pilot: null, svg: "" });
+  const before = useRef<{ height: number }>({ height: 0 });
   const holdRef = useRef(onHoldChange);
   useEffect(() => {
     holdRef.current = onHoldChange;
@@ -179,12 +176,9 @@ export function SmartLoading({
   useEffect(() => {
     if (done || long) return;
     const id = window.setTimeout(() => {
-      const pilot = miniRef.current?.querySelector("svg");
-      before.current = {
-        height: wrapRef.current?.offsetHeight || 0,
-        pilot: pilot?.getBoundingClientRect() || null,
-        svg: pilot?.outerHTML || "",
-      };
+      before.current = { height: wrapRef.current?.offsetHeight || 0 };
+      // sang khung game: màn tải ngắn bị gỡ nhưng trang chưa xong, không chạy nốt thanh
+      skipLoaderFinish();
       setLong(true);
       holdRef.current?.(true);
     }, SWITCH_AFTER_MS);
@@ -201,55 +195,26 @@ export function SmartLoading({
   // Bỏ giữ nếu màn chờ bị gỡ giữa chừng
   useEffect(() => () => holdRef.current?.(false), []);
 
-  // Chuyển cảnh: thẻ nở chiều cao, Pilot bay vòng cung vào chỗ xuất phát trong game
+  // Chuyển cảnh: thẻ nở chiều cao sang khung game
   useLayoutEffect(() => {
     const wrap = wrapRef.current;
     if (!long || !wrap) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const { height, pilot, svg } = before.current;
+    const { height } = before.current;
     const target = wrap.scrollHeight;
     wrap.style.height = `${height}px`;
     void wrap.offsetHeight;
     wrap.style.height = `${target}px`;
     const clear = window.setTimeout(() => (wrap.style.height = ""), 600);
 
-    let clone: HTMLDivElement | null = null;
-    const canvas = wrap.querySelector("canvas");
-    if (pilot && svg && canvas) {
-      clone = document.createElement("div");
-      clone.innerHTML = svg;
-      clone.className = "pointer-events-none fixed z-50 [&>svg]:h-full [&>svg]:w-full";
-      document.body.appendChild(clone);
-      const box = canvas.getBoundingClientRect();
-      // nội dung bên trong đã ở vị trí cuối, chỉ khung ngoài đang nở chiều cao
-      // khớp vị trí xuất phát của Pilot trong RunnerGame (p.x = 64, cao 40)
-      const size = PILOT_RUN_SIZE;
-      const toLeft = box.left + 64 - size * 0.24;
-      const toTop = box.top + (box.height - 38) - 40 - size * 0.24;
-      const peak = Math.min(pilot.top, toTop) - 70;
-      const mid = (pilot.width + size) / 2;
-      clone.animate(
-        [
-          { left: `${pilot.left}px`, top: `${pilot.top}px`, width: `${pilot.width}px`, height: `${pilot.height}px`, transform: "rotate(0deg)" },
-          { left: `${(pilot.left + toLeft) / 2}px`, top: `${peak}px`, width: `${mid}px`, height: `${mid}px`, transform: "rotate(-12deg)", offset: 0.5 },
-          { left: `${toLeft}px`, top: `${toTop}px`, width: `${size}px`, height: `${size}px`, transform: "rotate(0deg)" },
-        ],
-        { duration: 900, easing: "cubic-bezier(.35,0,.25,1)", fill: "forwards" }
-      ).onfinish = () => {
-        clone?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" }).finished.then(() => clone?.remove());
-      };
-    }
-    return () => {
-      window.clearTimeout(clear);
-      clone?.remove();
-    };
+    return () => window.clearTimeout(clear);
   }, [long]);
 
   return (
     <div ref={wrapRef} className={`mx-auto max-w-[908px] overflow-hidden pb-2 pr-2 transition-[height] duration-500 ease-[cubic-bezier(.3,1.1,.4,1)] ${long ? "sp-smart-long" : ""}`}>
       {long ? (
         <LoadingPlay
-          kicker={done ? tx("Cảm ơn bạn đã chờ") : tx("Hơi lâu một chút… chạy cùng Pilot nhé!")}
+          kicker={done ? tx("Cảm ơn bạn đã chờ") : tx("Hơi lâu một chút… chạy cùng Starly nhé!")}
           title={text}
           doneTitle={tx("Xong rồi!")}
           stages={stages}
@@ -264,30 +229,8 @@ export function SmartLoading({
           onContinue={() => holdRef.current?.(false)}
         />
       ) : (
-        <div
-          className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-5 rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white px-6 py-5 shadow-[6px_6px_0_var(--sp-lav-line)]"
-          role="status"
-        >
-          <div ref={miniRef}>
-            <PilotMascot size={96} pose="read" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-base font-extrabold text-[var(--sp-ink)]">
-              {text}
-              <span className="sp-wait-dots ml-1 inline-flex gap-[3px] align-middle" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
-            </p>
-            <p className="mt-0.5 text-sm text-[var(--sp-muted)]">{sub}</p>
-            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[var(--sp-surface-2)]">
-              <span
-                className="sp-thin-fill block h-full rounded-full bg-[var(--sp-peri)]"
-                style={{ "--to": `${95 * (1 - Math.exp(-(SWITCH_AFTER_MS / 1000) / (SMART_EXPECTED_S / 2.5)))}%` } as React.CSSProperties}
-              />
-            </div>
-          </div>
+        <div data-loader-box className="rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white px-6 py-5 shadow-[6px_6px_0_var(--sp-lav-line)]">
+          <StarlyChaseLoader text={text} sub={sub} expectedSeconds={SMART_EXPECTED_S} />
         </div>
       )}
     </div>
@@ -312,6 +255,7 @@ export function LoadingPlay({
   says = SAY,
   doneNote = tx("Tài liệu đã sẵn sàng!"),
   onGameStart,
+  appearAfterMs = 0,
 }: {
   kicker?: string;
   title: string;
@@ -324,7 +268,7 @@ export function LoadingPlay({
   continueLabel?: string;
   onContinue?: () => void;
   onPlayingChange?: (playing: boolean) => void;
-  /* mở thẳng khung game thay vì khung Pilot nói chuyện */
+  /* mở thẳng khung game thay vì khung Starly nói chuyện */
   startInGame?: boolean;
   /* số giây đã chờ trước đó, để thanh tiến độ chạy tiếp chứ không về 0 */
   startAt?: number;
@@ -332,7 +276,15 @@ export function LoadingPlay({
   doneNote?: string;
   /* người dùng bấm bắt đầu một ván */
   onGameStart?: () => void;
+  /* chỉ hiện màn chờ nếu tải lâu hơn chừng này (ms): tải nhanh thì vào thẳng trang, không nháy màn chờ */
+  appearAfterMs?: number;
 }) {
+  const [visible, setVisible] = useState(appearAfterMs <= 0);
+  useEffect(() => {
+    if (visible) return;
+    const id = window.setTimeout(() => setVisible(true), appearAfterMs);
+    return () => window.clearTimeout(id);
+  }, [visible, appearAfterMs]);
   const [progress, setProgress] = useState(0);
   const [sayIndex, setSayIndex] = useState(0);
   const [pokeText, setPokeText] = useState<string | null>(null);
@@ -398,6 +350,8 @@ export function LoadingPlay({
     window.setTimeout(() => setSparks((list) => list.filter((spark) => !fresh.includes(spark))), 900);
   };
 
+  if (!visible) return null;
+
   return (
     <section
       className="mx-auto max-w-[900px] rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white px-5 py-6 shadow-[6px_6px_0_var(--sp-lav-line)] sm:px-7"
@@ -412,9 +366,8 @@ export function LoadingPlay({
         <p className="text-[26px] font-extrabold text-[var(--sp-purple)]">{Math.floor(shown)}%</p>
       </div>
 
-      <div className="relative mt-3.5 h-3.5 overflow-hidden rounded-full border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface-2)]">
-        <span className="sp-loading-stripes absolute inset-y-0 left-0 transition-[width] duration-300" style={{ width: `${shown}%` }} />
-      </div>
+      {/* Thanh tiến độ: Starly chibi đuổi chuối, chạy tới đâu thanh đầy tới đó */}
+      <StarlyChaseBar percent={shown} className="mt-2" />
 
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {stages.map((label, index) => (
@@ -439,7 +392,7 @@ export function LoadingPlay({
         className="sp-loading-box relative mt-5 h-[300px] overflow-hidden rounded-[20px] border-2 border-dashed border-[var(--sp-lav-line)] sm:h-[260px]"
       >
         {playing ? (
-          <RunnerGame paused={done} onStart={onGameStart} pauseText={tx("{0} Bấm để chơi tiếp hoặc vào ngay.", [doneNote])} />
+          <JungleRunnerGame paused={done} onStart={onGameStart} pauseText={tx("{0} Bấm để chơi tiếp hoặc vào ngay.", [doneNote])} />
         ) : (
           <div className="grid h-full grid-cols-1 items-center gap-1.5 p-3 sm:grid-cols-[220px_minmax(0,1fr)] sm:gap-6 sm:px-7">
             <div className="justify-self-center">
@@ -447,7 +400,7 @@ export function LoadingPlay({
             </div>
             <div>
               <div className="sp-loading-bubble relative rounded-[18px] border-2 border-[var(--sp-purple-deep)] bg-white px-4 py-3.5 shadow-[4px_4px_0_var(--sp-pink-line)]">
-                <span className="block text-[12px] font-extrabold uppercase tracking-wide text-[var(--sp-pink)]">Pilot</span>
+                <span className="block text-[12px] font-extrabold uppercase tracking-wide text-[var(--sp-pink)]">Starly</span>
                 <span className="text-[15px] font-semibold leading-relaxed text-[var(--sp-ink)]">{speech}</span>
               </div>
               <p className="mt-3.5 grid grid-cols-[18px_minmax(0,1fr)] gap-2 text-[13px] text-[var(--sp-muted)]">
@@ -477,7 +430,7 @@ export function LoadingPlay({
 
       <div className="mt-4 grid grid-cols-2 gap-3">
         <button type="button" onClick={togglePlaying} className="sp-btn sp-btn-secondary h-[46px] text-sm">
-          {playing ? tx("☺ Quay lại xem Pilot") : tx("🎮 Chơi trong lúc chờ")}
+          {playing ? tx("☺ Quay lại xem Starly") : tx("🎮 Chơi trong lúc chờ")}
         </button>
         <button
           type="button"
@@ -490,349 +443,5 @@ export function LoadingPlay({
         </button>
       </div>
     </section>
-  );
-}
-
-/* ================= Game "Pilot chạy deadline" ================= */
-
-type Obstacle = { kind: "books" | "clock" | "grade"; x: number; w: number; h: number };
-type Star = { x: number; y: number; got?: boolean };
-
-const BEST_KEY = "sp-runner-best";
-const PILOT_RUN_SIZE = 66;
-const readBest = () => {
-  try {
-    return Number(localStorage.getItem(BEST_KEY)) || 0;
-  } catch {
-    return 0;
-  }
-};
-const saveBest = (value: number) => {
-  try {
-    localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // trình duyệt chặn lưu trữ: bỏ qua, chỉ mất kỷ lục
-  }
-};
-
-function RunnerGame({
-  paused,
-  onStart,
-  pauseText = tx("Tài liệu đã sẵn sàng. Bấm để chơi tiếp hoặc vào học ngay."),
-}: {
-  paused: boolean;
-  onStart?: () => void;
-  pauseText?: string;
-}) {
-  const hooks = useRef({ onStart, pauseText });
-  useEffect(() => {
-    hooks.current = { onStart, pauseText };
-  }, [onStart, pauseText]);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const runnerRef = useRef<HTMLDivElement>(null);
-  const scoreRef = useRef<HTMLSpanElement>(null);
-  const [best, setBest] = useState(readBest);
-  const [overlay, setOverlay] = useState<{ title: string; text: string; label: string } | null>({
-    title: tx("Pilot chạy deadline"),
-    text: tx("Nhảy qua chồng sách và đồng hồ, nhặt ngôi sao vàng."),
-    label: tx("Bắt đầu"),
-  });
-  const engine = useRef<{ start: () => void; pause: () => void; jump: () => void; running: () => boolean } | null>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
-
-    let W = 0;
-    let H = 0;
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      const ratio = window.devicePixelRatio || 1;
-      W = rect.width;
-      H = rect.height;
-      canvas.width = W * ratio;
-      canvas.height = H * ratio;
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    };
-    resize();
-    window.addEventListener("resize", resize);
-
-    let running = false;
-    let raf = 0;
-    let last = 0;
-    let p = { x: 64, y: 0, vy: 0, w: 34, h: 40, onGround: true, leg: 0 };
-    let obstacles: Obstacle[] = [];
-    let stars: Star[] = [];
-    let speed = 300;
-    let score = 0;
-    let spawn = 1.1;
-    let starTimer = 2;
-    let t = 0;
-    let alive = true;
-
-    const reset = () => {
-      p = { x: 64, y: 0, vy: 0, w: 34, h: 40, onGround: true, leg: 0 };
-      obstacles = [];
-      stars = [];
-      speed = 300;
-      score = 0;
-      spawn = 1.1;
-      starTimer = 2;
-      t = 0;
-      alive = true;
-      if (scoreRef.current) scoreRef.current.textContent = "0";
-    };
-    const ground = () => H - 38;
-
-    const box = (x: number, y: number, w: number, h: number, r: number, fill: string) => {
-      ctx.beginPath();
-      ctx.roundRect(x, y, w, h, r);
-      ctx.fillStyle = fill;
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = "#33094a";
-      ctx.stroke();
-    };
-    // Pilot là SVG thật (mặc bộ đồ đã lưu) đặt đè lên canvas; thân sách 104 đơn vị khớp hộp va chạm p.w
-    const drawPilot = (g: number) => {
-      const runner = runnerRef.current;
-      if (!runner) return;
-      const k = PILOT_RUN_SIZE / 200;
-      const bounce = p.onGround ? -Math.abs(Math.sin(p.leg)) * 3 : 0;
-      const tilt = p.onGround ? Math.sin(p.leg) * 4 : -8;
-      runner.style.visibility = alive ? "visible" : "hidden";
-      runner.style.transform = `translate(${p.x - 48 * k}px, ${g - p.h + p.y - 48 * k + bounce}px) rotate(${tilt}deg)`;
-    };
-    const drawObstacle = (o: Obstacle, g: number) => {
-      const y = g - o.h;
-      if (o.kind === "books") {
-        const colors = ["#5b7fe3", "#f6c343", "#e0457b", "#10b981"];
-        const n = Math.round(o.h / 13);
-        for (let i = 0; i < n; i++) box(o.x + (i % 2 ? 3 : 0), g - (i + 1) * (o.h / n), o.w - 3, o.h / n, 3, colors[i % 4]);
-      } else if (o.kind === "clock") {
-        ctx.beginPath();
-        ctx.arc(o.x + 15, y + 16, 14, 0, Math.PI * 2);
-        ctx.fillStyle = "#fff";
-        ctx.fill();
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = "#33094a";
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(o.x + 15, y + 16);
-        ctx.lineTo(o.x + 15, y + 8);
-        ctx.moveTo(o.x + 15, y + 16);
-        ctx.lineTo(o.x + 21, y + 18);
-        ctx.stroke();
-        ctx.fillStyle = "#e0457b";
-        ctx.beginPath();
-        ctx.arc(o.x + 5, y + 3, 5, 0, Math.PI * 2);
-        ctx.arc(o.x + 25, y + 3, 5, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        box(o.x, y, o.w, o.h, 4, "#fff");
-        ctx.fillStyle = "#d93a3a";
-        ctx.font = "800 22px 'Be Vietnam Pro', sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("F", o.x + o.w / 2, y + 26);
-      }
-    };
-    const drawStar = (x: number, y: number) => {
-      ctx.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const angle = -Math.PI / 2 + (i * Math.PI) / 5;
-        const radius = i % 2 ? 4 : 9;
-        ctx.lineTo(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius);
-      }
-      ctx.closePath();
-      ctx.fillStyle = "#f6c343";
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "#33094a";
-      ctx.stroke();
-    };
-    const draw = () => {
-      const g = ground();
-      ctx.clearRect(0, 0, W, H);
-      ctx.strokeStyle = "#33094a";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(0, g + 1);
-      ctx.lineTo(W, g + 1);
-      ctx.stroke();
-      ctx.strokeStyle = "#d5ddf8";
-      ctx.setLineDash([8, 14]);
-      ctx.lineDashOffset = (t * speed) % 22;
-      ctx.beginPath();
-      ctx.moveTo(0, g + 14);
-      ctx.lineTo(W, g + 14);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      for (const star of stars) drawStar(star.x, g - star.y);
-      for (const obstacle of obstacles) drawObstacle(obstacle, g);
-      drawPilot(g);
-    };
-
-    const gameOver = () => {
-      running = false;
-      alive = false;
-      cancelAnimationFrame(raf);
-      const final = Math.floor(score);
-      const previous = readBest();
-      if (final > previous) {
-        saveBest(final);
-        setBest(final);
-      }
-      setOverlay({
-        title: tx("Ối, vấp rồi!"),
-        text: tx("Bạn được {0} điểm{1}", [final, final > previous ? tx(" · kỷ lục mới!") : ""]),
-        label: tx("Chơi lại"),
-      });
-    };
-
-    const update = (dt: number) => {
-      const g = ground();
-      t += dt;
-      speed += dt * 6;
-      score += (dt * speed) / 30;
-      p.vy += 1800 * dt;
-      p.y += p.vy * dt;
-      if (p.y >= 0) {
-        p.y = 0;
-        p.vy = 0;
-        p.onGround = true;
-      }
-      p.leg += (dt * speed) / 22;
-      spawn -= dt;
-      if (spawn <= 0) {
-        const kind = (["books", "clock", "grade"] as const)[Math.floor(Math.random() * 3)];
-        const size =
-          kind === "books"
-            ? { w: 30, h: 26 + Math.floor(Math.random() * 2) * 14 }
-            : kind === "clock"
-              ? { w: 30, h: 30 }
-              : { w: 28, h: 36 };
-        obstacles.push({ kind, x: W + 20, ...size });
-        spawn = 0.9 + Math.random() * 0.9 - Math.min(0.4, t / 120);
-      }
-      starTimer -= dt;
-      if (starTimer <= 0) {
-        stars.push({ x: W + 20, y: 70 + Math.random() * 50 });
-        starTimer = 2.5 + Math.random() * 2;
-      }
-      for (const obstacle of obstacles) obstacle.x -= speed * dt;
-      for (const star of stars) star.x -= speed * dt;
-      obstacles = obstacles.filter((obstacle) => obstacle.x > -50);
-      stars = stars.filter((star) => star.x > -30 && !star.got);
-      const px = p.x + 6;
-      const py = g - p.h + p.y + 4;
-      const pw = p.w - 12;
-      const ph = p.h - 6;
-      for (const obstacle of obstacles) {
-        if (px < obstacle.x + obstacle.w - 4 && px + pw > obstacle.x + 4 && py + ph > g - obstacle.h + 4) {
-          gameOver();
-          return;
-        }
-      }
-      for (const star of stars) {
-        if (Math.abs(px + pw / 2 - star.x) < 22 && Math.abs(py + ph / 2 - (g - star.y)) < 28) {
-          star.got = true;
-          score += 25;
-        }
-      }
-      if (scoreRef.current) scoreRef.current.textContent = String(Math.floor(score));
-    };
-
-    const loop = (now: number) => {
-      const dt = Math.min(0.033, (now - last) / 1000);
-      last = now;
-      update(dt);
-      draw();
-      if (running) raf = requestAnimationFrame(loop);
-    };
-
-    engine.current = {
-      start: () => {
-        if (!alive) reset();
-        running = true;
-        hooks.current.onStart?.();
-        setOverlay(null);
-        last = performance.now();
-        cancelAnimationFrame(raf);
-        raf = requestAnimationFrame(loop);
-      },
-      pause: () => {
-        if (!running) return;
-        running = false;
-        cancelAnimationFrame(raf);
-        setOverlay({ title: tx("Tạm dừng"), text: hooks.current.pauseText, label: tx("Chơi tiếp") });
-      },
-      jump: () => {
-        if (running && p.onGround) {
-          p.vy = -620;
-          p.onGround = false;
-        }
-      },
-      running: () => running,
-    };
-
-    const onKey = (event: KeyboardEvent) => {
-      if (event.code !== "Space" && event.code !== "ArrowUp") return;
-      event.preventDefault();
-      if (engine.current?.running()) engine.current.jump();
-      else engine.current?.start();
-    };
-    document.addEventListener("keydown", onKey);
-    reset();
-    draw();
-
-    return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("resize", resize);
-      document.removeEventListener("keydown", onKey);
-      engine.current = null;
-    };
-  }, []);
-
-  // Tải xong khi đang chơi: tạm dừng, không tự đóng game
-  useEffect(() => {
-    if (paused) engine.current?.pause();
-  }, [paused]);
-
-  return (
-    <div className="absolute inset-0">
-      <canvas
-        ref={canvasRef}
-        className="block h-full w-full cursor-pointer touch-manipulation"
-        onPointerDown={() => engine.current?.jump()}
-        aria-label={tx("Game Pilot chạy deadline: bấm hoặc nhấn phím cách để nhảy")}
-      />
-      <div ref={runnerRef} className="pointer-events-none absolute left-0 top-0 origin-[50%_85%] will-change-transform" aria-hidden="true">
-        <PilotMascot size={PILOT_RUN_SIZE} pose="run" />
-      </div>
-      <div className="absolute right-3.5 top-3 flex gap-2">
-        <span className="rounded-full border-2 border-[var(--sp-purple-deep)] bg-white px-3 py-0.5 text-[13px] font-extrabold shadow-[2px_2px_0_var(--sp-purple-deep)]">
-          <span ref={scoreRef}>0</span>
-        </span>
-        <span className="rounded-full border-2 border-[var(--sp-purple-deep)] bg-white px-3 py-0.5 text-[13px] font-extrabold shadow-[2px_2px_0_var(--sp-purple-deep)]">
-          {tx("Kỷ lục {0}", [best])}
-        </span>
-      </div>
-      {overlay && (
-        <div className="sp-game-overlay absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[rgba(251,248,241,0.85)] px-4 text-center">
-          <p className="font-display text-[30px] text-[var(--sp-purple)]">{overlay.title}</p>
-          <p className="text-sm text-[var(--sp-text-2)]">{overlay.text}</p>
-          <p className="text-sm text-[var(--sp-text-2)]">
-            <span className="rounded-lg border-2 border-b-4 border-[var(--sp-purple-deep)] bg-white px-2 text-xs font-extrabold">Space</span>{" "}
-
-            {tx("hoặc chạm / bấm vào khung để nhảy")}
-          </p>
-          <button type="button" onClick={() => engine.current?.start()} className="sp-btn sp-btn-primary mt-1.5 h-[46px] w-[200px] text-sm">
-            <IconPlay size={16} />
-            {overlay.label}
-          </button>
-        </div>
-      )}
-    </div>
   );
 }

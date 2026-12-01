@@ -82,6 +82,9 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 - Hosting: thêm địa chỉ web vào `FRONTEND_ORIGINS` (CORS).
 
 ## Luồng kiểm tra L1–L8 (27/11/2026, theo `phan-tich-luong-kiem-tra.md`)
+
+> **Từ 02/12/2026: môn tự tạo được KIỂM TRA LẠI 1 LẦN (không bắt buộc, `RETAKE_ONCE = True`): quiz gốc dưới 80% → trang kết quả có nút "Kiểm tra lại (còn 1 lần)" gọi `ensure-retake` (soạn bài, review plan `in_progress` mở ngay, không bắt ôn/chọn ngày) → làm 1 lần (`start_quiz` chặn lượt 2); vẫn thấp thì `completed` + cần chú ý, chỉ xem kết quả/đánh giá. Gói ôn có sẵn (`exam_plans.source = "study_pack"`, `_is_pack_plan`; chưa có cột thì coi là môn tự tạo) chỉ kiểm tra 1 lần. `review_context.retake_once = {available, taken, quiz_id, pack}`. Test `test_flow_l4.py` mục J.**
+> **Từ 01/12/2026: KHÔNG bắt buộc kiểm tra lại / bài tổng hợp 20 câu.** Cờ `RETAKE_REQUIRED = False` (`backend/score_rules.py`) và `RETAKE_REQUIRED = false` (`frontend/src/lib/score-rules.ts`, hàm `retakeRequired()`; test bật luồng cũ bằng `globalThis.__spRetakeRequired`). Khi tắt: nộp quiz gốc không tạo review plan/bài kiểm tra lại (không gọi AI nội dung bổ trợ), `ensure-retake` trả `retake: None`, `_final_lock_for_plan` luôn None (không khoá kế hoạch), bài kiểm tra lại cũ còn dở mà nộp trượt thì review plan `completed` + `needs_attention` (không tạo bài tổng hợp), `GET /api/quizzes` ẩn bài kiểm tra lại/bài tổng hợp cũ chưa nộp, Sao "học xong môn" không chờ buổi ôn. Frontend: `buildLessonStatuses` bỏ `review` → nút chính sau khi nộp là "Xem lại", trạng thái "Đã làm · Yếu/Cần củng cố", sơ đồ các bước ôn "Không cần" (lượt cũ vẫn hiện); trang kết quả bỏ chọn ngày ôn / lộ trình kiểm tra lại, hiện khối "Bạn đã hoàn thành bài kiểm tra". Test: `test_flow_l4.py` mục I, `lesson-status.test.ts` mục cuối, `test_stars.py`. Các mục dưới mô tả luồng cũ (bật lại bằng cờ).
 - Ngưỡng điểm chỉ lấy từ `backend/score_rules.py` và `frontend/src/lib/score-rules.ts`: < 50 Yếu, 50–79 Cần củng cố, ≥ 80 Đạt (đúng 80 là đạt), thêm "Cần chú ý" khi bài tổng hợp trượt. Không viết số 50/80 trực tiếp trong trang.
 - Trạng thái bài học dùng chung: `frontend/src/lib/lesson-status.ts` (`buildLessonStatuses`, `buildTodayTasks`, `lessonLinksFor`, `deriveLock`, `lessonCalendarResult`). Tổng quan, Kế hoạch, Đánh giá năng lực, Kiểm tra kiến thức đều đọc từ đây: cùng "Buổi N", điểm lần đầu / lần gần nhất, nhãn, nút "việc tiếp theo" và mục "Hôm nay".
 - Mỗi buổi 1 bài kiểm tra gốc; thiếu thì `POST /api/study-sessions/{id}/ensure-quiz` tạo bù. Tạo kế hoạch chỉ tạo bài kiểm tra buổi đầu tiên (29/11/2026); trang học (`mode=learn`, ngày đang mở) gọi `ensure-quiz` ngầm, lần lượt từng buổi của ngày, để bài sẵn khi người học bấm làm bài (khoá `_session_quiz_lock` chống tạo trùng).
@@ -96,6 +99,8 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 - Kiểm thử: `python test_flow_l4.py`, `python test_score_rules.py`, `node src/lib/lesson-status.test.ts`, `node src/lib/study-calendar.test.ts`.
 
 ## Linh vật Pilot (27/11/2026)
+
+> **Từ 01/12/2026 linh vật là STARLY (khỉ 3D), xem mục "Linh vật Starly thay Pilot" cuối file.**
 - Mọi chỗ có Pilot vẽ bằng một hình dùng chung `frontend/src/components/pilot-figure.tsx` (viewBox 220x220, tư thế `pose`: idle/wave/fly/read/gift/jump/cheer/run/surprised/sleep/sign/point, mặt `face`). Chuyển động ở `globals.css` (`.spf[data-pose]`). `PilotMascot` (loading-play.tsx) và `HomePilot` chỉ bọc hình này.
 - Tủ đồ `pilot-wear.tsx`: đồ cũ giữ nguyên, đồ Noel có `noel: true`; thêm ngăn `gloves`, `shoes`. Bộ đồ đã lưu thiếu ngăn thì `normalizeOutfit` lấy đồ gốc.
 
@@ -148,3 +153,96 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 - Backend `backend/feedback.py` (`/api/feedback/nps` GET trạng thái, POST gửi; `/api/feedback/nps/dismiss`), bảng `nps_feedback` + view `admin_nps`, `admin_nps_responses` trong `backend/supabase_feedback.sql`. Test: `test_feedback.py`.
 - Đủ điều kiện (`eligible`): có ít nhất 1 `study_sessions.status = completed` (tức đã nộp quiz gốc của buổi) và trang chủ không khoá chờ mã (`billing.locked_from`). `due` = đủ điều kiện, chưa gửi, `dismiss_count < 3`, đã qua `next_ask_at`. Để sau / ✕ / Esc: +1 lần, hẹn 3 ngày. Mỗi tài khoản gửi 1 lần (gửi trùng giữ câu đầu). Bảng chưa tạo thì GET trả tất cả false.
 - Frontend: `components/nps-survey.tsx` (gắn trong `SignedInShell`, tự mở khi về `/` và `due`; bấm nền mờ không đóng; thông báo "Mở lại" sau khi tắt), trạng thái chung ở `lib/nps.ts`; menu tài khoản có mục "Góp ý cho StudyPilot" + chấm hồng khi `eligible` chưa gửi, đổi thành "Đã gửi đánh giá ✓". Link giới thiệu = `window.location.origin` hoặc `NEXT_PUBLIC_SITE_URL`.
+
+## Mã dùng thử theo Google Form (1/12/2026)
+- `backend/send_trial_codes.py form.csv [--thu] [--ngay 14] [--gui-lai]` hoặc `--email x@gmail.com --ten "..."`: mỗi Gmail một mã 6 ký tự, lưu băm trong `trial_codes` kèm `email`, `name`, `sent_at` (cột thêm cuối `supabase_billing.sql`), gửi thư `billing_mail.send_trial_code`. Gửi lỗi thì xoá mã để chạy lại; đã có mã còn hạn / đã dùng thử thì bỏ qua. Hạn nhập không quá `TRIAL_OFFER_END`.
+- `/api/billing/redeem`: mã thử có `email` mà khác Gmail tài khoản đang đăng nhập → 403. Mã tạo bằng `create_trial_codes.py` (không email) ai nhập trước thì dùng.
+- Mã gói đã mua (`activation_codes`) không hết hạn nhập (`CODE_VALID_MONTHS=None`); gói dùng 6 tháng từ lúc nhập.
+- Test: `test_send_trial_codes.py`.
+
+## Chi phí AI theo môn (1/12/2026)
+- `ai_usage.exam_plan_id`: `ai_usage._resolve_exam_plan` gắn môn ở luồng ghi (id trong đường dẫn exam-plans / study-sessions / quizzes / study-materials / review-plans, hoặc `material_id`); endpoint không có id trong đường dẫn gọi `set_usage_exam_plan` (quiz/flashcard generate). Chưa có cột thì vẫn ghi phần còn lại.
+- SQL `backend/supabase_usage_by_subject.sql`: thêm cột, gắn môn cho dữ liệu cũ, view `admin_usage_by_subject`, `admin_usage_by_subject_feature` (chỉ xem trong Supabase). Test: `test_usage_subject.py`.
+
+## Gói ôn sẵn – bản giao diện (1/12/2026)
+- Nhóm StudyPilot soạn gói ôn theo môn, bán theo thời hạn 1/2/3 tuần (LSĐ: 29k/39k/49k, 18/32/45 buổi). Người mua không bị trừ lượt môn, AI không tạo lại.
+- Hiện CHỈ có giao diện: `frontend/src/lib/study-packs.ts` (danh mục mẫu + "gói đã mua" lưu localStorage `sp-study-packs-demo`), `components/study-pack-ui.tsx`, trang `/study-packs` và `/study-packs/[id]`. Thanh toán và gia hạn là giả lập, không thu tiền.
+- Bật khi chạy máy (`npm run dev`); bản build trên hosting ẩn mục này, trừ khi đặt `NEXT_PUBLIC_STUDY_PACKS=1`. KHÔNG đặt biến này trên hosting khi chưa có backend.
+- Quy ước đã chọn: thời hạn tính từ lúc thanh toán; nhắc trước 2 ngày; hết hạn thì xem lại được phần đã học nhưng không học buổi mới; gia hạn 15k/7 ngày.
+- Còn làm: bảng `study_packs` (biến thể có phiên bản), đơn SePay cho gói, sao chép bài khi mua, trang admin soạn gói, lưu đánh giá (yêu cầu học ≥30% gói), nối "Gói của tôi" vào Kế hoạch ôn thi.
+
+## Cộng đồng – bản giao diện (1/12/2026)
+- Trang `/community` (`frontend/src/app/community/page.tsx`, `lib/community.ts`), nhóm "Kết nối" ở thanh bên. Bật khi chạy máy; hosting ẩn trừ khi `NEXT_PUBLIC_COMMUNITY=1` (chưa có backend thì KHÔNG đặt).
+- ĐÃ NỐI THẬT (chỉ đọc, không gọi AI): ô "Chia sẻ bài ôn" lấy flashcard (gom theo kế hoạch qua topics, và bộ thẻ tự tải), bộ câu hỏi (`/api/quizzes`, bỏ bài chưa mở khoá; xem trước câu hỏi qua `/api/quizzes/{id}/questions`, không có đáp án) và mindmap (mỗi kế hoạch một mục, không tạo mindmap mới). Khi đăng, bài giữ "bản chụp" nội dung (tối đa 30 thẻ, 10 câu).
+- CÒN DEMO (localStorage `sp-community-demo`): bảng tin, bài mẫu của người khác, tim, bình luận, chia sẻ lại, lưu, theo dõi, ẩn, báo cáo; "Lưu vào của tôi"/"Làm thử" chỉ hiện thông báo; tab Đánh giá và Tiến độ dùng dữ liệu mẫu.
+- Còn làm: bảng community_posts / post_likes / post_comments / post_reports + API, chép bản sao khi "Lưu vào của tôi", trang duyệt báo cáo, đánh giá chỉ khi đã mua gói thật.
+
+## Trang cá nhân (1/12/2026)
+- `/profile/me` (của mình) và `/profile/<id>` (người khác, hiện là người mẫu trong `PEOPLE` của `lib/community.ts`); `/profile` chuyển về `/profile/me`. Mở từ dòng đầu menu tài khoản, hoặc bấm tên/ảnh ở Cộng đồng. Ẩn cùng cờ với Cộng đồng.
+- THẬT: tên, Gmail (chỉ chủ trang thấy), ảnh đại diện (khung `AvatarCropper`, lưu như trang Cài đặt), ảnh bìa (thu nhỏ ≤1600px JPG, bucket `avatars`, file `<userId>/banner-*.jpg`, `user_metadata.sp_banner`), giới thiệu `sp_bio` (≤160) và trường/ngành `sp_school` (≤80), ngày tham gia. Trang Cài đặt nay chỉ dọn file `avatar-*` cũ, không xoá ảnh bìa.
+- DEMO: bài viết, đã lưu, bạn bè (= theo dõi lẫn nhau), đang theo dõi, trang người khác — lấy từ kho localStorage của Cộng đồng. Mục Đã lưu chỉ chủ trang thấy.
+- Khối dùng chung Cộng đồng/Trang cá nhân: `components/community-ui.tsx` (Avatar, PersonName, PostBody, SnapshotCard).
+
+## Sao Pilot (1/12/2026)
+- `backend/stars.py`: `GET /api/stars`, `POST /api/stars/claim {claim_key}`. Tiến độ nhiệm vụ TÍNH từ dữ liệu học thật (study_sessions completed, quiz_attempts submitted, flashcard_reviews, study_days, exam_plans, nps_feedback; giờ VN). Sao chỉ cộng khi bấm Nhận → ghi sổ `star_ledger` (chạy `supabase_stars.sql`, khoá `unique(user_id, claim_key)` nên mỗi nhiệm vụ nhận một lần). Số sao = tổng sổ; Chợ Pilot sau này ghi dòng âm.
+- Nhiệm vụ ngày (khoá có ngày, vd `session:2026-12-01`, làm mới 0:00 giờ VN): giữ chuỗi (học 30 giây) +3, hoàn thành 1 buổi +10, nộp 1 bài +5, đạt ≥80% một bài +5, ôn 10 flashcard +5, làm hết 5 việc +10.
+- Mốc chuỗi (khoá `streak:<ngày bắt đầu chuỗi>:<n>`): 3 ngày +10, 7 +25, 14 +50, 30 +100, sau đó mỗi 30 ngày +100. Một lần: kế hoạch đầu tiên +20, gửi khảo sát NPS +20.
+- Chuỗi: ngày học bài ≥30 giây (bảng `study_days`, `supabase_study_days.sql`; `record_study_seconds` gọi trong POST /api/study-sessions/{id}/activity) hoặc có buổi hoàn thành / nộp bài. API trả `calendar` cho lịch chuỗi.
+- Frontend: `lib/stars.ts` (claimStar, takeNewlyReady nhớ nhiệm vụ đã báo trong localStorage `sp-stars-notified`), `components/stars-wallet.tsx`: nút ⭐ có chấm hồng = số nhiệm vụ chờ Nhận; thông báo nhỏ góc dưới phải khi vừa hoàn thành nhiệm vụ và khi nhận sao; tải lại khi đổi trang, khi quay lại tab và mỗi 60 giây. Bảng dạng sách: trang trái nhiệm vụ (Hôm nay / Mốc chuỗi / Một lần / Sắp có, đếm ngược làm mới) + Lịch sử; trang phải lịch chuỗi. Mở sách thì khoá cuộn trang phía sau.
+- Chưa chạy `supabase_stars.sql`: vẫn xem tiến độ, bấm Nhận báo lỗi 503.
+- Test: `test_stars.py`.
+
+## Gói ôn sẵn: chỉ còn gói 2 tuần (1/12/2026)
+- Lịch sử Đảng chỉ bán gói 2 tuần 39.000đ (32 buổi, 300 câu). Một gói thì ẩn mũi tên/chọn thời gian; đánh giá mẫu chỉ giữ của gói 2 tuần.
+
+## Cộng đồng là trang đầu, "Ôn tập cá nhân" cần gói (1/12/2026)
+- Chỉ áp dụng khi bật Cộng đồng (`COMMUNITY_FIRST` = `COMMUNITY_ENABLED` trong `lib/access.ts`). Tắt Cộng đồng (mặc định trên hosting) thì giữ như cũ: bảng gói bắt buộc ngay sau đăng nhập.
+- Đăng nhập xong vào `/community` (`homeAfterLogin`, dùng trong auth-screen và app-shell); logo cũng về `/community`. Bấm Đăng xuất (`beginSignOut`) thì về `/login` không kèm `next`, xoá trạng thái khoá và số sao của tài khoản cũ, nên tài khoản khác đăng nhập vẫn vào Cộng đồng trước. Hết phiên (không bấm đăng xuất) thì vẫn nhớ `next`.
+- Thanh bên: Cộng đồng, rồi Gói ôn sẵn (vào tự do, chưa có gói vẫn mua được); các mục còn lại gom vào nhóm thu gọn "Ôn tập cá nhân" (`PersonalSection`, nhớ đóng/mở ở localStorage `sp-personal-open`).
+- Chưa kích hoạt gói (`wallet.locked`, PlanWallet báo qua `setPersonalLocked`): bấm "Ôn tập cá nhân" → `openPlans()` mở bảng gói, có ✕; vào thẳng trang ôn tập cũng hiện bảng gói, đóng thì về `/community`. Cộng đồng, Trang cá nhân, Cài đặt vào tự do. Thanh trên có nút "Kích hoạt gói".
+- Chưa kích hoạt: menu tài khoản khoá (xám, ổ khoá) "Nhà của Pilot" và "Đánh giá StudyPilot"; thẻ Nhà của Pilot ở thanh bên xám, bấm vào thì ổ khoá lắc (`.sp-lock-shake`).
+
+## Học xong môn → chia sẻ +30 sao (1/12/2026)
+- Backend `stars.py::_subjects_done`: một kế hoạch "xong môn" khi mọi study_sessions của nó (qua topics) đều completed và không còn review_plans pending/in_progress/final_required của quiz thuộc kế hoạch. Trong 7 ngày sau ngày học xong, Sao Pilot có nhiệm vụ một lần `subject_done:<plan_id>` +30 (kèm `subject`: tên môn, số buổi, số ngày, điểm TB, điểm bài cuối, số ngày còn lại). Test trong `test_stars.py` (mục 9).
+- Frontend `components/subject-done-popup.tsx` (gắn trong app-shell, chỉ khi bật Cộng đồng): tự hiện một lần cho môn vừa xong; bên trái chúc mừng + số liệu, bên phải ô status điền sẵn, 3 gợi ý nội dung, thẻ thành tích, tuỳ chọn hiện điểm. Đăng = `claimStar` (sổ sao thật) + `addPost` (bảng tin demo). ✕ → hỏi "Bạn có thể mất 30 sao…", "Vẫn tắt" thì nhớ ở localStorage `sp-subject-done-dismissed`, không tự hiện lại; mở lại từ Sao Pilot (nút "Chia sẻ", `openSubjectShare`).
+
+## Đổi thương hiệu: StudyPilot → Starly (1/12/2026)
+- Logo góc trên bên trái: `public/brand/starly-logo.png` (khỉ + chữ STARLY + khẩu hiệu), component `BrandLogo` trong `components/brand-mark.tsx`; `BrandMark` giờ là biểu tượng tròn `public/brand/starly-icon.png` (điện thoại). Cả hai giữ `data-sp-logo` cho màn chào bay vào logo.
+- Favicon/biểu tượng: `src/app/favicon.ico` (16/32/48), `icon.png` (192), `apple-icon.png` (180, nền kem). Tên tab "Starly | Đồng hành học tập cùng AI".
+- Mọi chữ "StudyPilot" người dùng thấy (frontend, email, tên người gửi, prompt AI, Apps Script) đã đổi thành "Starly". Linh vật vẫn tên Pilot (robot) cho tới khi thay khỉ 3D.
+- Apps Script đang chạy phải dán lại `backend/apps_script_mailer.gs` và triển khai lại thì tên người gửi mới đổi.
+
+## Nhà của Starly + Starly ló đầu (1/12/2026)
+- Thẻ "Nhà của Starly" cuối thanh bên (`HouseArt`/`HouseCard` trong `app-shell.tsx`) dùng `components/starly-house.tsx`: `StarlyHouseArt` (SVG nhà theo kiểu Starly, tô khối 3D, id gradient tiền tố `sh`) và `StarlyPeek` (rê chuột/chạm thẻ: khỉ 3D ló từ góc dưới phải, cảnh cách nhau 6,5 giây: vẫy tay → chuối rơi trúng đầu choáng → ăn chuối → nháy mắt → ngáp → thả tim; rời chuột 5–8 giây thì thụp xuống). CSS `.sp-starly-*` trong `globals.css`.
+- Tài nguyên tĩnh `frontend/public/mascot/`: `starly.glb` (~5,4 MB: file khỉ của nhóm + 16 động tác thêm: biểu cảm, PeekWave/Bonk/Eat/Yawn, nút "Mouth open" để há miệng; đã bỏ TEXCOORD và nén NORMAL int8 bằng `KHR_mesh_quantization`), `model-viewer.min.js` (+ LICENSE, BSD-3), `peek/*.png` (ảnh tĩnh cùng khung với khỉ 3D: idle, wave, dizzy, eatopen, eatshut, wink, yawn, love). Khỉ 3D tải ngầm 2,5 giây sau khi thẻ hiện (`PRELOAD_AFTER_MS`); khi chưa tải xong / lỗi WebGL các cảnh diễn bằng ảnh tĩnh (`STILLS`, ăn chuối đổi ảnh há/ngậm miệng), lỗi ghi `console.warn`.
+- Đổi chữ "Nhà của Pilot" → "Nhà của Starly" (thẻ, menu, cài đặt, tiêu đề hộp nhà). Bên trong hộp nhà vẫn là Pilot 2D + tủ đồ (chưa thay linh vật toàn web).
+
+## Linh vật Starly thay Pilot ở mọi chỗ (1/12/2026)
+- Mọi linh vật đi qua `PilotFigure` (`components/pilot-figure.tsx`; dùng bởi `PilotMascot` trong `loading-play.tsx` và `home-pilot.tsx`), nay vẽ Starly bằng ảnh dựng sẵn `public/mascot/starly/*.png` (17 ảnh: idle, wave, read, gift, jump, cheer, surprised, sleep, point, happy, wink, dizzy, worried, shy, pout, run1/run2) trong viewBox cũ 0 0 220 220, nên các trang không đổi bố cục. Tư thế → ảnh `POSE_SHOT`, biểu cảm → ảnh `FACE_SHOT` (trừ chạy/đọc/ngủ/cầm biển giữ dáng). Chuyển động cả người vẫn từ `.spf[data-pose] .spf-whole`; chạy đổi 2 khung `.spf-frame-*`. Tên/hàm vẫn giữ chữ Pilot (PilotMascot, usePilotOutfit…) để khỏi đổi hàng loạt.
+- Ảnh dựng từ `starly.glb` bằng Chrome headless (camera 0deg 80deg 5.4m, đích 0 1.15 0), cắt (60,0,420,340) → 300×283. Muốn thêm dáng: dựng thêm ảnh rồi thêm vào `StarlyShot`, `HEAD` (mốc đỉnh đầu để đội mũ).
+- Tủ đồ: Starly chỉ đội được mũ (đặt theo `HEAD`), tab khác ẩn (`STARLY_SLOTS` trong `pilot-house.tsx`); đồ mặc định không đội mũ. Kính/khăn/găng/giày/đồ cầm tay chờ phụ kiện 3D của nhóm.
+- Ảnh tĩnh `public/brand/pilot-wave*.png`, `pilot-noel.png` (thư, khảo sát, gói, màn chào đăng nhập) đã thay bằng Starly (giữ tên file và kích thước; `pilot-wave-hand.png` để trống vì Starly vẫy cả người).
+- Chữ "Pilot" (tên linh vật) trong giao diện, bản dịch EN và chuỗi backend đổi thành "Starly" (vd. Sao Starly).
+
+## Khung chào Tổng quan: Starly đứng + chuối rơi (1/12/2026)
+- Bỏ Starly bay/né chuột/đậu các ô (`HomePilot`, `data-pilot-perch` đã xoá; `home-pilot.tsx` chỉ còn `usePilotRest`). Lời chào đầu trang Tổng quan thành thẻ `.sp-hello`: chữ bên trái, `components/starly-stage.tsx` bên phải (khỉ 3D `model-viewer`, tự diễn nhẹ AMBIENT xen chớp mắt, bong bóng lời nói lấy từ `starlyLines`, bấm Starly hoặc nút "Chào Starly 👋" thì phản ứng).
+- Chuối 3D (`components/banana-3d.tsx`, SVG có khối sáng/tối, bóng, cuống trụ) rơi xuống chỗ trống bên trái Starly mỗi 9–15 giây khi tab đang mở và Starly rảnh: rơi, nảy, lăn nhẹ, nằm ~5 giây rồi mờ (CSS `.sp-banana-*`); lần đầu Starly giật mình "Ơ, chuối kìa!"; bấm chuối thì Starly ăn (clip Eat). Màn hình < 1024px không có chuối.
+- Cài đặt "Starly chuyển động ở Tổng quan" tắt thì Starly hiện ảnh ngủ, không diễn, không rơi chuối. Góc đọc của Starly hiện ảnh Starly đọc sách.
+- Chuyển động mượt (1/12/2026): không dùng sự kiện `finished` (clip dừng ở khung cuối rồi bật về tư thế gốc gây giật). Mỗi động tác `play({repetitions: Infinity})` và hẹn giờ chuyển sang động tác sau ở `duration - 0,5 s`, `animation-crossfade-duration` 500 ms để hoà hai động tác (`starly-stage.tsx` hàm `play`, `starly-house.tsx` hàm `clip`). Bong bóng lời nói đặt tuyệt đối phía trên Starly để câu dài/ngắn không đẩy Starly lên xuống.
+
+## Màn tải Starly chibi + game "Starly chạy rừng chuối" (1/12/2026)
+- `components/starly-runner.tsx`: `StarlyChaseLoader` (Starly chibi 100×106, clip "Chase", đuổi chuối mập lăn; thanh sọc vàng đầy theo vị trí Starly; tiến độ ước lượng tới 95%, cập nhật bằng rAF + transform) dùng trong `LoadingMascot` và chặng đầu `SmartLoading` (`loading-play.tsx`), nên mọi trang đang dùng hai màn chờ này đều có. `JungleRunnerGame` thay `RunnerGame` cũ trong `LoadingPlay`: rừng nhiệt đới nhiều lớp cuộn (núi, cọ, bụi, đất cỏ), chướng ngại khúc gỗ/tảng đá/bụi gai/dừa lăn, ăn chuối mập (+1), kỷ lục mét lưu `sp-runner-best`; Starly là khỉ 3D clip "Sprint" (vấp thì "Bonk"); khi chưa chơi cảnh vẫn trôi chậm.
+- SVG khối 3D ở `components/jungle-assets.ts` (vẽ lên canvas bằng `drawImage` từ data URI). Chưa có khỉ 3D thì hiện 2 ảnh `run1/run2` đổi nhau (`.sp-run-still`).
+- `starly.glb` có thêm clip "Sprint" (chân đung đưa, tay đánh) và "Chase" (chibi: đầu ×1,22, tay duỗi kéo dài, mặt hối hả); hai bàn chân tách thành node "Foot L/R" (`split_feet` trong gen_clips, phần chồng lùi 3 mm tránh nhấp nháy).
+- Mọi thanh loading dùng `StarlyChaseBar({percent})` (starly-runner.tsx): Starly chibi đuổi chuối, thanh đầy theo vị trí Starly. Đang dùng ở `StarlyChaseLoader` (màn tải trang, tiến độ ước lượng) và thanh tiến độ trên cùng của `LoadingPlay` (tạo kế hoạch / AI soạn bài / mở tài liệu, tiến độ theo bước thật). Các thanh khác trong web là thanh số liệu (tiến độ kế hoạch, số ngày đã chọn, câu đã làm…), không phải thanh tải, nên giữ nguyên.
+- Tải xong vẫn phải chạy HẾT thanh (2/12/2026): `StarlyChaseLoader` nhớ vị trí ô màn tải (`data-loader-box`) và % đang hiện; khi bị gỡ (trang có dữ liệu), `StarlyLoaderFinisher` (gắn trong AppShell, portal vào body) dựng lớp phủ đúng chỗ đó cho Starly chạy nốt tới 100% (~1 s), báo "Bắt được chuối rồi! 🍌", mờ 0,45 s rồi lộ trang. `cover="page"` phủ cả vùng `main` (màn tải cả trang), `"self"` chỉ phủ ô màn tải (LoadingMascot `bare`). SmartLoading gọi `skipLoaderFinish()` khi chuyển sang khung game. StrictMode: chờ một nhịp (setTimeout 0) mới đẩy việc chạy nốt, gắn lại thì huỷ.
+- Tài liệu học tập: `LoadingPlay appearAfterMs={FAST_LOAD_MS}` (700 ms) — tải nhanh thì vào thẳng, không nháy màn chờ (2/12/2026).
+
+
+## Gói ôn có sẵn: backend thật, gói Lịch sử Đảng 4 buổi (2/12/2026)
+- Nội dung gói: `backend/pack_data/lich-su-dang.json` (4 buổi = Ch.1 1930–1945, Ch.2 phần I 1945–1954, Ch.2 phần II 1954–1975, Ch.3 1975–nay; mỗi buổi 5 mục `content_sections` có sẵn `practice_pool` 3 câu/mục + 15 câu kiểm tra A–D). Soạn từ 3 file PPTX của Nguyên + Giáo trình 2021. Sửa nội dung: sửa JSON (giữ `evidence` là cụm có NGUYÊN VĂN trong `content` của mục), chạy `test_study_packs.py`. Người đã kích hoạt giữ bản cũ (đã sao chép).
+- `backend/study_packs.py`: `POST /api/study-packs/{pack_id}/activate {variant}` sao chép gói thành môn của người dùng (subjects, exam_plans `source="study_pack"`, study_materials `processed` + `storage_path="study-packs/…"` (không có file), 4 material_chunks, 4 topics, 4 study_sessions ngày 0/3/7/10 lúc 19:00 VN, 4 quizzes "Bài kiểm tra · Buổi N" × 15 câu). Không gọi AI, ghi sẵn `plan_credits` nên không trừ lượt. Lỗi giữa chừng thì dọn sạch. Kích hoạt lại khi môn còn → trả môn cũ; môn đã xoá → tạo lại nhưng giữ hạn cũ. `GET /api/study-packs/mine` (kèm `sessions`, `done`).
+- Thanh toán thật CHƯA có: chỉ kích hoạt khi `billing.simulate_allowed()` (chạy trên máy); hosting trả 402. Vì vậy vẫn CHƯA đặt `NEXT_PUBLIC_STUDY_PACKS=1` trên hosting cho tới khi nối đơn SePay.
+- Hết hạn (`study_pack_purchases.expires_at`): `start_study_session` chặn buổi chưa bắt đầu (403), buổi đã học vẫn xem lại. Có gói còn hạn → `/api/billing/me` không khoá trang chủ. Tải file gốc của tài liệu gói → 404 thân thiện.
+- Cần chạy `backend/supabase_study_packs.sql` (cột `exam_plans.source` + bảng `study_pack_purchases`).
+- Frontend `lib/study-packs.ts`: `activatePack` (nút "Giả lập đã thanh toán" trong CheckoutDialog), `syncOwnedPacks` (trang Gói ôn sẵn + chi tiết), `packLearnHref` → `/study-plans/{exam_plan_id}` cho nút "Vào học".

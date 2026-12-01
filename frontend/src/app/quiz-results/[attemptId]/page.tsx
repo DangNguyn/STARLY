@@ -1,9 +1,9 @@
 "use client";
 
 import { currentLocale, tx } from "@/lib/i18n";
-import { isPass, scoreLevel } from "@/lib/score-rules";
+import { isPass, RETAKE_REQUIRED, scoreLevel } from "@/lib/score-rules";
 import { useEffect, useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { PilotMascot, SmartLoading } from "@/components/loading-play";
 import LessonPeek, { type LessonPeekRequest } from "@/components/lesson-peek";
 import Link from "next/link";
@@ -118,6 +118,8 @@ interface ReviewContext {
     final_quiz_id?: string | null;
     needs_attention?: boolean;
   } | null;
+  /* Môn tự tạo: quiz gốc dưới 80% được kiểm tra lại 1 lần (không bắt buộc); gói ôn có sẵn thì không */
+  retake_once?: { available: boolean; taken: boolean; quiz_id: string | null; pack: boolean } | null;
 }
 
 interface QuizResult {
@@ -260,6 +262,8 @@ export default function QuizResultPage() {
   /* Lượt làm dưới 80% mà chưa có bài kiểm tra lại → tạo bù một lần */
   useEffect(() => {
     const context = result?.review_context;
+    // Bài kiểm tra chỉ làm 1 lần (01/12/2026): không tạo bài kiểm tra lại
+    if (!RETAKE_REQUIRED) return;
     if (!result || !context || context.retake || context.attempt_kind === "final" || retakeState.state !== "idle") return;
     const score = result.total_questions
       ? (result.correct_count / result.total_questions) * 100
@@ -326,7 +330,7 @@ export default function QuizResultPage() {
     return (
       <SmartLoading
         text={tx("Đang chấm và tổng hợp kết quả…")}
-        sub={tx("Pilot đang chấm từng câu và tìm phần bạn còn yếu.")}
+        sub={tx("Starly đang chấm từng câu và tìm phần bạn còn yếu.")}
         stages={[tx("Nhận bài làm"), tx("Chấm từng câu"), tx("AI nhận xét"), tx("Tổng hợp")]}
         continueLabel={tx("Xem kết quả")}
         done={!(loading && !result)}
@@ -350,6 +354,7 @@ export default function QuizResultPage() {
   const context = result.review_context || null;
   const levelKey = ({ pass: "none", mid: "relaxed", weak: "intensive" } as const)[scoreLevel(percent)];
   const isFinal = context?.attempt_kind === "final";
+  const retakeOnce = !RETAKE_REQUIRED ? context?.retake_once || null : null;
   const level = LEVELS[levelKey];
   const wrong = result.results.filter((item) => !item.is_correct);
   const assessment = aiAssessment || result.ai_assessment;
@@ -386,7 +391,8 @@ export default function QuizResultPage() {
         </ol>
       </div>
   );
-  const retake = context?.retake || null;
+  // Không bắt buộc kiểm tra lại: bỏ qua buổi ôn cũ còn dở (không chọn ngày, không khoá)
+  const retake = RETAKE_REQUIRED ? context?.retake || null : null;
   const reviewDatePassed = Boolean(reviewDate && context?.today && reviewDate < context.today);
   /* Chưa đạt 80% thì bắt buộc có ngày ôn sắp tới (quyết định 20/11/2026) */
   /* Bài ôn đã trượt → kế hoạch khoá, phải ôn lại + làm bài tổng hợp 20 câu (không chọn ngày) */
@@ -565,7 +571,7 @@ export default function QuizResultPage() {
           </p>
           <p className="mt-1 text-sm text-[var(--sp-text-2)]">
 
-            {tx("Bắt buộc chọn một ngày để ôn lại phần còn yếu. Ngày này sẽ hiện trên lịch học và StudyPilot nhắc bạn vào hôm đó.")}
+            {tx("Bắt buộc chọn một ngày để ôn lại phần còn yếu. Ngày này sẽ hiện trên lịch học và Starly nhắc bạn vào hôm đó.")}
           </p>
           <button
             type="button"
@@ -823,7 +829,7 @@ export default function QuizResultPage() {
       )}
 
       {/* Lộ trình ôn lại */}
-      {!isFinal && !finalRequired && levelKey !== "none" && context && (
+      {RETAKE_REQUIRED && !isFinal && !finalRequired && levelKey !== "none" && context && (
         <RoadmapSection
           levelKey={levelKey}
           context={context}
@@ -839,11 +845,22 @@ export default function QuizResultPage() {
         />
       )}
 
-      {!isFinal && levelKey === "none" && (
+      {!isFinal && (levelKey === "none" || !RETAKE_REQUIRED) && (
         <section className="flex flex-col items-center rounded-[24px] bg-[var(--sp-purple)] px-6 py-7 text-center text-white">
           <Sparkle size={24} className="sp-twinkle text-[var(--sp-yellow)]" />
-          <p className="mt-2 text-lg font-bold">{tx("Không cần ôn lại bài này")}</p>
-          <p className="mt-1 text-sm text-white/75">{tx("Giữ phong độ và tiếp tục với bài học tiếp theo trong kế hoạch.")}</p>
+          <p className="mt-2 text-lg font-bold">{levelKey === "none" ? tx("Không cần ôn lại bài này") : tx("Bạn đã hoàn thành bài kiểm tra")}</p>
+          <p className="mt-1 text-sm text-white/75">
+            {levelKey === "none"
+              ? tx("Giữ phong độ và tiếp tục với bài học tiếp theo trong kế hoạch.")
+              : retakeOnce?.available
+                ? tx("Bạn được kiểm tra lại 1 lần. Xem kỹ các câu sai ở trên rồi làm lại, hoặc học tiếp bài sau.")
+                : context?.attempt_kind === "retake" || retakeOnce?.taken
+                  ? tx("Bạn đã dùng lượt kiểm tra lại. Xem kết quả và đánh giá ở trên rồi học tiếp bài sau nhé.")
+                  : retakeOnce?.pack
+                    ? tx("Gói ôn có sẵn chỉ kiểm tra 1 lần. Xem lại các câu sai ở trên, rồi học tiếp bài sau.")
+                    : tx("Bài kiểm tra chỉ làm 1 lần. Xem lại các câu sai ở trên, rồi học tiếp bài sau.")}
+          </p>
+          {levelKey !== "none" && retakeOnce?.available && <RetakeOnceButton attemptId={attemptId} quizId={retakeOnce.quiz_id} />}
           <Link href={nextLessonHref} className="sp-btn mt-4 border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-5 py-2.5 text-sm text-[var(--sp-purple-deep)]">
 
             {tx("Học bài tiếp theo")}
@@ -1307,3 +1324,42 @@ function ReviewDayPicker({
     </div>
   );
 }
+
+/* Kiểm tra lại 1 lần (môn tự tạo): bấm thì soạn bài (AI, vài giây) rồi vào làm ngay */
+function RetakeOnceButton({ attemptId, quizId }: { attemptId: string; quizId: string | null }) {
+  const router = useRouter();
+  const [state, setState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  if (quizId) {
+    return (
+      <Link href={`/quizzes/${quizId}`} className="sp-btn mt-4 border-2 border-[var(--sp-purple-deep)] bg-white px-5 py-2.5 text-sm text-[var(--sp-purple-deep)]">
+        <IconRepeat size={16} />
+        {tx("Làm bài kiểm tra lại (1 lần)")}
+      </Link>
+    );
+  }
+  return (
+    <div className="mt-4 flex flex-col items-center gap-2">
+      <button
+        type="button"
+        disabled={state.busy}
+        onClick={async () => {
+          setState({ busy: true, error: null });
+          try {
+            const response = await fetch(`${API_URL}/api/quiz-attempts/${attemptId}/ensure-retake`, { method: "POST" });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data?.retake_quiz_id) throw new Error(data?.detail || data?.message || tx("Chưa tạo được bài kiểm tra lại."));
+            router.push(`/quizzes/${data.retake_quiz_id}`);
+          } catch (error) {
+            setState({ busy: false, error: error instanceof Error ? error.message : tx("Chưa tạo được bài kiểm tra lại.") });
+          }
+        }}
+        className="sp-btn border-2 border-[var(--sp-purple-deep)] bg-white px-5 py-2.5 text-sm text-[var(--sp-purple-deep)] disabled:opacity-70"
+      >
+        <IconRepeat size={16} />
+        {state.busy ? tx("Starly đang soạn bài kiểm tra lại…") : tx("Kiểm tra lại (còn 1 lần)")}
+      </button>
+      {state.error && <p className="text-[12.5px] text-white/85">{state.error}</p>}
+    </div>
+  );
+}
+

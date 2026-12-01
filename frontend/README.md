@@ -40,3 +40,6 @@ frontend: npm run dev
 backend: cd D:\StudyPilot\backend
 .\.venv\Scripts\Activate.ps1
 uvicorn main:app --reload --port 8000
+
+Lệnh gửi mail
+python send_trial_codes.py form.csv

@@ -13,6 +13,16 @@ Frontend có bản tương ứng ở frontend/src/lib/score-rules.ts.
 WEAK_BELOW = 50
 PASS_SCORE = 80
 
+# Bài kiểm tra cuối buổi chỉ làm 1 lần (chủ dự án chốt 01/12/2026): không còn bắt buộc
+# ôn câu sai → kiểm tra lại → bài tổng hợp 20 câu, không khoá kế hoạch theo điểm.
+# Bật lại (True) để dùng luồng cũ; dữ liệu cũ (review plan, bài kiểm tra lại) vẫn xem được.
+RETAKE_REQUIRED = False
+
+# Môn tự tạo (cá nhân): quiz gốc dưới 80% được KIỂM TRA LẠI 1 LẦN (không bắt buộc, không bài tổng hợp);
+# kiểm tra lại vẫn thấp thì chỉ xem kết quả + đánh giá. Gói ôn có sẵn (study pack): chỉ kiểm tra 1 lần.
+# (chủ dự án chốt 02/12/2026)
+RETAKE_ONCE = True
+
 
 def _score(value) -> float:
     try:

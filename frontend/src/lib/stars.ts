@@ -1,0 +1,151 @@
+/*
+ * Sao Starly (backend/stars.py): sao được tính lại từ dữ liệu học thật mỗi lần tải,
+ * người dùng không tự cộng được. Dùng chung giữa nút ⭐ ở thanh trên và bảng Sao Starly.
+ */
+import { useSyncExternalStore } from "react";
+import { API_URL } from "@/lib/api";
+
+export type StarTask = {
+  key: string;
+  /* Khoá gửi lên khi bấm Nhận (nhiệm vụ ngày có ngày trong khoá) */
+  claim_key: string;
+  group: "daily" | "streak" | "once";
+  title: string;
+  desc: string;
+  reward: number;
+  /* todo: chưa xong · ready: xong, chờ bấm Nhận · claimed: đã nhận */
+  state: "todo" | "ready" | "claimed";
+  progress: { value: number; goal: number };
+  /* Mốc chuỗi kế tiếp (số ngày) */
+  next?: number;
+  /* Nhiệm vụ "Chia sẻ thành tích học xong môn" */
+  subject?: SubjectDone;
+};
+
+export type SubjectDone = {
+  plan_id: string;
+  name: string;
+  sessions: number;
+  days: number;
+  avg_score: number | null;
+  last_score: number | null;
+  finished: string;
+  days_left: number;
+};
+
+/* Mở popup chia sẻ thành tích học xong môn (từ bảng Sao Starly) */
+export const OPEN_SUBJECT_SHARE_EVENT = "sp-open-subject-share";
+export function openSubjectShare(planId: string) {
+  window.dispatchEvent(new CustomEvent(OPEN_SUBJECT_SHARE_EVENT, { detail: planId }));
+}
+
+export type StarEvent = { date: string; kind: string; stars: number; label: string };
+
+export type StarSummary = {
+  /* false = máy chủ chưa chạy supabase_stars.sql, chưa nhận sao được */
+  ready_ledger?: boolean;
+  balance: number;
+  today: number;
+  /* Số nhiệm vụ đã xong chờ bấm Nhận */
+  ready: number;
+  streak: number;
+  best_streak: number;
+  study_days: number;
+  tasks: StarTask[];
+  history: StarEvent[];
+  /* Chuỗi: học từ streak_seconds giây trong ngày là giữ chuỗi */
+  streak_seconds?: number;
+  today_seconds?: number;
+  studied_today?: boolean;
+  calendar?: {
+    days: string[];
+    milestones: { date: string; stars: number; label: string }[];
+    next: { date: string; length: number; stars: number };
+  };
+};
+
+type Snapshot = { data: StarSummary | null; error: boolean };
+
+let snapshot: Snapshot = { data: null, error: false };
+const listeners = new Set<() => void>();
+let inflight: Promise<void> | null = null;
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+const serverSnapshot: Snapshot = { data: null, error: false };
+
+export function useStars(): Snapshot {
+  return useSyncExternalStore(subscribe, () => snapshot, () => serverSnapshot);
+}
+
+/* Tải lại số sao; lỗi (vd backend cũ chưa có API) thì ẩn nút, không làm phiền */
+export function refreshStars(): Promise<void> {
+  if (inflight) return inflight;
+  inflight = fetch(API(), { cache: "no-store" })
+    .then(async (response) => {
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result?.data) throw new Error("stars");
+      snapshot = { data: result.data as StarSummary, error: false };
+    })
+    .catch(() => {
+      snapshot = { ...snapshot, error: true };
+    })
+    .finally(() => {
+      inflight = null;
+      listeners.forEach((listener) => listener());
+    });
+  return inflight;
+}
+
+const API = () => `${API_URL}/api/stars`;
+
+/* Bấm Nhận: trả về số sao vừa nhận và cập nhật bảng ngay */
+export async function claimStar(claimKey: string): Promise<{ stars: number; title: string }> {
+  const response = await fetch(`${API()}/claim`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ claim_key: claimKey }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 409) void refreshStars();
+    throw new Error(result?.detail || "Không nhận được sao, thử lại nhé.");
+  }
+  snapshot = { data: result.data.summary as StarSummary, error: false };
+  listeners.forEach((listener) => listener());
+  return { stars: result.data.stars, title: result.data.title };
+}
+
+/* Nhiệm vụ vừa hoàn thành mà chưa báo (nhớ theo trình duyệt để không báo lại khi tải trang) */
+const NOTIFIED_KEY = "sp-stars-notified";
+
+export function takeNewlyReady(tasks: StarTask[]): StarTask[] {
+  // Học xong môn đã có popup riêng, không báo trùng
+  const ready = tasks.filter((t) => t.state === "ready" && t.key !== "subject_done");
+  if (!ready.length) return [];
+  let seen: string[] = [];
+  try {
+    seen = JSON.parse(window.localStorage.getItem(NOTIFIED_KEY) || "[]");
+  } catch {
+    seen = [];
+  }
+  const fresh = ready.filter((t) => !seen.includes(t.claim_key));
+  if (fresh.length) {
+    try {
+      // Giữ tối đa 200 khoá gần nhất
+      window.localStorage.setItem(NOTIFIED_KEY, JSON.stringify([...seen, ...fresh.map((t) => t.claim_key)].slice(-200)));
+    } catch {
+      // Không lưu được thì lần sau có thể báo lại, không sao
+    }
+  }
+  return fresh;
+}
+
+/* Đăng xuất: bỏ số sao của tài khoản cũ */
+export function resetStars() {
+  snapshot = { data: null, error: false };
+  listeners.forEach((listener) => listener());
+}

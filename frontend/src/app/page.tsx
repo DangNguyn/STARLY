@@ -1,10 +1,11 @@
 "use client";
 
 import { currentLocale, tx } from "@/lib/i18n";
-import { useCallback, useEffect, useMemo, useState, type ComponentType, type SVGProps } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type SVGProps } from "react";
 import Link from "next/link";
-import { HomePilot, usePilotRest, type PilotPerch } from "@/components/home-pilot";
-import { LoadingMascot } from "@/components/loading-play";
+import { usePilotRest } from "@/components/home-pilot";
+import { StarlyStage, type StarlyStageHandle } from "@/components/starly-stage";
+import { LoadingMascot, PilotMascot } from "@/components/loading-play";
 import { getMainTopicTitle } from "@/lib/content-titles";
 import { useCurrentUserName } from "@/lib/current-user";
 import {
@@ -191,7 +192,8 @@ export default function Home() {
   const [data, setData] = useState<Dashboard>(EMPTY);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [pilotRest, setPilotRest] = usePilotRest();
+  const [pilotRest] = usePilotRest();
+  const stageRef = useRef<StarlyStageHandle>(null);
 
   const apply = useCallback((result: { data: Dashboard; error: string }) => {
     setData(result.data);
@@ -270,7 +272,7 @@ export default function Home() {
   ].filter(Boolean) as string[];
 
   const percent = view.totalSessions ? Math.round((view.completedSessions / view.totalSessions) * 100) : 0;
-  const pilotLines: Record<PilotPerch, string[]> = {
+  const lineGroups = {
     sign: open.length
       ? [tx("Hôm nay còn {0} việc nè!", [open.length]), tx("Làm bài hôm nay trước rồi chơi nha~")]
       : allDone
@@ -284,36 +286,30 @@ export default function Home() {
       ? [tx("Làm “{0}” trước nha ↓", [open[0].name]), open[0].minutes ? tx("Chỉ {0} phút thôi, mình canh giờ cho!", [open[0].minutes]) : tx("Việc này trước nha ↓")]
       : [tx("Hôm nay xong hết rồi nè!")],
     read: view.upcoming
-      ? [tx("Mình đọc trước bài {0} cho bạn…", [view.upcoming.phrase]), tx("Suỵt, Pilot đang học bài…")]
-      : [tx("Suỵt, Pilot đang học bài…")],
+      ? [tx("Mình đọc trước bài {0} cho bạn…", [view.upcoming.phrase]), tx("Suỵt, Starly đang học bài…")]
+      : [tx("Suỵt, Starly đang học bài…")],
   };
+  // Câu nói của Starly ở khung chào: việc quá hạn trước, rồi việc hôm nay, kế hoạch, bài đang đọc
+  const starlyLines = [
+    ...(view.overdue ? [tx("Bài “{0}” quá hạn từ {1} rồi… ôn liền nha!", [view.overdue.name, dayMonth(view.overdue.dateKey)])] : []),
+    ...(allDone ? [tx("Xong hết rồi! Bạn giỏi quá 🎉")] : []),
+    ...lineGroups.today,
+    ...lineGroups.sign,
+    ...lineGroups.hero,
+    ...lineGroups.read,
+  ];
 
   return (
     <div className="relative mx-auto max-w-7xl space-y-6">
-      {/* Lời chào: chỗ đậu đầu tiên của Pilot nằm ngay sau tên */}
-      <section className="grid grid-cols-[minmax(0,1fr)_100px] items-center gap-x-3 lg:grid-cols-[auto_130px_minmax(0,1fr)_auto]">
-        <p className="sp-accent col-span-full text-[18px] text-[var(--sp-pink)]">{todayLabel}</p>
-        <h1 className="mt-1 text-[36px] leading-[1.08] sm:text-[52px]">
+      {/* Khung chào: lời chào bên trái, Starly 3D đứng bên phải (chuối thỉnh thoảng rơi xuống chỗ trống) */}
+      <section className="sp-hello relative grid grid-cols-1 items-end gap-4 overflow-hidden rounded-[28px] border-2 border-[var(--sp-purple-deep)] px-6 pb-5 pt-6 shadow-[6px_6px_0_var(--sp-purple-deep)] sm:px-8 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="min-w-0 self-center">
+        <p className="sp-accent text-[18px] text-[var(--sp-pink)]">{todayLabel}</p>
+        <h1 className="mt-1 text-[36px] leading-[1.08] sm:text-[48px]">
 
           {tx("Chào mừng trở lại,")} <span className="sp-squiggle">{userName}</span>
         </h1>
-        <div className="h-[120px]" data-pilot-perch="sign" />
-        <span className="hidden lg:block" />
-        <div className="col-span-full mt-3 flex flex-wrap gap-3 lg:col-span-1 lg:mt-0">
-          <button
-            type="button"
-            onClick={() => setPilotRest(!pilotRest)}
-            className="sp-btn sp-btn-secondary h-11 px-4 text-[14px] !text-[var(--sp-peri-dark)]"
-          >
-            {pilotRest ? tx("Gọi Pilot về") : tx("Cho Pilot nghỉ")}
-          </button>
-          <Link href="/study-plans#create-plan" className="sp-btn sp-btn-primary h-11 whitespace-nowrap px-5 text-[15px]">
-            <IconPlus size={17} />
-
-            {tx("Tạo kế hoạch mới")}
-          </Link>
-        </div>
-        <p className="col-span-full mt-2 text-[15px] text-[var(--sp-text-2)]">
+        <p className="mt-3 max-w-[520px] text-[15px] text-[var(--sp-text-2)]">
           {loading ? (
             tx("Đang tải lịch học của bạn...")
           ) : !view.plan ? (
@@ -322,7 +318,7 @@ export default function Home() {
             <>
 
               {tx("Hôm nay có")} <b className="text-[var(--sp-pink-dark)]">{todayParts.join(", ")}</b>
-              {openMinutes > 0 && tx(", khoảng {0}", [minutesText])}{tx(". Làm xong là Pilot cho bạn nghỉ!")}
+              {openMinutes > 0 && tx(", khoảng {0}", [minutesText])}{tx(". Làm xong là Starly cho bạn nghỉ!")}
             </>
           ) : allDone ? (
             <>
@@ -333,6 +329,20 @@ export default function Home() {
             tx("Hôm nay không có lịch học hay lịch ôn. Nghỉ ngơi hoặc xem lại bài cũ nhé.")
           )}
         </p>
+        <div className="mt-5 flex flex-wrap gap-3">
+          <Link href="/study-plans#create-plan" className="sp-btn sp-btn-primary h-11 whitespace-nowrap px-5 text-[15px]">
+            <IconPlus size={17} />
+
+            {tx("Tạo kế hoạch mới")}
+          </Link>
+          {!pilotRest && (
+            <button type="button" onClick={() => stageRef.current?.greet()} className="sp-btn sp-btn-secondary h-11 px-4 text-[14px]">
+              {tx("Chào Starly 👋")}
+            </button>
+          )}
+        </div>
+        </div>
+        <StarlyStage ref={stageRef} lines={starlyLines} rest={pilotRest} />
       </section>
 
       {error && (
@@ -361,13 +371,6 @@ export default function Home() {
         </div>
       </div>
 
-      <HomePilot
-        hidden={pilotRest}
-        sign={loading ? "…" : open.length ? tx("{0} việc", [open.length]) : allDone ? "Xong!" : tx("Nghỉ!")}
-        lines={pilotLines}
-        alert={view.overdue ? tx("Bài “{0}” quá hạn từ {1} rồi… ôn liền nha!", [view.overdue.name, dayMonth(view.overdue.dateKey)]) : null}
-        celebrate={allDone}
-      />
     </div>
   );
 }
@@ -677,7 +680,7 @@ function buildView(data: Dashboard, todayKey: string, planId?: string) {
         key: task.key,
         kind: "pick",
         chip: tx("Chưa chọn ngày ôn"),
-        note: tx("{0} · chọn ngày để Pilot xếp lịch ôn", [scoreNote(status)]),
+        note: tx("{0} · chọn ngày để Starly xếp lịch ôn", [scoreNote(status)]),
         minutes: 0,
         urgent: true,
       });
@@ -869,7 +872,7 @@ function PlanHero({
             })}
           </div>
         )}
-        <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-[150px_minmax(0,1fr)] lg:grid-cols-[150px_minmax(0,1fr)_110px] lg:gap-7">
+        <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-[150px_minmax(0,1fr)] lg:gap-7">
           {/* Vòng tiến độ */}
           <div className="relative h-[150px] w-[150px] justify-self-center">
             <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" aria-hidden="true">
@@ -929,8 +932,6 @@ function PlanHero({
             </Link>
           </div>
 
-          {/* Chỗ Pilot ngồi trong thẻ */}
-          <div className="hidden h-[120px] self-end lg:block" data-pilot-perch="hero" />
         </div>
         </>
       )}
@@ -970,8 +971,6 @@ function TodayCard({
 
   return (
     <section className="relative rounded-[26px] border-2 border-[var(--sp-purple-deep)] bg-white p-5 shadow-[6px_6px_0_var(--sp-lav-line)] sm:p-7">
-      {/* Chỗ Pilot ngồi trên mép thẻ, chỉ xuống việc đầu tiên */}
-      <div className="absolute -top-[96px] right-[160px] hidden h-[120px] w-[110px] lg:block" data-pilot-perch="today" />
 
       <div className="flex items-end justify-between gap-3">
         <div>
@@ -990,7 +989,7 @@ function TodayCard({
       </div>
 
       {loading ? (
-        <LoadingMascot bare className="mt-5" text={tx("Đang xếp lịch hôm nay…")} sub={tx("Pilot đang xem hôm nay bạn cần học gì.")} />
+        <LoadingMascot bare className="mt-5" text={tx("Đang xếp lịch hôm nay…")} sub={tx("Starly đang xem hôm nay bạn cần học gì.")} />
       ) : view.today.length === 0 ? (
         <div className="mt-5 flex flex-col items-center rounded-2xl border-2 border-dashed border-[var(--sp-line)] px-5 py-8 text-center">
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--sp-lav)] text-[var(--sp-peri-dark)]">
@@ -1300,7 +1299,7 @@ function QuickLinks() {
   );
 }
 
-/* ================= Góc đọc của Pilot ================= */
+/* ================= Góc đọc của Starly ================= */
 
 const PILOT_TIPS = [
   tx("Ôn lại trong vòng 24 giờ sau khi học giúp bạn nhớ lâu hơn nhiều so với học dồn trước ngày thi."),
@@ -1315,11 +1314,11 @@ function PilotNook() {
     <section className="relative hidden min-h-[300px] flex-1 rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-lav)] bg-[radial-gradient(#d5ddf8_1.2px,transparent_1.2px)] bg-[length:18px_18px] shadow-[6px_6px_0_var(--sp-yellow)] lg:block">
       <div className="absolute left-5 top-4">
         <p className="sp-accent text-[15px] text-[var(--sp-pink)]">{tx("Góc nhỏ")}</p>
-        <p className="font-bold text-[var(--sp-ink)]">{tx("Góc đọc của Pilot")}</p>
-        <p className="text-[12.5px] text-[var(--sp-muted)]">{tx("Chạm vào Pilot thử xem!")}</p>
+        <p className="font-bold text-[var(--sp-ink)]">{tx("Góc đọc của Starly")}</p>
+        <p className="text-[12.5px] text-[var(--sp-muted)]">{tx("Starly đang đọc bài cùng bạn")}</p>
       </div>
       <div className="absolute inset-x-5 top-[92px] rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-white px-3.5 py-3 shadow-[3px_3px_0_var(--sp-pink-line)]">
-        <p className="text-[13.5px] font-bold text-[var(--sp-ink)]">{tx("💡 Mẹo của Pilot")}</p>
+        <p className="text-[13.5px] font-bold text-[var(--sp-ink)]">{tx("💡 Mẹo của Starly")}</p>
         <p className="mt-1 text-[13px] leading-[1.45] text-[var(--sp-text-2)]">{PILOT_TIPS[tip]}</p>
         <button
           type="button"
@@ -1337,7 +1336,9 @@ function PilotNook() {
         <path d="M60 12 l6 -10 l6 10" fill="#fff" stroke="#33094a" strokeWidth="2" />
       </svg>
       <span className="absolute bottom-4 right-[42px] h-[26px] w-[130px] rounded-[50%] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink-line)]" />
-      <div className="absolute bottom-6 right-[52px] h-[120px] w-[110px]" data-pilot-perch="read" />
+      <div className="absolute bottom-5 right-[44px]">
+        <PilotMascot size={120} pose="read" />
+      </div>
     </section>
   );
 }

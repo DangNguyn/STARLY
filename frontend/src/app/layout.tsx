@@ -40,8 +40,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "StudyPilot | Đồng hành học tập cùng AI",
-  description: "Lập kế hoạch, học tập và đánh giá năng lực cùng StudyPilot.",
+  title: "Starly | Đồng hành học tập cùng AI",
+  description: "Lập kế hoạch, học tập và đánh giá năng lực cùng Starly.",
 };
 
 export default function RootLayout({

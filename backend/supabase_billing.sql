@@ -83,3 +83,10 @@ create table if not exists public.activation_codes (
 create index if not exists activation_codes_user_idx on public.activation_codes (user_id, created_at desc);
 alter table public.activation_codes enable row level security;
 grant select, insert, update, delete on public.activation_codes to service_role;
+
+-- Mã dùng thử gửi riêng từng người (1/12/2026, send_trial_codes.py): gắn với Gmail người đăng ký form.
+-- Mã có email thì chỉ tài khoản StudyPilot đăng nhập đúng Gmail đó mới nhập được.
+alter table public.trial_codes add column if not exists email text;
+alter table public.trial_codes add column if not exists name text;
+alter table public.trial_codes add column if not exists sent_at timestamptz;
+create index if not exists trial_codes_email_idx on public.trial_codes (lower(email));

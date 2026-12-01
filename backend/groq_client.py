@@ -22,7 +22,7 @@ def generate_text(prompt: str) -> str:
             messages=[
                 {
                     "role": "system",
-                    "content": "Bạn là trợ lý AI của StudyPilot, chuyên hỗ trợ sinh viên học tập."
+                    "content": "Bạn là trợ lý AI của Starly, chuyên hỗ trợ sinh viên học tập."
                 },
                 {
                     "role": "user",

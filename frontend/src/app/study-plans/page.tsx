@@ -1496,7 +1496,7 @@ export default function StudyPlansPage() {
           />
         </div>
       )}
-      {/* Đầu trang: Pilot hướng dẫn từng bước */}
+      {/* Đầu trang: Starly hướng dẫn từng bước */}
       <CreatePlanHero
         steps={workflowSteps.map((step) => ({ title: step.title, complete: step.complete }))}
         ready={allReady}

@@ -291,7 +291,7 @@ export default function ReviewPlanPage() {
       <main className="min-h-screen bg-[#EEF1FD] px-6 py-16">
         <SmartLoading
           text={tx("Đang chuẩn bị nội dung học bổ trợ…")}
-          sub={tx("Pilot đang gom lại phần bạn làm sai lần trước.")}
+          sub={tx("Starly đang gom lại phần bạn làm sai lần trước.")}
           stages={[tx("Tìm câu sai"), tx("Gom kiến thức"), tx("Soạn nội dung"), tx("Sẵn sàng")]}
           continueLabel={tx("Vào học bổ trợ")}
           done={!loading}

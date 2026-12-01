@@ -2,12 +2,15 @@
 Thư hoá đơn gửi ngay sau khi thanh toán gói thành công (billing.apply_billing_payment).
 
 Gửi kể cả khi người dùng đã tắt thông báo học tập. HTML dùng bảng + style nội dòng để hiện đúng trong Gmail.
-Ảnh Pilot lấy từ {APP_URL}/brand/pilot-wave.png nên web phải chạy ở địa chỉ công khai thì Gmail mới hiện ảnh.
+Ảnh Starly lấy từ MAIL_IMAGE_URL hoặc {APP_URL}/brand/pilot-wave.png. Gmail chỉ tải được ảnh ở địa chỉ công khai,
+nên khi APP_URL là localhost (chạy ở máy) thư bỏ ảnh đi thay vì hiện ô ảnh lỗi.
 """
 
 from __future__ import annotations
 
 import html
+import os
+import re
 from datetime import datetime, timedelta, timezone
 
 from email_notifications import _app_url, send_email
@@ -26,8 +29,35 @@ FONT = "'Be Vietnam Pro','Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 VIETNAM_TZ = timezone(timedelta(hours=7))
 
 
+_MASKED_EMAIL = re.compile(r"(•••@)([A-Za-z0-9.-]+)")
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "[::1]")
+
+
 def _e(value) -> str:
-    return html.escape(str(value))
+    text = html.escape(str(value))
+    # Gmail tự biến "gmail.com" trong email đã che thành link xanh: chèn ký tự rỗng để giữ chữ thường
+    return _MASKED_EMAIL.sub(lambda m: m.group(1) + "&#8203;" + m.group(2).replace(".", "&#8203;."), text)
+
+
+def _image_url() -> str | None:
+    """Ảnh Starly cho thư; None khi chỉ có địa chỉ máy cục bộ (Gmail không tải được, sẽ hiện ô ảnh lỗi)."""
+    custom = (os.getenv("MAIL_IMAGE_URL") or "").strip()
+    if custom:
+        return custom
+    base = _app_url()
+    if any(host in base for host in _LOCAL_HOSTS):
+        return None
+    return f"{base}/brand/pilot-wave.png"
+
+
+def _mascot_td(width: int) -> str:
+    url = _image_url()
+    if not url:
+        return ""
+    return (
+        f'<td width="{width + 12}" valign="bottom" align="right"><img src="{_e(url)}" width="{width}" alt="" '
+        f'style="display:block;width:{width}px;height:auto;border:0"></td>'
+    )
 
 
 def _vnd(amount) -> str:
@@ -82,7 +112,6 @@ def _layout(*, pill: str, title_html: str, lead_html: str, tiles: list[tuple[str
         for index, (head, body) in enumerate(steps)
     )
     rows_html = "".join(_row(key, value) for key, value in rows)
-    image = f"{_app_url()}/brand/pilot-wave.png"
     label, href = cta
     return f"""<!DOCTYPE html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -93,7 +122,7 @@ def _layout(*, pill: str, title_html: str, lead_html: str, tiles: list[tuple[str
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px">
 <tr><td style="padding:0 4px 14px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
 <td style="width:30px;height:30px;background:{PERI};border:2px solid {PURPLE_DEEP};border-radius:9px;text-align:center;color:#fff;font-weight:700;font-size:15px">S</td>
-<td style="padding-left:9px;font-size:18px;font-weight:700;color:{PURPLE_DEEP}">StudyPilot</td></tr></table></td></tr>
+<td style="padding-left:9px;font-size:18px;font-weight:700;color:{PURPLE_DEEP}">Starly</td></tr></table></td></tr>
 <tr><td style="background:#fff;border:2px solid {PURPLE_DEEP};border-radius:24px;overflow:hidden">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
 <tr><td style="background:{LAV};border-bottom:2px solid {PURPLE_DEEP};padding:26px 28px 0">
@@ -103,7 +132,7 @@ def _layout(*, pill: str, title_html: str, lead_html: str, tiles: list[tuple[str
 <div style="font-size:30px;line-height:1.15;font-weight:700;color:{PURPLE_DEEP};margin-top:14px">{title_html}</div>
 <div style="font-size:15px;line-height:1.6;color:#4d4366;margin-top:10px">{lead_html}</div>
 </td>
-<td width="150" valign="bottom" align="right"><img src="{_e(image)}" width="140" alt="Pilot" style="display:block;width:140px;height:auto;border:0"></td>
+{_mascot_td(140)}
 </tr></table></td></tr>
 <tr><td style="padding:22px 22px 6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>{tiles_html}</tr></table></td></tr>
 <tr><td align="center" style="padding:18px 28px 8px">
@@ -131,7 +160,7 @@ def _layout(*, pill: str, title_html: str, lead_html: str, tiles: list[tuple[str
 <tr><td style="padding:18px 8px 0;font-size:12px;line-height:1.7;color:{MUTED};text-align:center">
 Thư gửi tự động sau khi thanh toán, kể cả khi bạn đã tắt thông báo học tập.<br>
 Cần hỗ trợ? Trả lời thư này kèm mã đơn <b style="color:{INK}">{_e(code)}</b>.<br>
-<span style="color:#a39db3">StudyPilot · Học đúng cách hơn mỗi ngày</span>
+<span style="color:#a39db3">Starly · Học đúng cách hơn mỗi ngày</span>
 </td></tr>
 </table></td></tr></table></body></html>"""
 
@@ -151,7 +180,7 @@ def build_receipt(order: dict, change: dict) -> tuple[str, str, str]:
         body = _layout(
             pill="Đã thanh toán",
             title_html=f"Cảm ơn bạn!<br>{_e(product['name'])} đã sẵn sàng",
-            lead_html=f"StudyPilot đã cộng thêm <b>{added} lượt tạo môn</b> và gia hạn toàn bộ lượt còn lại thêm 6 tháng.",
+            lead_html=f"Starly đã cộng thêm <b>{added} lượt tạo môn</b> và gia hạn toàn bộ lượt còn lại thêm 6 tháng.",
             tiles=[
                 ("Lượt tạo môn", str(after["credits"]), f"+{added} lượt", f"trước: {before['credits']}"),
                 ("Dùng đến", _date(after["expires_at"]), "+6 tháng", f"trước: {_date(before['expires_at'])}"),
@@ -232,8 +261,7 @@ def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
     code = activation["code"]
     amount = int(order["amount"])
     email = order.get("email") or ""
-    image = f"{_app_url()}/brand/pilot-wave.png"
-    expires = _date(activation.get("expires_at"))
+    expires = _date(activation.get("expires_at")) if activation.get("expires_at") else "Không giới hạn"
     subject = f"Mã kích hoạt {product['name']} của bạn: {code}"
     rows_html = "".join(
         _row(key, value)
@@ -245,7 +273,7 @@ def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
         ]
     )
     steps = [
-        ("Mở StudyPilot và đăng nhập", "Đúng tài khoản Gmail đã mua gói."),
+        ("Mở Starly và đăng nhập", "Đúng tài khoản Gmail đã mua gói."),
         ("Nhập mã 6 ký tự", "Ô nhập mã hiện ngay khi vào trang chủ, hoặc trong cửa sổ gói."),
         ("Tạo môn đầu tiên", "Tải giáo trình lên, chọn ngày thi, AI soạn lộ trình cho bạn."),
     ]
@@ -264,7 +292,7 @@ def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px">
 <tr><td style="padding:0 4px 14px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
 <td style="width:30px;height:30px;background:{PERI};border:2px solid {PURPLE_DEEP};border-radius:9px;text-align:center;color:#fff;font-weight:700;font-size:15px">S</td>
-<td style="padding-left:9px;font-size:18px;font-weight:700;color:{PURPLE_DEEP}">StudyPilot</td></tr></table></td></tr>
+<td style="padding-left:9px;font-size:18px;font-weight:700;color:{PURPLE_DEEP}">Starly</td></tr></table></td></tr>
 <tr><td style="background:#fff;border:2px solid {PURPLE_DEEP};border-radius:24px;overflow:hidden">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
 <tr><td style="background:{LAV};border-bottom:2px solid {PURPLE_DEEP};padding:24px 28px 0">
@@ -274,7 +302,7 @@ def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
 <div style="font-size:28px;line-height:1.2;font-weight:700;color:{PURPLE_DEEP};margin-top:14px">Mã kích hoạt<br>{_e(product['name'])}</div>
 <div style="font-size:15px;line-height:1.6;color:#4d4366;margin-top:8px">Cảm ơn bạn đã mua gói. Nhập mã bên dưới lúc bạn muốn bắt đầu học.</div>
 </td>
-<td width="140" valign="bottom" align="right"><img src="{_e(image)}" width="128" alt="Pilot" style="display:block;width:128px;height:auto;border:0"></td>
+{_mascot_td(128)}
 </tr></table></td></tr>
 <tr><td align="center" style="padding:26px 28px 8px">
 <div style="font-size:13px;color:{MUTED}">Mã kích hoạt của bạn</div>
@@ -282,7 +310,7 @@ def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
 <div style="font-size:13px;color:#4d4366;margin-top:12px">Chỉ dùng được cho tài khoản <b>{_e(_mask(email))}</b>, mỗi mã một lần.</div>
 </td></tr>
 <tr><td align="center" style="padding:16px 28px 6px">
-<a href="{_e(_app_url())}" style="display:inline-block;background:{PINK};color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 32px;border-radius:14px;border:2px solid {PURPLE_DEEP}">Mở StudyPilot để nhập mã &rarr;</a>
+<a href="{_e(_app_url())}" style="display:inline-block;background:{PINK};color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 32px;border-radius:14px;border:2px solid {PURPLE_DEEP}">Mở Starly để nhập mã &rarr;</a>
 </td></tr>
 <tr><td style="padding:18px 28px 6px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};border-radius:16px">
@@ -306,12 +334,12 @@ def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
 <tr><td style="padding:18px 8px 0;font-size:12px;line-height:1.7;color:{MUTED};text-align:center">
 Thư gửi tự động sau khi thanh toán, kể cả khi bạn đã tắt thông báo học tập.<br>
 Cần hỗ trợ? Trả lời thư này kèm mã đơn <b style="color:{INK}">{_e(order['code'])}</b>.<br>
-<span style="color:#a39db3">StudyPilot · Học đúng cách hơn mỗi ngày</span>
+<span style="color:#a39db3">Starly · Học đúng cách hơn mỗi ngày</span>
 </td></tr>
 </table></td></tr></table></body></html>"""
     text = (
         f"Cảm ơn bạn đã mua {product['name']}.\n"
-        f"Mã kích hoạt: {code} (chỉ dùng cho tài khoản {_mask(email)}, hạn nhập {expires}).\n"
+        f"Mã kích hoạt: {code} (chỉ dùng cho tài khoản {_mask(email)}, hạn nhập: {expires}).\n"
         f"Mở {_app_url()} , đăng nhập và nhập mã để nhận {product['credits']} lượt tạo môn (dùng 6 tháng từ lúc kích hoạt).\n"
         f"Mã đơn: {order['code']}. Đã thanh toán: {_vnd(amount)}.\n"
     )
@@ -323,4 +351,98 @@ def send_code(order: dict, activation: dict) -> None:
     if not email:
         raise RuntimeError("Đơn không có email người mua")
     subject, body, text = build_code_email(order, activation)
+    send_email(email, subject, body, text)
+
+
+# ============================================================
+# Thư gửi mã dùng thử cho người đăng ký qua form (send_trial_codes.py)
+# ============================================================
+
+def build_trial_email(name: str, email: str, code: str, expires_at: str | None) -> tuple[str, str, str]:
+    from billing import TRIAL_DAYS, TRIAL_LIMITS
+
+    deadline = _date(expires_at) if expires_at else "Không giới hạn"
+    greeting = f"Chào {name}," if name else "Chào bạn,"
+    subject = f"Mã dùng thử Starly {TRIAL_DAYS} ngày của bạn: {code}"
+    rows_html = "".join(
+        _row(key, value)
+        for key, value in [
+            ("Thời gian dùng thử", f"{TRIAL_DAYS} ngày, tính từ lúc nhập mã"),
+            ("Số môn", "1 môn"),
+            ("Tài liệu", f"1 file, tối đa {TRIAL_LIMITS['file_mb']} MB và {TRIAL_LIMITS['pages']} trang"),
+            ("Buổi học", f"Tối đa {TRIAL_LIMITS['sessions']} buổi"),
+            ("Tài khoản", _mask(email)),
+            ("Hạn nhập mã", deadline),
+        ]
+    )
+    steps = [
+        ("Mở Starly và đăng nhập", f"Bằng đúng Gmail {_mask(email)} bạn đã điền khi đăng ký."),
+        ("Nhập mã 6 ký tự", "Ô nhập mã hiện ngay khi vào trang chủ."),
+        ("Tạo môn đầu tiên", "Tải giáo trình lên, chọn ngày thi, AI soạn lộ trình cho bạn."),
+    ]
+    steps_html = "".join(
+        f'<tr><td width="40" valign="top" style="padding:8px 0"><div style="width:30px;height:30px;line-height:30px;border-radius:50%;'
+        f'background:{PERI};color:#fff;text-align:center;font-weight:700;font-size:14px">{index + 1}</div></td>'
+        f'<td style="padding:8px 0;font-size:14px;line-height:1.5;color:#4d4366"><b style="color:{INK}">{_e(head)}</b><br>{_e(body)}</td></tr>'
+        for index, (head, body) in enumerate(steps)
+    )
+    body = f"""<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&amp;display=swap" rel="stylesheet"></head>
+<body style="margin:0;background:{PAPER}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};font-family:{FONT};color:{INK}">
+<tr><td align="center" style="padding:26px 12px 36px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px">
+<tr><td style="padding:0 4px 14px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td style="width:30px;height:30px;background:{PERI};border:2px solid {PURPLE_DEEP};border-radius:9px;text-align:center;color:#fff;font-weight:700;font-size:15px">S</td>
+<td style="padding-left:9px;font-size:18px;font-weight:700;color:{PURPLE_DEEP}">Starly</td></tr></table></td></tr>
+<tr><td style="background:#fff;border:2px solid {PURPLE_DEEP};border-radius:24px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td style="background:{LAV};border-bottom:2px solid {PURPLE_DEEP};padding:24px 28px 0">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td valign="top" style="padding-bottom:22px">
+<span style="display:inline-block;background:{GREEN_BG};border:1.5px solid {GREEN};color:{GREEN};font-size:12.5px;font-weight:700;border-radius:999px;padding:5px 12px">&#127873;&nbsp; Quà đăng ký</span>
+<div style="font-size:28px;line-height:1.2;font-weight:700;color:{PURPLE_DEEP};margin-top:14px">Dùng thử miễn phí<br>{TRIAL_DAYS} ngày</div>
+<div style="font-size:15px;line-height:1.6;color:#4d4366;margin-top:8px">{_e(greeting)} cảm ơn bạn đã đăng ký. Đây là mã dùng thử dành riêng cho bạn.</div>
+</td>
+{_mascot_td(128)}
+</tr></table></td></tr>
+<tr><td align="center" style="padding:26px 28px 8px">
+<div style="font-size:13px;color:{MUTED}">Mã dùng thử của bạn</div>
+<div style="margin-top:10px;display:inline-block;border:2px dashed {PINK};border-radius:18px;background:#fdedf3;padding:14px 28px;font-size:40px;line-height:1;font-weight:700;letter-spacing:12px;color:#a3204f;font-family:'Courier New',Courier,monospace">{_e(code)}</div>
+<div style="font-size:13px;color:#4d4366;margin-top:12px">Chỉ dùng được cho tài khoản <b>{_e(_mask(email))}</b>. Nhập trước <b>{_e(deadline)}</b>.</div>
+</td></tr>
+<tr><td align="center" style="padding:16px 28px 6px">
+<a href="{_e(_app_url())}" style="display:inline-block;background:{PINK};color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 32px;border-radius:14px;border:2px solid {PURPLE_DEEP}">Mở Starly để nhập mã &rarr;</a>
+</td></tr>
+<tr><td style="padding:18px 28px 6px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};border-radius:16px">
+<tr><td style="padding:16px 18px 4px;font-size:13px;font-weight:700;color:{PURPLE_DEEP};text-transform:uppercase;letter-spacing:.6px">Bản dùng thử gồm</td></tr>
+<tr><td style="padding:4px 18px 14px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{rows_html}</table></td></tr>
+</table></td></tr>
+<tr><td style="padding:16px 28px 20px">
+<div style="font-size:13px;font-weight:700;color:{PERI};text-transform:uppercase;letter-spacing:.6px;margin-bottom:2px">Cách kích hoạt</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{steps_html}</table>
+</td></tr>
+<tr><td style="padding:0 28px 24px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff5d6;border:1.5px solid #f3dc9b;border-radius:14px"><tr>
+<td style="padding:12px 16px;font-size:13px;line-height:1.55;color:#7a5200"><b>Lưu ý:</b> đăng nhập Starly bằng đúng Gmail đã nhận thư này thì mới nhập được mã. Bản dùng thử có AI soạn bài, câu hỏi, làm lại phần sai và nhắc học; chưa có flashcard và mindmap.</td></tr></table>
+</td></tr>
+</table></td></tr>
+<tr><td style="padding:18px 8px 0;font-size:12px;line-height:1.7;color:{MUTED};text-align:center">
+Bạn nhận thư này vì đã đăng ký dùng thử Starly.<br>
+<span style="color:#a39db3">Starly · Học đúng cách hơn mỗi ngày</span>
+</td></tr>
+</table></td></tr></table></body></html>"""
+    text = (
+        f"{greeting}\n"
+        f"Mã dùng thử Starly {TRIAL_DAYS} ngày của bạn: {code}\n"
+        f"Chỉ dùng cho tài khoản {_mask(email)}, nhập trước {deadline}.\n"
+        f"Mở {_app_url()} , đăng nhập bằng đúng Gmail này và nhập mã ở trang chủ.\n"
+    )
+    return subject, body, text
+
+
+def send_trial_code(name: str, email: str, code: str, expires_at: str | None) -> None:
+    subject, body, text = build_trial_email(name, email, code, expires_at)
     send_email(email, subject, body, text)

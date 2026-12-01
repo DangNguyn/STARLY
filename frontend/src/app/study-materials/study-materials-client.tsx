@@ -39,6 +39,8 @@ import ChapterMindmap, { type ChapterProgress } from "@/components/chapter-mindm
 import { LoadingPlay } from "@/components/loading-play";
 
 /* Các bước hiện ở màn chờ tải tài liệu (tiến độ ước lượng theo thời gian) */
+/* Tài liệu học tập tải nhanh (dưới 0,7 giây) thì vào thẳng, không hiện màn chờ (chủ dự án 02/12/2026) */
+const FAST_LOAD_MS = 700;
 const MATERIAL_STAGES = [tx("Tải tài liệu"), tx("Đọc nội dung"), tx("Chia bài học"), tx("Soạn tóm tắt")];
 import {
   SessionModeBanner,
@@ -451,6 +453,7 @@ function StudyMaterialsPageContent() {
               done={!isLoading && readerReady}
               onPlayingChange={setHoldLoading}
               onContinue={() => setHoldLoading(false)}
+              appearAfterMs={FAST_LOAD_MS}
             />
           </div>
         )}
@@ -481,6 +484,7 @@ function StudyMaterialsPageContent() {
         done={!isLoading}
         onPlayingChange={setHoldLoading}
         onContinue={() => setHoldLoading(false)}
+        appearAfterMs={FAST_LOAD_MS}
       />
     );
   }
@@ -1072,6 +1076,7 @@ function MaterialReader({
           done={!isLoading}
           onPlayingChange={setHoldLoading}
           onContinue={() => setHoldLoading(false)}
+          appearAfterMs={FAST_LOAD_MS}
         />
       </div>
     );

@@ -109,7 +109,7 @@ function findDockTarget(): DOMRect | null {
 }
 
 type Stage = "logo" | "greet" | "dock" | "done";
-/* Pilot vẫy tay: ảnh 311×320 (thân + tay tách riêng để tay cử động) */
+/* Starly vẫy tay: ảnh 311×320 (thân + tay tách riêng để tay cử động) */
 const PILOT_W = 200;
 const PILOT_H = Math.round((PILOT_W * 320) / 311);
 
@@ -204,7 +204,7 @@ function SplashOverlay() {
   if (stage === "done") return null;
 
   const docking = stage === "dock";
-  // Khi xong: Pilot thu nhỏ bay về chỗ logo ở thanh menu rồi mờ đi (logo Pilot thật hiện ra)
+  // Khi xong: Starly thu nhỏ bay về chỗ logo ở thanh menu rồi mờ đi (logo Starly thật hiện ra)
   const pilotStyle: CSSProperties =
     docking && dock
       ? { left: dock.left, top: dock.top, width: dock.width, height: dock.height, transform: "none", opacity: 0 }
@@ -238,7 +238,7 @@ function SplashOverlay() {
         ))}
       </div>
 
-      {/* Pilot vẫy tay chào (thay logo S cũ) */}
+      {/* Starly vẫy tay chào (thay logo S cũ) */}
       <span
         className="fixed z-10"
         style={{

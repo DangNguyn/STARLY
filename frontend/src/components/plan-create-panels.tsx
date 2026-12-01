@@ -200,7 +200,7 @@ export function chapterShares(chapters: OutlineChapter[], mode: PlanMode, focus:
   };
 }
 
-/* ---------- Đầu trang: Pilot hướng dẫn + 4 bước ---------- */
+/* ---------- Đầu trang: Starly hướng dẫn + 4 bước ---------- */
 
 const HERO_LINES = [
   tx("Chào bạn! Cho mình biết môn học và ngày thi trước nhé."),
@@ -628,7 +628,7 @@ export function PlanPreviewDialog({
         <div className="grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-3.5 sm:grid-cols-[76px_minmax(0,1fr)_auto]">
           <PilotMascot size={76} pose="read" />
           <div className="min-w-0">
-            <p className="sp-accent text-[16px] text-[var(--sp-pink)]">{tx("Pilot đã xếp thử cho bạn")}</p>
+            <p className="sp-accent text-[16px] text-[var(--sp-pink)]">{tx("Starly đã xếp thử cho bạn")}</p>
             <h3 id="plan-preview-title" className="truncate text-[21px] font-extrabold text-[var(--sp-ink)]">
               {tx("Kế hoạch dự kiến · {0}", [subjectName])}
             </h3>

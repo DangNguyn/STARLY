@@ -1,5 +1,5 @@
 /*
- * Đa ngôn ngữ cho StudyPilot.
+ * Đa ngôn ngữ cho Starly.
  *
  * Cách dùng: bọc chữ tiếng Việt bằng tx("Tổng quan") hoặc tx("Còn {0} ngày", [days]).
  * Câu tiếng Việt chính là "khoá"; bản tiếng Anh nằm trong i18n-en.ts.

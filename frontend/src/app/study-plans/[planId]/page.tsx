@@ -724,7 +724,7 @@ export default function StudyPlanDetailPage() {
     return (
       <SmartLoading
         text={tx("Đang tải lộ trình ôn tập…")}
-        sub={tx("Pilot đang xếp lịch học và lịch ôn của bạn.")}
+        sub={tx("Starly đang xếp lịch học và lịch ôn của bạn.")}
         stages={[tx("Tải kế hoạch"), tx("Xếp buổi học"), tx("Gắn lịch ôn"), tx("Vẽ lịch tháng")]}
         continueLabel={tx("Xem kế hoạch")}
         done={!isLoading}
@@ -1220,7 +1220,7 @@ function UpcomingCard({
   const tomorrow = addDays(todayKey, 1);
   const dayName = (key: string) => (key === tomorrow ? "Mai" : `${weekdayLong(key)} ${formatDayMonth(key)}`);
 
-  // Câu Pilot nói: việc ngày gần nhất, ngày nặng nhất, đếm ngược ngày thi
+  // Câu Starly nói: việc ngày gần nhất, ngày nặng nhất, đếm ngược ngày thi
   const lines: string[] = [];
   const first = days[0];
   if (first) {
@@ -1357,11 +1357,11 @@ function UpcomingCard({
         </>
       )}
 
-      {/* Pilot nhắc việc sắp tới: lấp chỗ trống cuối thẻ */}
+      {/* Starly nhắc việc sắp tới: lấp chỗ trống cuối thẻ */}
       <div className="mt-auto grid grid-cols-[72px_minmax(0,1fr)] items-end gap-2.5 pt-4">
         <button
           type="button"
-          aria-label={tx("Bấm để Pilot nói câu khác")}
+          aria-label={tx("Bấm để Starly nói câu khác")}
           onClick={() => setLine((value) => (value + 1) % lines.length)}
           className="h-[72px] w-[72px]"
         >
@@ -1405,7 +1405,7 @@ function EmptyState({ hasSessions }: { hasSessions: boolean }) {
       <p className="mx-auto mt-1 max-w-md text-sm text-[var(--sp-muted)]">
         {hasSessions
           ? tx("Hãy làm lại Quiz hoặc ôn Flashcard để giữ kiến thức trước ngày thi.")
-          : tx("Sau khi AI phân tích tài liệu, StudyPilot sẽ chia các bài thành từng buổi học theo thời gian của bạn.")}
+          : tx("Sau khi AI phân tích tài liệu, Starly sẽ chia các bài thành từng buổi học theo thời gian của bạn.")}
       </p>
     </div>
   );

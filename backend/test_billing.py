@@ -276,4 +276,7 @@ assert "gửi mã" in pay(retry, txn=901)
 assert len([r for r in db.tables["activation_codes"] if r["order_code"] == retry["code"]]) == 1 and len(sent) == mails + 1
 assert "đã có mã" in pay(retry, txn=901) and len(sent) == mails + 1
 
+# 15. Mã gói đã mua không hết hạn nhập
+assert all(r.get("expires_at") is None for r in db.tables["activation_codes"])
+
 print("OK: billing")

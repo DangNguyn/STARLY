@@ -6,8 +6,8 @@ import { getAuthClient } from "@/lib/auth";
 import type { UnlockRule } from "@/lib/pilot-progress";
 
 /*
- * Tủ đồ của Pilot (danh sách món, mở khoá, lưu trữ). Hình vẽ từng món nằm ở components/pilot-figure.tsx,
- * dùng chung cho mọi chỗ có Pilot. Trang phục lưu theo tài khoản ở user_metadata.sp_pilot_outfit.
+ * Tủ đồ của Starly (danh sách món, mở khoá, lưu trữ). Hình vẽ từng món nằm ở components/pilot-figure.tsx,
+ * dùng chung cho mọi chỗ có Starly. Trang phục lưu theo tài khoản ở user_metadata.sp_pilot_outfit.
  * Đồ Noel (27/11/2026) chỉ là món thêm, đồ cũ giữ nguyên; bộ đã lưu thiếu ngăn mới thì lấy đồ gốc.
  */
 
@@ -21,7 +21,7 @@ type GlovesId = "white" | "noel";
 type ShoesId = "plain" | "noel";
 
 export const DEFAULT_OUTFIT: PilotOutfit = {
-  hat: "pilot",
+  hat: "none",
   glasses: "none",
   scarf: "pink",
   held: "page",

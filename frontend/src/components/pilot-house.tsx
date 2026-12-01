@@ -7,7 +7,6 @@ import {
   DEFAULT_OUTFIT,
   NEED_TEXT,
   WARDROBE,
-  WEAR_SLOTS,
   savePilotOutfit,
   usePilotOutfit,
   wearItem,
@@ -77,9 +76,12 @@ function usePilotProgress(active: boolean) {
   return progress;
 }
 
+/* Starly (khỉ 3D) mới đội được mũ; kính, khăn, đồ cầm tay… chờ phụ kiện 3D của nhóm */
+const STARLY_SLOTS: WearSlot[] = ["hat"];
+
 function outfitSummary(outfit: PilotOutfit) {
   const names: string[] = [];
-  for (const slot of WEAR_SLOTS) {
+  for (const slot of STARLY_SLOTS) {
     const id = outfit[slot];
     if (id === "none") continue;
     const name = wearItem(slot, id)?.name || "";
@@ -100,7 +102,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
   const [slot, setSlot] = useState<WearSlot>("hat");
   const [night, setNight] = useState(false);
   const [bubble, setBubble] = useState<{ text: string; at: number } | null>(null);
-  /* Pilot mừng rỡ một lúc sau mỗi lần đổi đồ */
+  /* Starly mừng rỡ một lúc sau mỗi lần đổi đồ */
   const [cheer, setCheer] = useState(false);
   const cheerTimer = useRef<number | undefined>(undefined);
   const [saving, setSaving] = useState(false);
@@ -147,7 +149,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
 
   function randomOutfit() {
     const next = { ...trying };
-    for (const key of WEAR_SLOTS) {
+    for (const key of STARLY_SLOTS) {
       const ids = Object.entries(WARDROBE[key].items as Record<string, { need?: Parameters<typeof isUnlocked>[0] }>)
         .filter(([, item]) => unlocked(item.need))
         .map(([id]) => id);
@@ -174,7 +176,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={tx("Nhà của Pilot")}
+        aria-label={tx("Nhà của Starly")}
         className="sp-dialog-pop grid h-[min(640px,calc(100dvh-32px))] w-[min(1060px,100%)] grid-rows-[minmax(260px,1fr)_auto] overflow-hidden rounded-[28px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] shadow-[6px_6px_0_var(--sp-purple-deep)] md:grid-cols-[1.1fr_1fr] md:grid-rows-1"
       >
         {/* Căn phòng */}
@@ -212,7 +214,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             className="sp-house-stage"
-            aria-label={tx("Chạm vào Pilot")}
+            aria-label={tx("Chạm vào Starly")}
             onClick={() => {
               bump();
               say(pick(PRAISE));
@@ -228,7 +230,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
 
           <div className="absolute inset-x-4 top-4 z-[3] flex items-center justify-between gap-2">
             <span className="rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-white px-3.5 py-1 shadow-[3px_3px_0_var(--sp-purple-deep)]">
-              <b className="font-[family-name:var(--font-sp-display)] text-[22px] font-normal text-[#4a1068]">{tx("Nhà của Pilot")}</b>
+              <b className="font-[family-name:var(--font-sp-display)] text-[22px] font-normal text-[#4a1068]">{tx("Nhà của Starly")}</b>
             </span>
             <span className="flex gap-2">
               <span
@@ -257,7 +259,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
           <div className="flex items-start justify-between gap-3 px-6 pb-3.5 pt-5">
             <div>
               <h2 className="font-[family-name:var(--font-sp-display)] text-[28px] leading-none text-[var(--sp-purple)]">{tx("Tủ đồ")}</h2>
-              <p className="mt-1.5 text-[13px] text-[var(--sp-muted)]">{tx("Chọn đồ để Pilot mặc thử. Bấm Lưu để Pilot mặc như vậy ở mọi trang.")}</p>
+              <p className="mt-1.5 text-[13px] text-[var(--sp-muted)]">{tx("Chọn đồ để Starly mặc thử. Bấm Lưu để Starly mặc như vậy ở mọi trang.")}</p>
             </div>
             <button
               ref={closeRef}
@@ -271,7 +273,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="grid grid-cols-5 gap-1.5 px-6" role="tablist">
-            {WEAR_SLOTS.map((key) => (
+            {STARLY_SLOTS.map((key) => (
               <button
                 key={key}
                 type="button"

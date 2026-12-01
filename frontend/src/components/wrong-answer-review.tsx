@@ -1,7 +1,7 @@
 "use client";
 
 import { tx } from "@/lib/i18n";
-import { scoreLevel } from "@/lib/score-rules";
+import { RETAKE_REQUIRED, scoreLevel } from "@/lib/score-rules";
 import { useMemo, useState } from "react";
 import type { LessonPeekRequest } from "@/components/lesson-peek";
 import {
@@ -634,7 +634,7 @@ function QuestionDetail({
         <p className="flex items-center gap-1.5 text-[13px] text-[var(--sp-muted)]">
           <Sparkle size={12} className="text-[var(--sp-yellow)]" />
 
-          {tx("Câu sai sẽ được ưu tiên trong bài kiểm tra lại")}
+          {RETAKE_REQUIRED ? tx("Câu sai sẽ được ưu tiên trong bài kiểm tra lại") : tx("Đọc kỹ giải thích để nhớ lâu hơn")}
         </p>
         {wrongTotal > 1 && (
           <button type="button" onClick={onNext} className="sp-btn sp-btn-primary px-5 py-2.5 text-sm">

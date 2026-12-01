@@ -220,7 +220,7 @@ export default function SettingsPage() {
 
         <div className="flex flex-col gap-6">
           {/* Giao diện & ngôn ngữ */}
-          <SettingsCard id="appearance" icon={<IconMonitor size={22} />} title={tx("Giao diện & ngôn ngữ")} subtitle={tx("Màu sắc, hiệu ứng, Pilot và ngôn ngữ")}>
+          <SettingsCard id="appearance" icon={<IconMonitor size={22} />} title={tx("Giao diện & ngôn ngữ")} subtitle={tx("Màu sắc, hiệu ứng, Starly và ngôn ngữ")}>
             <ToggleRow
               title={tx("Chế độ tối")}
               description={tx("Chuyển sang nền tối, đỡ mỏi mắt khi học ban đêm.")}
@@ -234,12 +234,12 @@ export default function SettingsPage() {
               onChange={setBgMotion}
             />
             <ToggleRow
-              title={tx("Pilot bay lượn ở Tổng quan")}
-              description={tx("Tắt nếu bạn muốn trang chủ yên tĩnh hơn.")}
+              title={tx("Starly chuyển động ở Tổng quan")}
+              description={tx("Tắt thì Starly ngủ yên, không có chuối rơi.")}
               checked={!pilotRest}
               onChange={(on) => setPilotRest(!on)}
             />
-            <SettingLine title={tx("Nhà của Pilot")} description={tx("Thay đồ, phụ kiện cho Pilot.")}>
+            <SettingLine title={tx("Nhà của Starly")} description={tx("Thay đồ, phụ kiện cho Starly.")}>
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new Event(OPEN_PILOT_HOUSE_EVENT))}
@@ -668,7 +668,11 @@ function AvatarRow({
     const client = getAuthClient();
     if (!client || !userId) return;
     const { data } = await client.storage.from(AVATAR_BUCKET).list(userId);
-    const stale = (data || []).map((file) => `${userId}/${file.name}`).filter((path) => path !== keepPath);
+    // Chỉ dọn ảnh đại diện cũ; ảnh bìa (banner-*) của trang cá nhân nằm chung kho thì giữ nguyên
+    const stale = (data || [])
+      .filter((file) => !file.name.startsWith("banner-"))
+      .map((file) => `${userId}/${file.name}`)
+      .filter((path) => path !== keepPath);
     if (stale.length) await client.storage.from(AVATAR_BUCKET).remove(stale);
   }
 
@@ -944,7 +948,7 @@ function SecurityCard({
     "h-11 w-full rounded-[14px] border-2 border-[var(--sp-line)] bg-white px-4 text-[15px] text-[var(--sp-ink)] outline-none transition focus:border-[var(--sp-peri)]";
 
   return (
-    <SettingsCard id="security" tone="blue" grow icon={<IconLock size={22} />} title={tx("Bảo mật & mật khẩu")} subtitle={tx("Cách bạn đăng nhập vào StudyPilot")}>
+    <SettingsCard id="security" tone="blue" grow icon={<IconLock size={22} />} title={tx("Bảo mật & mật khẩu")} subtitle={tx("Cách bạn đăng nhập vào Starly")}>
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {[
           { key: "google", mark: "G", label: "Google", on: provider === "google", onText: tx("Đang dùng"), offText: tx("Chưa liên kết") },

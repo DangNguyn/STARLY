@@ -238,7 +238,7 @@ def generate_claude_text(prompt: str, *, tier: str = "light", system: str = "", 
     response = _get_client().messages.create(
         model=model_for(tier),
         max_tokens=max_tokens,
-        system=system or "Bạn là trợ lý AI của StudyPilot, chuyên hỗ trợ sinh viên học tập.",
+        system=system or "Bạn là trợ lý AI của Starly, chuyên hỗ trợ sinh viên học tập.",
         messages=[{"role": "user", "content": prompt}],
         output_config=_effort(tier),
     )

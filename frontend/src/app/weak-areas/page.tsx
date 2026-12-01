@@ -590,7 +590,7 @@ function WeakAreasPageContent() {
     return (
       <SmartLoading
         text={tx("Đang tổng hợp kết quả học tập…")}
-        sub={tx("Pilot đang chấm lại từng bài kiểm tra, chờ mình xíu nhé!")}
+        sub={tx("Starly đang chấm lại từng bài kiểm tra, chờ mình xíu nhé!")}
         stages={[tx("Lấy bài làm"), tx("Tính điểm"), tx("Tìm phần yếu"), tx("Gợi ý ôn")]}
         continueLabel={tx("Xem đánh giá")}
         done={!isLoading}

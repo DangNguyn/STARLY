@@ -10,7 +10,7 @@ import { closeNps, dismissNps, npsGroup, openNps, refreshNps, shareUrl, submitNp
  * Popup khảo sát trải nghiệm + NPS.
  * Tự mở ở trang chủ khi máy chủ báo `due` (đã học xong buổi đầu = đã nộp quiz gốc, chưa gửi, chưa tới hẹn hỏi lại).
  * Bấm nền mờ không đóng; ✕ / "Để sau" / Esc = hẹn lại 3 ngày và hiện thông báo nhỏ có nút "Mở lại".
- * Mở lại bất cứ lúc nào từ menu tài khoản → "Góp ý cho StudyPilot".
+ * Mở lại bất cứ lúc nào từ menu tài khoản → "Góp ý cho Starly".
  */
 
 const FACES: [number, string, string][] = [
@@ -27,7 +27,7 @@ const FOLLOW = {
     chips: ["Bài soạn chưa đúng tài liệu", "Câu hỏi khó hiểu", "Lịch học không hợp", "App chậm / lỗi", "Giá cao"],
   },
   passive: {
-    question: "StudyPilot cần thêm gì để bạn muốn giới thiệu?",
+    question: "Starly cần thêm gì để bạn muốn giới thiệu?",
     chips: ["Bài soạn chi tiết hơn", "Nhiều câu hỏi hơn", "Lịch linh hoạt hơn", "Giao diện dễ dùng hơn", "Giá mềm hơn"],
   },
   promoter: {
@@ -92,7 +92,7 @@ export default function NpsSurvey({ pathname }: { pathname: string }) {
             💬
           </span>
           <span className="min-w-0 flex-1">
-            {tx("Đã ẩn khảo sát. Muốn góp ý lúc nào thì mở")} <b className="text-[var(--sp-ink)]">{tx("tên tài khoản → Góp ý cho StudyPilot")}</b>.
+            {tx("Đã ẩn khảo sát. Muốn góp ý lúc nào thì mở")} <b className="text-[var(--sp-ink)]">{tx("tên tài khoản → Góp ý cho Starly")}</b>.
           </span>
           <button
             type="button"
@@ -199,7 +199,7 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
                   ✓ {tx("Xong buổi học đầu tiên")}
                 </span>
                 <h2 id="nps-title" className="mt-1.5 font-[family-name:var(--font-sp-display)] text-[25px] leading-tight text-[var(--sp-purple-deep)]">
-                  {tx("Bạn thấy StudyPilot thế nào?")}
+                  {tx("Bạn thấy Starly thế nào?")}
                 </h2>
                 <p className="text-[13.5px] text-[var(--sp-text-2)]">{tx("2 câu hỏi nhanh, chưa tới 30 giây. Góp ý của bạn giúp app tốt hơn.")}</p>
               </div>
@@ -238,7 +238,7 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
 
               <section>
                 <p id="nps-q2" className="text-[15px] font-bold text-[var(--sp-ink)]">
-                  {tx("2. Bạn có sẵn lòng giới thiệu StudyPilot cho bạn bè không?")}
+                  {tx("2. Bạn có sẵn lòng giới thiệu Starly cho bạn bè không?")}
                 </p>
                 <p className="mb-2.5 text-[12.5px] text-[var(--sp-muted)]">{tx("0 là chắc chắn không, 10 là chắc chắn có")}</p>
                 <div role="radiogroup" aria-labelledby="nps-q2" className="grid grid-cols-6 gap-1.5 sm:grid-cols-11">
@@ -321,7 +321,7 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
                   {busy ? tx("Đang gửi...") : tx("Gửi đánh giá")}
                 </button>
               </div>
-              <p className="-mt-1.5 text-center text-[12px] text-[var(--sp-muted)]">{tx("Chọn đủ 2 câu để gửi. Câu trả lời chỉ dùng để cải thiện StudyPilot.")}</p>
+              <p className="-mt-1.5 text-center text-[12px] text-[var(--sp-muted)]">{tx("Chọn đủ 2 câu để gửi. Câu trả lời chỉ dùng để cải thiện Starly.")}</p>
             </div>
           </>
         ) : (
@@ -333,7 +333,7 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
             </h2>
             <p className="max-w-[420px] text-[14.5px] leading-relaxed text-[var(--sp-text-2)]">
               {sentGroup === "promoter"
-                  ? tx("Rất vui vì bạn thích StudyPilot. Nếu có bạn bè đang ôn thi, rủ họ học cùng nhé!")
+                  ? tx("Rất vui vì bạn thích Starly. Nếu có bạn bè đang ôn thi, rủ họ học cùng nhé!")
                   : sentGroup === "passive"
                     ? tx("Góp ý của bạn đã được ghi lại. Mình sẽ cải thiện để buổi học sau tốt hơn.")
                     : tx("Xin lỗi vì buổi học chưa như mong đợi. Mình sẽ đọc kỹ góp ý của bạn và sửa sớm.")}
@@ -346,7 +346,7 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
                   <input
                     readOnly
                     value={link}
-                    aria-label={tx("Link StudyPilot")}
+                    aria-label={tx("Link Starly")}
                     onFocus={(event) => event.target.select()}
                     className="h-10 min-w-0 flex-1 rounded-[10px] border-[1.5px] border-[var(--sp-pink-dark)] bg-[var(--sp-surface)] px-2.5 text-[13px] font-semibold text-[var(--sp-purple-deep)]"
                   />

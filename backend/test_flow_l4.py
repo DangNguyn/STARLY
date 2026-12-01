@@ -19,6 +19,8 @@ import main
 from auth import _current_user
 
 _current_user.set({"id": "u1", "email": "u1@test"})
+# Các mục A–H kiểm luồng cũ (bắt buộc ôn + kiểm tra lại + bài tổng hợp); mục I kiểm luồng hiện tại
+main.RETAKE_REQUIRED = True
 
 # AI không chạy trong test: nhận xét dùng câu mẫu
 main.generate_text = lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("no AI in test"))
@@ -397,5 +399,83 @@ take_quiz(db, plan(db)["final_quiz_id"], correct=10)
 assert plan(db)["needs_attention"] is True and main._final_lock_for_plan("p1") is None
 main.start_study_session(UUID(S2))
 print("H. hai bài tổng hợp cùng lúc + ôn câu sai: OK")
+
+# ---- I. Luồng hiện tại (01/12/2026): bài kiểm tra chỉ làm 1 lần, không bắt buộc kiểm tra lại / bài tổng hợp ----
+main.RETAKE_REQUIRED = False
+db = fresh_db()
+# Bài kiểm tra lại cũ còn dở mà trượt: buổi ôn kết thúc (cần chú ý), không tạo bài tổng hợp, không khoá
+practice(S1)
+quizzes_before = len(db["quizzes"])
+result = take_quiz(db, RETAKE, correct=4)
+assert plan(db)["status"] == "completed" and plan(db)["needs_attention"] is True, plan(db)
+assert not plan(db).get("final_quiz_id") and len(db["quizzes"]) == quizzes_before
+listed = {q["id"]: q for q in main.get_quizzes(None)["data"]}
+assert RETAKE in listed  # bài kiểm tra lại cũ đã nộp vẫn xem lại được
+assert main._final_lock_for_plan("p1") is None and main.get_plan_lock(UUID("00000000-0000-0000-0000-000000000000"))["locked"] is False
+# Quiz gốc buổi 2 trượt: không tạo review plan / bài kiểm tra lại, buổi vẫn hoàn thành, không làm lại được
+Q2 = "00000000-0000-0000-0000-0000000000b2"
+db["quizzes"].append({"id": Q2, "user_id": "u1", "status": "active", "study_session_id": S2, "exam_plan_id": "p1",
+                      "title": "Bài kiểm tra · Buổi 2", "time_limit_minutes": 15})
+db["quiz_questions"] += questions(Q2, "b")
+main.start_study_session(UUID(S2))
+plans_before = len(db["review_plans"])
+result = take_quiz(db, Q2, correct=3)
+assert result["score"] == 30 and result["requires_retake"] is False and result["review_plan"] is None, result
+assert len(db["review_plans"]) == plans_before
+assert next(s for s in db["study_sessions"] if s["id"] == S2)["status"] == "completed"
+raises(403, main.start_quiz, UUID(Q2))
+# Bài kiểm tra lại cũ chưa làm thì ẩn khỏi danh sách
+db2 = fresh_db()
+assert RETAKE not in {q["id"] for q in main.get_quizzes(None)["data"]}
+print("I. kiểm tra 1 lần, không bắt buộc kiểm tra lại / bài tổng hợp: OK")
+
+# ---- J. Môn tự tạo: kiểm tra lại 1 lần (không bắt buộc); gói ôn có sẵn: không có kiểm tra lại ----
+main.RETAKE_REQUIRED = False
+main.RETAKE_ONCE = True
+db = fresh_db()
+db["review_plans"] = []          # chưa có bài kiểm tra lại nào
+db["quizzes"] = [q for q in db["quizzes"] if q["id"] != RETAKE]
+Q2 = "00000000-0000-0000-0000-0000000000b2"
+db["quizzes"].append({"id": Q2, "user_id": "u1", "status": "active", "study_session_id": S2, "exam_plan_id": "p1",
+                      "title": "Bài kiểm tra · Buổi 2", "time_limit_minutes": 15})
+db["quiz_questions"] += questions(Q2, "b")
+main.start_study_session(UUID(S2))
+first = take_quiz(db, Q2, correct=4)
+assert first["requires_retake"] is False and first["review_plan"] is None
+RT = "00000000-0000-0000-0000-0000000000c2"
+def fake_retake(review_plan_id, request):
+    db["quizzes"].append({"id": RT, "user_id": "u1", "status": "active", "study_session_id": None, "exam_plan_id": "p1",
+                          "title": "Kiểm tra lại", "time_limit_minutes": 15})
+    db["quiz_questions"].extend(questions(RT, "k"))
+    next(p for p in db["review_plans"] if p["id"] == str(review_plan_id))["retake_quiz_id"] = RT
+    return {"quiz_id": RT}
+main.generate_retake_quiz = fake_retake
+first_attempt = next(a for a in db["quiz_attempts"] if a["quiz_id"] == Q2)["id"]
+out = main.ensure_retake_for_attempt(UUID(first_attempt))
+assert out["retake_quiz_id"] == RT, out
+rplan = next(p for p in db["review_plans"] if p.get("retake_quiz_id") == RT)
+assert rplan["status"] == "in_progress"          # mở ngay, không bắt ôn trước
+assert RT in {q["id"] for q in main.get_quizzes(None)["data"]}
+again = take_quiz(db, RT, correct=5)                # kiểm tra lại vẫn thấp
+assert rplan["status"] == "completed" and rplan["needs_attention"] is True and not rplan.get("final_quiz_id")
+raises(403, main.start_quiz, UUID(RT))              # chỉ 1 lần
+assert main.ensure_retake_for_attempt(UUID(first_attempt))["retake"] is None
+retake_attempt = next(a for a in db["quiz_attempts"] if a["quiz_id"] == RT)["id"]
+assert main.ensure_retake_for_attempt(UUID(retake_attempt))["retake"] is None
+listed = {q["id"]: q for q in main.get_quizzes(None)["data"]}
+assert listed[RT]["is_unlocked"] is False
+ctx = main.get_quiz_attempt_result(UUID(first_attempt))["review_context"]["retake_once"]
+assert ctx == {"available": False, "taken": True, "quiz_id": None, "pack": False}, ctx
+# Gói ôn có sẵn: không có kiểm tra lại
+db = fresh_db(); db["review_plans"] = []
+db["exam_plans"][0]["source"] = "study_pack"
+db["quizzes"].append({"id": Q2, "user_id": "u1", "status": "active", "study_session_id": S2, "exam_plan_id": "p1",
+                      "title": "Bài kiểm tra · Buổi 2", "time_limit_minutes": 15})
+db["quiz_questions"] += questions(Q2, "b")
+main.start_study_session(UUID(S2))
+take_quiz(db, Q2, correct=3)
+pack_attempt = next(a for a in db["quiz_attempts"] if a["quiz_id"] == Q2)["id"]
+assert main.ensure_retake_for_attempt(UUID(pack_attempt))["retake"] is None
+print("J. môn tự tạo kiểm tra lại 1 lần, gói ôn có sẵn chỉ 1 lần: OK")
 
 print("OK: flow L4")

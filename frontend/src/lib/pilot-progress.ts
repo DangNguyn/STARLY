@@ -1,5 +1,5 @@
 /*
- * Tiến độ dùng cho Nhà của Pilot: số sao, chuỗi ngày học và điều kiện mở khoá đồ.
+ * Tiến độ dùng cho Nhà của Starly: số sao, chuỗi ngày học và điều kiện mở khoá đồ.
  * Hàm thuần (không gọi API) để chạy thử bằng node: node src/lib/pilot-progress.test.ts
  */
 import { PASS_SCORE } from "./score-rules.ts";

@@ -1,7 +1,7 @@
 import type { SVGProps } from "react";
 
 /*
- * Bộ icon nét mảnh dùng chung cho StudyPilot.
+ * Bộ icon nét mảnh dùng chung cho Starly.
  * Tất cả icon dùng currentColor nên đổi màu bằng class text-*.
  */
 
@@ -58,6 +58,28 @@ export function IconLayers(props: IconProps) {
     <Svg {...props}>
       <path d="m12 3 9 4.5-9 4.5-9-4.5z" />
       <path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" />
+    </Svg>
+  );
+}
+
+/* Hai người: Cộng đồng */
+export function IconUsers(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5" />
+      <path d="M15.5 4.8a3.3 3.3 0 0 1 0 6.4M17.5 14.8c2.2.6 3.6 2.4 4 5.2" />
+    </Svg>
+  );
+}
+
+/* Hộp quà: Gói ôn sẵn */
+export function IconPackage(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3.5" y="8" width="17" height="12.5" rx="2" />
+      <path d="M2.5 8h19M12 8v12.5" />
+      <path d="M12 8c-1.5-3.5-5.5-4-5.5-1.5S10 8 12 8zM12 8c1.5-3.5 5.5-4 5.5-1.5S14 8 12 8z" />
     </Svg>
   );
 }

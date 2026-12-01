@@ -58,7 +58,7 @@ TRIALS = "trial_codes"
 CODES = "activation_codes"
 CODE_LENGTH = 6
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # bỏ 0/O, 1/I cho dễ đọc
-CODE_VALID_MONTHS = 6  # mã chưa nhập giữ được 6 tháng kể từ ngày mua
+CODE_VALID_MONTHS: int | None = None  # mã gói đã mua: không giới hạn thời gian nhập (số tháng nếu muốn đặt hạn)
 VIETNAM_TZ = timezone(timedelta(hours=7))
 
 
@@ -155,6 +155,15 @@ def account(user_id: str) -> dict:
         "trial": bool(row.get("trial")) and not expired,
         "trial_used": bool(row.get("trial_used_at")),
     }
+
+
+def _owns_pack(user_id: str) -> bool:
+    """Người mua gói ôn có sẵn (còn hạn) không bị khoá trang chủ dù chưa mua gói tạo môn."""
+    try:
+        from study_packs import owns_any_pack
+        return owns_any_pack(user_id)
+    except Exception:
+        return False
 
 
 def locked_from(info: dict) -> bool:
@@ -303,7 +312,7 @@ def my_wallet():
             "trial": info["trial"],
             "trial_limits": TRIAL_LIMITS if info["trial"] else None,
             "subjects": subjects,
-            "locked": locked_from(info),
+            "locked": locked_from(info) and not _owns_pack(user_id),
             "trial_offer": {
                 "active": trial_offer_active() and not info["trial_used"] and info["purchases"] == 0,
                 "ends_at": end.date().isoformat() if end else None,
@@ -545,7 +554,7 @@ def issue_code(order: dict) -> dict:
             "product": order["product"],
             "credits": product["credits"],
             "order_code": order["code"],
-            "expires_at": add_months(_now(), CODE_VALID_MONTHS).isoformat(),
+            "expires_at": add_months(_now(), CODE_VALID_MONTHS).isoformat() if CODE_VALID_MONTHS else None,
         }
         try:
             supabase.table(CODES).insert(row).execute()
@@ -654,6 +663,12 @@ def redeem_code(request: RedeemRequest):
     if info["purchases"] > 0:
         raise HTTPException(status_code=400, detail="Tài khoản đã kích hoạt gói nên không dùng mã thử được nữa.")
     if trial:
+        owner = (trial.get("email") or "").strip().lower()
+        if owner and owner != current_user_email().strip().lower():
+            raise HTTPException(
+                status_code=403,
+                detail="Mã dùng thử này dành cho Gmail khác. Hãy đăng nhập đúng Gmail bạn đã điền khi đăng ký nhận mã.",
+            )
         expires = _parse_time(trial.get("expires_at"))
         if trial.get("used_by") or (expires and expires < _now()):
             raise HTTPException(status_code=400, detail="Mã dùng thử này đã được dùng hoặc đã hết hạn.")

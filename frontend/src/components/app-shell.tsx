@@ -8,17 +8,24 @@ import UserAvatar from "@/components/user-avatar";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import PilotHouse, { OPEN_PILOT_HOUSE_EVENT } from "@/components/pilot-house";
+import { StarlyHouseArt, StarlyPeek } from "@/components/starly-house";
+import { StarlyLoaderFinisher } from "@/components/starly-runner";
 import StudyBackdrop from "@/components/study-backdrop";
-import { PilotMascot } from "@/components/loading-play";
 import { useBgMotion } from "@/lib/bg-motion";
 import { useAuth } from "@/components/auth-provider";
 import LoginSplash from "@/components/login-splash";
-import BrandMark from "@/components/brand-mark";
+import BrandMark, { BrandLogo } from "@/components/brand-mark";
 import { getAuthClient, isAuthPath, isAuthRedirectHeld } from "@/lib/auth";
 import NotificationBell from "@/components/notification-settings";
 import PlanWallet from "@/components/plan-wallet";
+import StarsWallet from "@/components/stars-wallet";
+import SubjectDonePopup from "@/components/subject-done-popup";
 import NpsSurvey from "@/components/nps-survey";
 import { openNps, useNps } from "@/lib/nps";
+import { STUDY_PACKS_ENABLED, usePackStore } from "@/lib/study-packs";
+import { COMMUNITY_ENABLED, useCommunity } from "@/lib/community";
+import { COMMUNITY_FIRST, beginSignOut, consumeSignOut, homeAfterLogin, isPersonalPath, openPlans, usePersonalLocked } from "@/lib/access";
+import { resetStars } from "@/lib/stars";
 import type { ComponentType, SVGProps } from "react";
 import {
   IconCalendar,
@@ -28,8 +35,12 @@ import {
   IconLayers,
   IconChevronDown,
   IconLogout,
+  IconLock,
+  IconBook,
   IconMoon,
   IconUser,
+  IconPackage,
+  IconUsers,
   IconPen,
   Sparkle,
 } from "@/components/icons";
@@ -41,12 +52,15 @@ type NavItem = {
   /* Các đường dẫn con cũng tính là đang ở mục này */
   match?: string[];
   /* Nhóm trên thanh bên */
-  group: "learn" | "practice";
+  group: "learn" | "practice" | "connect";
+  /* Nhãn "Mới" cho tới khi người dùng bấm vào lần đầu */
+  isNew?: boolean;
 };
 
 const NAV_GROUPS = [
   { key: "learn", label: tx("Học tập") },
   { key: "practice", label: tx("Luyện tập") },
+  ...(COMMUNITY_ENABLED ? [{ key: "connect", label: tx("Kết nối") } as const] : []),
 ] as const;
 
 const navigation: NavItem[] = [
@@ -58,6 +72,10 @@ const navigation: NavItem[] = [
     match: ["/study-sessions", "/review-plans"],
     group: "learn",
   },
+  // Gói ôn sẵn: bật trên máy, trên hosting chỉ hiện khi NEXT_PUBLIC_STUDY_PACKS=1
+  ...(STUDY_PACKS_ENABLED
+    ? [{ name: tx("Gói ôn sẵn"), href: "/study-packs", icon: IconPackage, group: "learn" as const, isNew: true }]
+    : []),
   {
     name: tx("Tài liệu học tập"),
     href: "/materials",
@@ -74,7 +92,16 @@ const navigation: NavItem[] = [
     group: "practice",
   },
   { name: tx("Đánh giá năng lực"), href: "/weak-areas", icon: IconChart, group: "practice" },
+  // Cộng đồng: bật trên máy, trên hosting chỉ hiện khi NEXT_PUBLIC_COMMUNITY=1
+  ...(COMMUNITY_ENABLED
+    ? [{ name: tx("Cộng đồng"), href: "/community", icon: IconUsers, group: "connect" as const, isNew: true }]
+    : []),
 ];
+
+/* Bật Cộng đồng: các mục nằm ngoài nhóm "Ôn tập cá nhân" (Cộng đồng, rồi Gói ôn sẵn) */
+const TOP_HREFS = ["/community", "/study-packs"];
+const isTopItem = (item: NavItem) => TOP_HREFS.includes(item.href);
+const topItems = () => TOP_HREFS.map((href) => navigation.find((item) => item.href === href)).filter((item): item is NavItem => Boolean(item));
 
 function isActivePath(pathname: string, item: NavItem) {
   if (item.href === "/") {
@@ -89,21 +116,10 @@ function isActivePath(pathname: string, item: NavItem) {
 }
 
 function Logo({ compact = false }: { compact?: boolean }) {
+  // Máy tính: logo đầy đủ (hình khỉ + chữ STARLY + khẩu hiệu); điện thoại: biểu tượng tròn
   return (
-    <Link href="/" className="flex items-center gap-3">
-      <BrandMark logoAttr />
-
-      {!compact && (
-        <span>
-          <span className="block font-[family-name:var(--font-sp-display)] text-[26px] leading-none tracking-[0.01em] text-[var(--sp-purple)]">
-            StudyPilot
-          </span>
-          <span className="mt-1 block text-[11.5px] font-medium text-[var(--sp-muted)]">
-
-            {tx("Học đúng cách hơn mỗi ngày")}
-          </span>
-        </span>
-      )}
+    <Link href={COMMUNITY_FIRST ? "/community" : "/"} aria-label="Starly" className="block">
+      {compact ? <BrandMark size={42} logoAttr /> : <BrandLogo width={220} logoAttr className="mx-auto" />}
     </Link>
   );
 }
@@ -141,9 +157,11 @@ function AppShellContent({
     if (!configured) return;
     if (loading) return;
     if (!user && !onAuthPage) {
-      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+      // Bấm Đăng xuất: về trang đăng nhập không kèm trang cũ (tài khoản mới vào Cộng đồng trước).
+      // Hết phiên đăng nhập: nhớ trang đang mở để đăng nhập lại quay về đúng chỗ.
+      router.replace(consumeSignOut() ? "/login" : `/login?next=${encodeURIComponent(pathname)}`);
     } else if (user && (pathname === "/login" || pathname === "/register") && !isAuthRedirectHeld()) {
-      router.replace("/");
+      router.replace(homeAfterLogin(null));
     }
   }, [configured, loading, user, onAuthPage, pathname, router]);
 
@@ -169,7 +187,7 @@ function AppShellContent({
     return (
       <div className="flex min-h-screen items-center justify-center text-[var(--sp-muted)]">
         <Sparkle size={22} className="sp-twinkle mr-2 text-[var(--sp-pink)]" />
-        StudyPilot
+        Starly
       </div>
     );
   }
@@ -192,12 +210,14 @@ function AppShellContent({
     return (
       <div className="flex min-h-screen items-center justify-center text-[var(--sp-muted)]">
         <Sparkle size={22} className="sp-twinkle mr-2 text-[var(--sp-pink)]" />
-        {tx("Đang mở StudyPilot...")}
+        {tx("Đang mở Starly...")}
       </div>
     );
   }
 
   async function signOut() {
+    beginSignOut();
+    resetStars();
     await getAuthClient()?.auth.signOut();
     router.replace("/login");
   }
@@ -211,10 +231,11 @@ function AppShellContent({
 
 function pageTitle(pathname: string) {
   if (pathname.startsWith("/settings")) return tx("Cài đặt");
+  if (pathname.startsWith("/profile")) return tx("Trang cá nhân");
   return navigation.find((item) => isActivePath(pathname, item))?.name || tx("Không gian học tập của bạn");
 }
 
-function SideLink({ href, active, icon: Icon, children }: { href: string; active: boolean; icon: NavItem["icon"]; children: React.ReactNode }) {
+function SideLink({ href, active, icon: Icon, badge, children }: { href: string; active: boolean; icon: NavItem["icon"]; badge?: string; children: React.ReactNode }) {
   return (
     <Link
       href={href}
@@ -235,45 +256,163 @@ function SideLink({ href, active, icon: Icon, children }: { href: string; active
         <Icon size={17} />
       </span>
       {children}
+      {badge && (
+        <span className="ml-auto rounded-full bg-[var(--sp-pink)] px-2 py-0.5 text-[10.5px] font-extrabold text-white">{badge}</span>
+      )}
     </Link>
   );
 }
 
-/* Thẻ "Nhà của Pilot" cuối thanh bên: ngôi nhà nhỏ, Pilot mặc bộ đồ đang lưu đứng cạnh */
-function HouseCard({ onOpen }: { onOpen: () => void }) {
+/* Hình ngôi nhà Starly trên thẻ Nhà; thẻ đang mở thì Starly ló đầu ở góc dưới phải */
+function HouseArt({ peek }: { peek?: { hovering: boolean; poke: number } }) {
+  return (
+    <span className="relative block h-[110px] overflow-hidden">
+      <span className="sp-house-cloud" style={{ left: 118, top: 10, width: 42 }} />
+      <span className="sp-house-cloud" style={{ left: 168, top: 24, width: 26 }} />
+      <StarlyHouseArt className="sp-house-art" />
+      {peek && <StarlyPeek hovering={peek.hovering} poke={peek.poke} />}
+    </span>
+  );
+}
+
+/* Thẻ "Nhà của Starly" cuối thanh bên: ngôi nhà Starly; rê chuột thì Starly ló đầu lên chào */
+function HouseCard({ onOpen, locked = false }: { onOpen: () => void; locked?: boolean }) {
+  // Chưa kích hoạt gói: thẻ xám, có ổ khoá; bấm vào thì ổ khoá lắc lư
+  const [shake, setShake] = useState(0);
+  const [hovering, setHovering] = useState(false);
+  const [poke, setPoke] = useState(0);
+  if (locked) {
+    return (
+      <div className="relative shrink-0">
+        <button
+          type="button"
+          onClick={() => setShake((n) => n + 1)}
+          aria-label={tx("Nhà của Starly đang khoá. Kích hoạt gói để mở.")}
+          className="relative block w-full cursor-not-allowed overflow-hidden rounded-[20px] border-2 border-[var(--sp-line)] text-left opacity-80 grayscale"
+        >
+          <HouseArt />
+          <span className="flex items-center gap-2.5 border-t-2 border-[var(--sp-line)] bg-[var(--sp-surface-2)] py-2.5 pl-3.5 pr-3">
+            <span className="min-w-0">
+              <b className="block text-[14.5px] text-[var(--sp-muted)]">{tx("Nhà của Starly")}</b>
+              <span className="block text-[12px] text-[var(--sp-soft)]">{tx("Kích hoạt gói để mở")}</span>
+            </span>
+          </span>
+        </button>
+        <span
+          key={shake}
+          aria-hidden="true"
+          className={`pointer-events-none absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] text-[var(--sp-purple-deep)] shadow-[2px_2px_0_var(--sp-purple-deep)] ${shake ? "sp-lock-shake" : ""}`}
+        >
+          <IconLock size={19} />
+        </span>
+      </div>
+    );
+  }
   return (
     <button
       type="button"
       onClick={onOpen}
-      aria-label={tx("Mở nhà của Pilot")}
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      onTouchStart={() => setPoke((n) => n + 1)}
+      aria-label={tx("Mở nhà của Starly")}
       className="sp-house-card relative block w-full shrink-0 overflow-hidden rounded-[20px] border-2 border-[var(--sp-purple-deep)] text-left shadow-[4px_4px_0_var(--sp-pink-line)] transition"
     >
-      <span className="relative block h-[98px]">
-        <span className="sp-house-cloud" style={{ left: 130, top: 12, width: 42 }} />
-        <span className="sp-house-cloud" style={{ left: 186, top: 26, width: 26 }} />
-        <svg className="absolute bottom-1 left-3 h-[84px] w-[104px]" viewBox="0 0 104 84" aria-hidden="true">
-          <rect x="70" y="10" width="10" height="20" fill="#c98d4f" stroke="#33094a" strokeWidth="2.5" />
-          <path d="M6 42 L52 6 L98 42 Z" fill="#e0457b" stroke="#33094a" strokeWidth="3" strokeLinejoin="round" />
-          <rect x="16" y="40" width="72" height="42" fill="#fff5d6" stroke="#33094a" strokeWidth="3" />
-          <path d="M42 82 V62 a10 10 0 0 1 20 0 V82 Z" fill="#5b7fe3" stroke="#33094a" strokeWidth="3" />
-          <circle cx="57" cy="72" r="1.8" fill="#f6c343" />
-          <rect x="22" y="50" width="14" height="14" rx="3" fill="#bfe3ff" stroke="#33094a" strokeWidth="2.5" />
-          <rect x="68" y="50" width="14" height="14" rx="3" fill="#bfe3ff" stroke="#33094a" strokeWidth="2.5" />
-        </svg>
-        <span className="sp-house-peek absolute bottom-[-2px] left-[118px]">
-          <PilotMascot size={82} className="sp-pilot-still" />
-        </span>
-      </span>
+      <HouseArt peek={{ hovering, poke }} />
       <span className="flex items-center gap-2.5 border-t-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] py-2.5 pl-3.5 pr-3">
         <span className="min-w-0">
-          <b className="block text-[14.5px] text-[var(--sp-purple)]">{tx("Nhà của Pilot")}</b>
-          <span className="block text-[12px] text-[var(--sp-muted)]">{tx("Thay đồ, phụ kiện cho Pilot")}</span>
+          <b className="block text-[14.5px] text-[var(--sp-purple)]">{tx("Nhà của Starly")}</b>
+          <span className="block text-[12px] text-[var(--sp-muted)]">{tx("Thay đồ, phụ kiện cho Starly")}</span>
         </span>
         <span className="ml-auto flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[10px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] font-extrabold text-[#33094a]">
           →
         </span>
       </span>
     </button>
+  );
+}
+
+/* "Ôn tập cá nhân": gom các mục học tập thành một nhóm thu gọn được.
+   Chưa kích hoạt gói thì bấm vào mở bảng gói (có ✕ để đóng). */
+const PERSONAL_OPEN_KEY = "sp-personal-open";
+
+function PersonalSection({ pathname, seenByHref }: { pathname: string; seenByHref: Record<string, boolean> }) {
+  const locked = usePersonalLocked();
+  const onPersonal = isPersonalPath(pathname);
+  const [pref, setPref] = useState<boolean | null>(() => {
+    try {
+      const saved = window.localStorage.getItem(PERSONAL_OPEN_KEY);
+      return saved === null ? null : saved === "1";
+    } catch {
+      return null;
+    }
+  });
+  const open = !locked && (pref ?? true);
+  const items = navigation.filter((item) => !isTopItem(item) && item.group !== "connect");
+
+  function toggle() {
+    if (locked) return openPlans();
+    const next = !open;
+    setPref(next);
+    try {
+      window.localStorage.setItem(PERSONAL_OPEN_KEY, next ? "1" : "0");
+    } catch {
+      // không lưu được thì thôi
+    }
+  }
+
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        className={`flex h-[48px] w-full items-center gap-3 rounded-2xl border-2 px-2.5 text-left text-[15px] font-extrabold transition ${
+          locked
+            ? "border-dashed border-[var(--sp-line)] text-[var(--sp-muted)] hover:border-[var(--sp-pink-line)] hover:bg-[var(--sp-pink-bg)]"
+            : onPersonal && !open
+              ? "border-[var(--sp-purple-deep)] bg-[var(--sp-lav)] text-[var(--sp-purple-deep)]"
+              : "border-transparent text-[var(--sp-ink)] hover:border-[var(--sp-line)] hover:bg-[var(--sp-surface)]"
+        }`}
+      >
+        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border ${locked ? "border-[var(--sp-line)] bg-[var(--sp-surface-2)]" : "border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] text-[#33094a]"}`}>
+          <IconBook size={17} />
+        </span>
+        <span className="flex-1">{tx("Ôn tập cá nhân")}</span>
+        {locked ? (
+          <IconLock size={16} />
+        ) : (
+          <IconChevronDown size={16} className={`text-[var(--sp-muted)] transition ${open ? "rotate-180" : ""}`} />
+        )}
+      </button>
+      {locked && (
+        <p className="mt-1.5 px-3 text-[12px] leading-snug text-[var(--sp-muted)]">{tx("Mua gói hoặc dùng thử để mở kế hoạch, tài liệu, flashcard và bài kiểm tra.")}</p>
+      )}
+      {open && (
+        <div className="ml-3 mt-1 border-l-2 border-[var(--sp-line)] pl-1.5">
+          {NAV_GROUPS.filter((g) => g.key !== "connect").map((group) => (
+            <div key={group.key}>
+              <p className="mb-1 mt-2.5 px-2 text-[10px] font-extrabold uppercase tracking-[0.2em] text-[var(--sp-soft)]">{group.label}</p>
+              <nav className="flex flex-col gap-1" aria-label={group.label}>
+                {items
+                  .filter((item) => item.group === group.key)
+                  .map((item) => (
+                    <SideLink
+                      key={item.href}
+                      href={item.href}
+                      active={isActivePath(pathname, item)}
+                      icon={item.icon}
+                      badge={item.isNew && !seenByHref[item.href] ? tx("Mới") : undefined}
+                    >
+                      {item.name}
+                    </SideLink>
+                  ))}
+              </nav>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -310,6 +449,9 @@ function UserMenu({ userName, onOpenHouse, onSignOut }: { userName: string; onOp
   // Khảo sát NPS: hiện mục góp ý khi đã học xong buổi đầu (hoặc đã gửi), chấm hồng khi chưa gửi
   const nps = useNps().status;
   const npsPending = Boolean(nps?.eligible && !nps.submitted);
+  // Chưa kích hoạt gói: Nhà của Starly và góp ý bị khoá (xám, không bấm được)
+  const locked = usePersonalLocked();
+  const lockedClass = `${itemClass} cursor-not-allowed !text-[var(--sp-soft)] opacity-70 hover:!bg-transparent`;
 
   return (
     <div ref={rootRef} className="relative">
@@ -337,19 +479,46 @@ function UserMenu({ userName, onOpenHouse, onSignOut }: { userName: string; onOp
           role="menu"
           className="absolute right-0 top-[calc(100%+10px)] z-30 w-[270px] rounded-[18px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] p-2 shadow-[4px_4px_0_var(--sp-purple-deep)]"
         >
+          {COMMUNITY_ENABLED && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => { setOpen(false); router.push("/profile/me"); }}
+              className="mb-1.5 flex w-full items-center gap-2.5 rounded-xl bg-[var(--sp-lav)] p-2.5 text-left hover:brightness-[0.98]"
+            >
+              <UserAvatar size={40} className="border-2 border-[var(--sp-purple-deep)]" />
+              <span className="min-w-0 leading-tight">
+                <b className="block truncate text-[14px] text-[var(--sp-ink)]">{userName}</b>
+                <span className="text-[12px] font-bold text-[var(--sp-peri-dark)]">{tx("Xem trang cá nhân của bạn →")}</span>
+              </span>
+            </button>
+          )}
           <button type="button" role="menuitem" className={itemClass} onClick={() => { setOpen(false); router.push("/settings"); }}>
             <IconUser size={17} /> {tx("Tài khoản & cài đặt")}
           </button>
+          {locked ? (
+            <>
+              <div role="menuitem" aria-disabled="true" title={tx("Kích hoạt gói để mở")} className={lockedClass}>
+                <span className="w-[17px] text-center grayscale">🏠</span> {tx("Nhà của Starly")}
+                <IconLock size={14} className="ml-auto" />
+              </div>
+              <div role="menuitem" aria-disabled="true" title={tx("Kích hoạt gói để mở")} className={lockedClass}>
+                <span className="w-[17px] text-center grayscale">💬</span> {tx("Đánh giá Starly")}
+                <IconLock size={14} className="ml-auto" />
+              </div>
+            </>
+          ) : (
           <button type="button" role="menuitem" className={itemClass} onClick={() => { setOpen(false); onOpenHouse(); }}>
-            <span className="w-[17px] text-center">🏠</span> {tx("Nhà của Pilot")}
+            <span className="w-[17px] text-center">🏠</span> {tx("Nhà của Starly")}
           </button>
-          {npsPending && (
+          )}
+          {!locked && npsPending && (
             <button type="button" role="menuitem" className={`${itemClass} !text-[var(--sp-purple-deep)]`} onClick={() => { setOpen(false); openNps(); }}>
-              <span className="w-[17px] text-center">💬</span> {tx("Góp ý cho StudyPilot")}
+              <span className="w-[17px] text-center">💬</span> {tx("Góp ý cho Starly")}
               <span className="ml-auto whitespace-nowrap rounded-full bg-[var(--sp-pink-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sp-pink-dark)]">{tx("30 giây")}</span>
             </button>
           )}
-          {nps?.submitted && (
+          {!locked && nps?.submitted && (
             <div role="menuitem" aria-disabled="true" className={`${itemClass} cursor-default !text-[var(--sp-muted)] hover:!bg-transparent`}>
               <span className="w-[17px] text-center">💬</span> {tx("Đã gửi đánh giá")}
               <span className="ml-auto rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800">✓</span>
@@ -386,6 +555,10 @@ function SignedInShell({
   const [strip, setStrip] = useState(false);
   const bgMotion = useBgMotion();
   const closeHouse = useCallback(() => setHouseOpen(false), []);
+  const packsSeen = usePackStore().seen;
+  const personalLocked = usePersonalLocked();
+  const communitySeen = useCommunity().seen;
+  const seenByHref: Record<string, boolean> = { "/study-packs": packsSeen, "/community": communitySeen };
   const openHouse = useCallback(() => setHouseOpen(true), []);
 
   useEffect(() => {
@@ -404,32 +577,59 @@ function SignedInShell({
     <div className="min-h-screen text-[var(--sp-ink)]">
       {bgMotion && <StudyBackdrop onStrip={setStrip} />}
       <NpsSurvey pathname={pathname} />
+      <SubjectDonePopup />
+      <StarlyLoaderFinisher />
 
       {/* Sidebar (máy tính) */}
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-[272px] flex-col overflow-y-auto border-r border-[var(--sp-line)] bg-[var(--sp-sidebar)] px-[18px] pb-[18px] pt-[26px] lg:flex">
-        <div className="mb-5 px-1">
+        <div className="-mt-2 mb-4 px-1">
           <Logo />
         </div>
 
-        {NAV_GROUPS.map((group) => (
+        {COMMUNITY_FIRST ? (
+          <>
+            <nav className="flex flex-col gap-1" aria-label={tx("Cộng đồng")}>
+              {topItems().map((item) => (
+                  <SideLink
+                    key={item.href}
+                    href={item.href}
+                    active={isActivePath(pathname, item)}
+                    icon={item.icon}
+                    badge={item.isNew && !seenByHref[item.href] ? tx("Mới") : undefined}
+                  >
+                    {item.name}
+                  </SideLink>
+                ))}
+            </nav>
+            <PersonalSection pathname={pathname} seenByHref={seenByHref} />
+          </>
+        ) : (
+          NAV_GROUPS.map((group) => (
           <div key={group.key}>
             <p className="mb-1.5 mt-3.5 px-3 text-[10.5px] font-extrabold uppercase tracking-[0.2em] text-[var(--sp-soft)]">{group.label}</p>
             <nav className="flex flex-col gap-1" aria-label={group.label}>
               {navigation
                 .filter((item) => item.group === group.key)
                 .map((item) => (
-                  <SideLink key={item.href} href={item.href} active={isActivePath(pathname, item)} icon={item.icon}>
+                  <SideLink
+                    key={item.href}
+                    href={item.href}
+                    active={isActivePath(pathname, item)}
+                    icon={item.icon}
+                    badge={item.isNew && !seenByHref[item.href] ? tx("Mới") : undefined}
+                  >
                     {item.name}
                   </SideLink>
                 ))}
             </nav>
           </div>
-        ))}
+          ))
+        )}
 
         <div className="min-h-6 flex-1" />
 
         {/* Cài đặt mở từ menu tài khoản ở góc trên */}
-        <HouseCard onOpen={openHouse} />
+        <HouseCard onOpen={openHouse} locked={personalLocked} />
       </aside>
 
       <div className="min-h-screen lg:ml-[272px]">
@@ -440,7 +640,7 @@ function SignedInShell({
               <Logo compact />
             </div>
             <div className="hidden min-w-0 sm:block">
-              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--sp-soft)]">StudyPilot</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--sp-soft)]">Starly</p>
               <p className="truncate text-[15px] font-bold text-[var(--sp-ink)]">
                 {pageTitle(pathname)}
                 <span className="ml-1.5 text-[13px] font-semibold text-[var(--sp-muted)]">· {today}</span>
@@ -449,6 +649,7 @@ function SignedInShell({
           </div>
 
           <div className="flex items-center gap-2.5">
+            <StarsWallet />
             <PlanWallet />
             <NotificationBell />
             <UserMenu userName={userName} onOpenHouse={openHouse} onSignOut={onSignOut} />
@@ -460,7 +661,35 @@ function SignedInShell({
           className="flex gap-2 overflow-x-auto border-b border-[var(--sp-line)] bg-[var(--sp-sidebar)] px-4 py-3 lg:hidden"
           aria-label={tx("Điều hướng chính")}
         >
-          {navigation.map((item) => {
+          {COMMUNITY_FIRST && personalLocked && (
+            <>
+              {topItems().map((item) => (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`flex shrink-0 items-center gap-1.5 rounded-xl border-2 px-3 py-2 text-xs font-semibold ${
+                      isActivePath(pathname, item)
+                        ? "border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-white shadow-[2px_2px_0_var(--sp-purple-deep)]"
+                        : "border-[var(--sp-line)] bg-white text-[var(--sp-text-2)]"
+                    }`}
+                  >
+                    <item.icon size={15} />
+                    {item.name}
+                  </Link>
+                ))}
+              <button
+                type="button"
+                onClick={openPlans}
+                className="flex shrink-0 items-center gap-1.5 rounded-xl border-2 border-[var(--sp-line)] bg-white px-3 py-2 text-xs font-semibold text-[var(--sp-muted)]"
+              >
+                <IconLock size={14} /> {tx("Ôn tập cá nhân")}
+              </button>
+            </>
+          )}
+          {!(COMMUNITY_FIRST && personalLocked) && [
+            ...(COMMUNITY_FIRST ? topItems() : []),
+            ...navigation.filter((item) => !(COMMUNITY_FIRST && isTopItem(item))),
+          ].map((item) => {
             const isActive = isActivePath(pathname, item);
             const Icon = item.icon;
 
@@ -482,10 +711,11 @@ function SignedInShell({
           })}
           <button
             type="button"
-            onClick={openHouse}
-            className="flex shrink-0 items-center gap-1.5 rounded-xl border-2 border-[var(--sp-line)] bg-white px-3 py-2 text-xs font-semibold text-[var(--sp-text-2)]"
+            onClick={personalLocked ? undefined : openHouse}
+            disabled={personalLocked}
+            className="flex shrink-0 items-center gap-1.5 rounded-xl border-2 border-[var(--sp-line)] bg-white px-3 py-2 text-xs font-semibold text-[var(--sp-text-2)] disabled:cursor-not-allowed disabled:opacity-50 disabled:grayscale"
           >
-            🏠 {tx("Nhà của Pilot")}
+            🏠 {tx("Nhà của Starly")} {personalLocked && <IconLock size={13} />}
           </button>
         </nav>
 

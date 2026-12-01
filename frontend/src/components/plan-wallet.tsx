@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { usePathname, useRouter } from "next/navigation";
+import { COMMUNITY_FIRST, OPEN_PLANS_EVENT, beginSignOut, isPersonalPath, setPersonalLocked } from "@/lib/access";
 import { IconCheck, IconChevronLeft, IconX } from "@/components/icons";
+import { getAuthClient } from "@/lib/auth";
 import { tx } from "@/lib/i18n";
 import {
   ADDON_MAX_PER_SUBJECT,
@@ -79,6 +82,21 @@ export default function PlanWallet() {
     reload();
   }, [reload]);
 
+  const pathname = usePathname();
+  const router = useRouter();
+
+  // Báo cho thanh bên / menu biết tài khoản chưa kích hoạt (để khoá Ôn tập cá nhân, Nhà của Starly)
+  useEffect(() => {
+    setPersonalLocked(wallet ? Boolean(wallet.locked) : null);
+  }, [wallet]);
+
+  // Nút "Ôn tập cá nhân" khi chưa kích hoạt: mở bảng gói
+  useEffect(() => {
+    const onOpen = () => setModal({ view: "plans" });
+    window.addEventListener(OPEN_PLANS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_PLANS_EVENT, onOpen);
+  }, []);
+
   const close = useCallback(() => {
     setOpen(false);
     setGain(null); // nhãn "+N lượt" chỉ hiện một lần
@@ -125,7 +143,11 @@ export default function PlanWallet() {
   }
 
   const locked = Boolean(wallet.locked);
-  const showModal = locked || modal !== null;
+  // Bật Cộng đồng: chưa kích hoạt chỉ bị chặn ở các trang Ôn tập cá nhân, và bảng gói đóng được (✕).
+  // Tắt Cộng đồng: như cũ, bảng gói bắt buộc ở mọi trang.
+  const blockedHere = locked && (!COMMUNITY_FIRST || isPersonalPath(pathname));
+  const closable = !locked || COMMUNITY_FIRST;
+  const showModal = blockedHere || modal !== null;
   const empty = wallet.credits <= 0;
   const planModal = showModal
     ? createPortal(
@@ -134,11 +156,14 @@ export default function PlanWallet() {
           key="plan-modal"
           wallet={wallet}
           locked={locked}
+          closable={closable}
           initialView={modal?.view ?? "plans"}
           addonFor={modal?.addonFor}
           onClose={() => {
-            if (locked) return;
+            if (!closable) return;
             setModal(null);
+            // Đóng khi đang ở trang Ôn tập cá nhân mà chưa kích hoạt: về Cộng đồng
+            if (locked && isPersonalPath(pathname)) router.push("/community");
           }}
           onWallet={(next, nextGain) => {
             // Giữ cửa sổ mở để xem kết quả kể cả khi vừa mở khoá trang chủ
@@ -159,6 +184,16 @@ export default function PlanWallet() {
   // Cửa sổ gói luôn nằm cùng một chỗ trong cây để khi vừa mở khoá vẫn giữ màn "Đã kích hoạt".
   return (
     <div ref={ref} className="relative">
+      {locked && COMMUNITY_FIRST && (
+        <button
+          type="button"
+          onClick={() => setModal({ view: "plans" })}
+          className="flex h-10 items-center gap-2 rounded-xl border border-[var(--sp-pink-line)] bg-[var(--sp-pink-bg)] px-3 text-[13.5px] font-bold text-[var(--sp-pink-dark)]"
+        >
+          <IconTicket />
+          <span className="hidden sm:inline">{tx("Kích hoạt gói")}</span>
+        </button>
+      )}
       {!locked && (
       <button
         type="button"
@@ -302,6 +337,7 @@ type ResultRow = { label: string; before: string; after: string };
 function PlanModal({
   wallet,
   locked,
+  closable = !locked,
   initialView,
   addonFor,
   onClose,
@@ -310,6 +346,8 @@ function PlanModal({
 }: {
   wallet: Wallet;
   locked: boolean;
+  /* Có nút ✕ / bấm ra ngoài để đóng (mặc định: chỉ khi đã kích hoạt) */
+  closable?: boolean;
   initialView: "plans" | "redeem";
   addonFor?: string;
   onClose: () => void;
@@ -337,6 +375,8 @@ function PlanModal({
   const [code, setCode] = useState("");
   const [codeError, setCodeError] = useState("");
   const [redeemed, setRedeemed] = useState<RedeemResult | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const router = useRouter();
   const snapshot = useRef<Wallet>(wallet);
 
   const trialOffer = wallet.trial_offer?.active ? wallet.trial_offer : null;
@@ -350,11 +390,11 @@ function PlanModal({
   const locking = Boolean(order) || Boolean(paidCourse) || Boolean(addonRows);
 
   useEffect(() => {
-    if (locked) return;
+    if (!closable) return;
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [locked, onClose]);
+  }, [closable, onClose]);
 
   const afterPaid = useCallback(
     async (activationCode: string | null) => {
@@ -473,7 +513,7 @@ function PlanModal({
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(36,18,58,0.45)] p-3 backdrop-blur-[6px]"
-      onMouseDown={(event) => !locked && event.target === event.currentTarget && onClose()}
+      onMouseDown={(event) => closable && event.target === event.currentTarget && onClose()}
     >
       <div
         role="dialog"
@@ -483,6 +523,24 @@ function PlanModal({
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--sp-line)] px-6 py-4">
           <div className="flex items-center gap-3.5">
+            {locked && !closable && view === "plans" && (
+              <button
+                type="button"
+                disabled={leaving}
+                onClick={async () => {
+                  // Đăng xuất rồi về trang đăng nhập (đổi tài khoản khác)
+                  setLeaving(true);
+                  beginSignOut();
+                  await getAuthClient()?.auth.signOut().catch(() => undefined);
+                  router.replace("/login");
+                }}
+                aria-label={tx("Quay lại trang đăng nhập")}
+                className="flex h-11 items-center gap-1 rounded-xl border border-[var(--sp-line)] pl-2 pr-3.5 text-[13.5px] font-bold text-[var(--sp-text-2)] disabled:opacity-50"
+              >
+                <IconChevronLeft size={18} />
+                {leaving ? tx("Đang thoát...") : tx("Đăng nhập")}
+              </button>
+            )}
             {view === "redeem" && !redeemed && (
               <button
                 type="button"
@@ -501,7 +559,16 @@ function PlanModal({
               <p className="text-[13.5px] text-[var(--sp-muted)]">{subtitle}</p>
             </div>
           </div>
-          {locked ? (
+          {locked && closable ? (
+            <div className="flex items-center gap-2">
+              <span className="hidden items-center gap-1.5 rounded-full bg-[var(--sp-pink-bg)] px-3 py-1.5 text-[12.5px] font-bold text-[var(--sp-pink-dark)] sm:inline-flex">
+                🔒 {tx("Kích hoạt để mở Ôn tập cá nhân")}
+              </span>
+              <button type="button" aria-label={tx("Đóng")} onClick={onClose} className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--sp-line)] text-[var(--sp-text-2)]">
+                <IconX size={16} />
+              </button>
+            </div>
+          ) : locked ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--sp-pink-bg)] px-3 py-1.5 text-[12.5px] font-bold text-[var(--sp-pink-dark)]">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <rect x="4" y="11" width="16" height="10" rx="2" />
@@ -666,7 +733,7 @@ function PlanModal({
                         <path d="m3 7 9 6 9-6" />
                       </svg>
                       <p className="text-[13.5px] leading-snug text-[var(--sp-purple-deep)]">
-                        {tx("Thanh toán xong, StudyPilot gửi mã kích hoạt {0} ký tự vào Gmail của bạn. Nhập mã lúc bạn muốn bắt đầu học; thời hạn 6 tháng tính từ lúc kích hoạt.", [CODE_LENGTH])}
+                        {tx("Thanh toán xong, Starly gửi mã kích hoạt {0} ký tự vào Gmail của bạn. Mã không hết hạn, nhập lúc bạn muốn bắt đầu học; gói dùng 6 tháng tính từ lúc kích hoạt.", [CODE_LENGTH])}
                       </p>
                     </div>
                   )}
@@ -733,7 +800,7 @@ function PlanModal({
                   <div className="flex flex-col gap-1.5 rounded-[18px] border-2 border-emerald-700 bg-emerald-50 p-4">
                     <p className="text-[18px] font-bold text-emerald-900">{tx("Thanh toán thành công")}</p>
                     <p className="text-[14.5px] leading-relaxed text-emerald-900">
-                      {tx("Mã kích hoạt {0} đã được gửi vào Gmail của bạn. Mã chỉ dùng cho tài khoản này, nhập lúc nào cũng được trong 6 tháng.", [tx(pack.name)])}
+                      {tx("Mã kích hoạt {0} đã được gửi vào Gmail của bạn. Mã chỉ dùng cho tài khoản này và không hết hạn, nhập lúc nào bạn muốn bắt đầu học.", [tx(pack.name)])}
                     </p>
                     {paidCourse.code && (
                       <p className="mt-1 text-[13px] text-emerald-900">
@@ -752,7 +819,7 @@ function PlanModal({
                   >
                     {locked ? tx("Nhập mã để vào học") : tx("Nhập mã ngay")}
                   </button>
-                  {!locked && (
+                  {closable && (
                     <button type="button" onClick={onClose} className="self-center py-1 text-[13.5px] font-bold text-[var(--sp-muted)]">
                       {tx("Để sau")}
                     </button>

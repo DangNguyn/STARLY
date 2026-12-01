@@ -1,6 +1,7 @@
 "use client";
 
-import BrandMark from "@/components/brand-mark";
+import { homeAfterLogin } from "@/lib/access";
+import { BrandLogo } from "@/components/brand-mark";
 import { currentLang, tx } from "@/lib/i18n";
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
@@ -33,13 +34,13 @@ const MODE_PATH: Record<AuthMode, string> = {
 
 const ART_TEXT: Record<AuthMode, string> = {
   login: tx("Lập kế hoạch – Học – Ôn thi – Đánh giá trong một không gian duy nhất."),
-  register: tx("Tạo tài khoản StudyPilot để lập kế hoạch, học tập, ôn thi và đánh giá năng lực dễ dàng."),
+  register: tx("Tạo tài khoản Starly để lập kế hoạch, học tập, ôn thi và đánh giá năng lực dễ dàng."),
   forgot: tx("Đừng lo, chỉ cần email bạn đã đăng ký là lấy lại được tài khoản."),
-  verify: tx("Mã 6 số giúp chắc chắn Gmail của bạn có thật, để StudyPilot gửi được lịch nhắc học."),
+  verify: tx("Mã 6 số giúp chắc chắn Gmail của bạn có thật, để Starly gửi được lịch nhắc học."),
 };
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-/* Đăng ký chỉ nhận Gmail để StudyPilot gửi được thông báo học tập */
+/* Đăng ký chỉ nhận Gmail để Starly gửi được thông báo học tập */
 const GMAIL_PATTERN = /^[a-z0-9.+_-]+@(gmail|googlemail)\.com$/i;
 
 /* ================= Khung chung của trang tài khoản ================= */
@@ -77,7 +78,7 @@ export function AuthLayout({ artText, children }: { artText: string; children: R
 function AuthIllustration({
   className,
   src = "/auth-illustration.png",
-  alt = tx("Bạn học sinh đang học với StudyPilot"),
+  alt = tx("Bạn học sinh đang học với Starly"),
 }: {
   className?: string;
   src?: string;
@@ -364,7 +365,7 @@ function ArtPage({ mode }: { mode: BookMode }) {
           {/* Đặt ảnh vào frontend/public/auth-register.png là tự hiện; chưa có ảnh thì dùng hình vẽ SVG */}
           <AuthIllustration
             src="/auth-register.png"
-            alt={tx("Bạn học sinh bắt đầu hành trình học với StudyPilot")}
+            alt={tx("Bạn học sinh bắt đầu hành trình học với Starly")}
             className="mx-auto max-h-full w-full max-w-[440px] object-contain"
           />
         </div>
@@ -481,16 +482,7 @@ function FormPage({
 
       {/* Logo */}
       <Link href="/" tabIndex={ghost ? -1 : undefined} className="flex w-fit items-center gap-3">
-        <BrandMark />
-        <span>
-          <span className="block font-[family-name:var(--font-sp-display)] text-[26px] leading-none text-[var(--sp-purple)]">
-            StudyPilot
-          </span>
-          <span className="mt-1 block text-[12px] font-medium text-[var(--sp-muted)] [@media(max-height:760px)]:hidden">
-
-            {tx("Học đúng cách hơn mỗi ngày")}
-          </span>
-        </span>
+        <BrandLogo width={184} />
       </Link>
 
       <div key={`${mode}-${shake}`} className={`flex flex-1 flex-col justify-center ${shake > 0 ? "sp-shake" : fadeIn && !ghost ? "sp-fade-in" : ""}`}>
@@ -500,7 +492,7 @@ function FormPage({
         {mode === "forgot" && (
           <p className="mt-2 text-[14px] leading-6 text-[var(--sp-muted)]">
 
-            {tx("Nhập email đã đăng ký, StudyPilot sẽ gửi link để bạn đặt mật khẩu mới.")}
+            {tx("Nhập email đã đăng ký, Starly sẽ gửi link để bạn đặt mật khẩu mới.")}
           </p>
         )}
         {mode === "verify" && (
@@ -793,7 +785,7 @@ export default function AuthScreen({ initialMode }: { initialMode: "login" | "re
       if (done) return;
       done = true;
       const next = searchParams.get("next");
-      const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
+      const target = homeAfterLogin(next);
       startLoginSplash();
       window.setTimeout(() => router.replace(target), SPLASH_COVER_MS);
     };
@@ -982,7 +974,7 @@ export default function AuthScreen({ initialMode }: { initialMode: "login" | "re
             setCode("");
             setResendIn(60);
             await flipTo("verify");
-            setNotice(tx("Gmail này chưa được xác nhận. StudyPilot vừa gửi mã mới cho bạn."));
+            setNotice(tx("Gmail này chưa được xác nhận. Starly vừa gửi mã mới cho bạn."));
             return;
           }
           throw error;
@@ -1093,7 +1085,7 @@ export default function AuthScreen({ initialMode }: { initialMode: "login" | "re
     setSubmitting(false);
     setSuccess(true);
     const next = searchParams.get("next");
-    const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
+    const target = homeAfterLogin(next);
     if (wide && !prefersReducedMotion()) {
       await wait(450);
       setMotion("closing");

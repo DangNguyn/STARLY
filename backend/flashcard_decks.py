@@ -62,7 +62,7 @@ CARD_SCHEMA = {
 }
 
 SYSTEM_PROMPT = (
-    "Bạn là trợ lý AI StudyPilot, soạn flashcard giúp sinh viên ghi nhớ kiến thức. "
+    "Bạn là trợ lý AI Starly, soạn flashcard giúp sinh viên ghi nhớ kiến thức. "
     "Chỉ dùng thông tin có trong tài liệu, không bịa thêm."
 )
 

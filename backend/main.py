@@ -17,7 +17,10 @@ from document_processor import count_text_pages, extract_text, split_into_chunks
 import plan_limits
 import billing
 from billing import router as billing_router
+import study_packs
+from study_packs import router as study_packs_router
 from feedback import router as feedback_router
+from stars import record_study_seconds, router as stars_router
 from groq_client import generate_text
 from ai_text import generate_light_text
 from claude_client import generate_claude_text
@@ -44,8 +47,8 @@ from practice_questions import (
 from supabase_client import supabase
 from content_language import fill_blank_rule, language_rule, plan_language
 from auth import auth_middleware, current_user_id
-from ai_usage import link_preview_usage, record_document, set_usage_document
-from score_rules import PASS_SCORE, WEAK_BELOW, is_pass, mastery_for_score, review_tier
+from ai_usage import link_preview_usage, record_document, set_usage_document, set_usage_exam_plan
+from score_rules import PASS_SCORE, RETAKE_ONCE, RETAKE_REQUIRED, WEAK_BELOW, is_pass, mastery_for_score, review_tier
 from email_notifications import router as notifications_router, start_scheduler
 from keep_alive import start_keep_alive
 from mindmaps import router as mindmaps_router
@@ -316,8 +319,8 @@ def generate_study_dates(
 
 # Khởi tạo ứng dụng
 app = FastAPI(
-    title="StudyPilot API",
-    description="Backend cho nền tảng học tập StudyPilot",
+    title="Starly API",
+    description="Backend cho nền tảng học tập Starly",
     version="1.0.0"
 )
 
@@ -346,7 +349,9 @@ app.include_router(notifications_router)
 app.include_router(mindmaps_router)
 app.include_router(flashcard_decks_router)
 app.include_router(billing_router)
+app.include_router(study_packs_router)
 app.include_router(feedback_router)
+app.include_router(stars_router)
 
 
 @app.on_event("startup")
@@ -504,7 +509,7 @@ class QuizAnswerCreate(BaseModel):
 @app.get("/")
 def home():
     return {
-        "message": "Welcome to StudyPilot!",
+        "message": "Welcome to Starly!",
         "status": "running"
     }
 
@@ -519,7 +524,7 @@ def health_check():
 @app.get("/api/message")
 def get_message():
     return {
-        "message": "Xin chào! Đây là dữ liệu từ StudyPilot Backend.",
+        "message": "Xin chào! Đây là dữ liệu từ Starly Backend.",
         "source": "FastAPI",
         "status": "success"
     }
@@ -1310,7 +1315,8 @@ def _final_lock_for_plan(exam_plan_id) -> dict | None:
     Kế hoạch đang khoá chờ bài tổng hợp, nếu có. Trả về buổi chờ đầu tiên, kèm
     "pending" là MỌI buổi đang chờ: buổi nào trong đó cũng vào ôn và làm được.
     """
-    if not exam_plan_id:
+    if not exam_plan_id or not RETAKE_REQUIRED:
+        # Không còn bắt buộc bài tổng hợp 20 câu: kế hoạch không bao giờ bị khoá theo điểm
         return None
     try:
         plans = (
@@ -1767,6 +1773,29 @@ def set_review_date(review_plan_id: UUID, request: ReviewDateRequest):
         )
 
 
+def _is_pack_plan(exam_plan_id) -> bool:
+    """Kế hoạch thuộc gói ôn có sẵn (study pack) thì chỉ kiểm tra 1 lần. Chưa có cột `source` thì coi là môn tự tạo."""
+    if not exam_plan_id:
+        return False
+    try:
+        rows = (
+            supabase.table("exam_plans").select("source").eq("id", str(exam_plan_id))
+            .eq("user_id", current_user_id()).limit(1).execute()
+        ).data or []
+    except Exception:
+        return False
+    return bool(rows) and str(rows[0].get("source") or "") == "study_pack"
+
+
+def _quiz_submitted(quiz_id) -> bool:
+    if not quiz_id:
+        return False
+    return bool((
+        supabase.table("quiz_attempts").select("id").eq("quiz_id", str(quiz_id))
+        .eq("user_id", current_user_id()).eq("status", "submitted").limit(1).execute()
+    ).data)
+
+
 @app.post("/api/quiz-attempts/{attempt_id}/ensure-retake")
 def ensure_retake_for_attempt(attempt_id: UUID):
     """
@@ -1789,6 +1818,9 @@ def ensure_retake_for_attempt(attempt_id: UUID):
         attempt = attempt_rows[0]
         score = float(attempt.get("score") or 0)
 
+        if not RETAKE_REQUIRED and not RETAKE_ONCE:
+            return {"message": "Bài kiểm tra chỉ làm 1 lần, không có bài kiểm tra lại.", "retake": None}
+
         if is_pass(score):
             return {"message": "Bài đạt từ 80%, không cần kiểm tra lại.", "retake": None}
 
@@ -1797,9 +1829,25 @@ def ensure_retake_for_attempt(attempt_id: UUID):
             return {"message": "Bài tổng hợp không có bài kiểm tra lại.", "retake": None}
 
         original_quiz_id, own_plan = _resolve_original_quiz(attempt["quiz_id"])
+
+        if not RETAKE_REQUIRED:
+            # Kiểm tra lại 1 lần (môn tự tạo): lượt này đã là bài kiểm tra lại, hoặc gói ôn có sẵn → không có thêm
+            if own_plan:
+                return {"message": "Bạn đã dùng lượt kiểm tra lại của buổi này.", "retake": None}
+            exam_rows = (
+                supabase.table("quizzes").select("exam_plan_id").eq("id", str(original_quiz_id)).limit(1).execute()
+            ).data or []
+            if _is_pack_plan(exam_rows[0].get("exam_plan_id") if exam_rows else None):
+                return {"message": "Gói ôn có sẵn chỉ kiểm tra 1 lần.", "retake": None}
+
         plan = own_plan or _find_retake_plan_for_quiz(original_quiz_id)
 
         if plan:
+            if not RETAKE_REQUIRED and plan.get("retake_quiz_id"):
+                if _quiz_submitted(plan["retake_quiz_id"]):
+                    return {"message": "Bạn đã dùng lượt kiểm tra lại của buổi này.", "retake": None}
+                if plan.get("status") != "in_progress":
+                    _update_review_plan(plan["id"], {"status": "in_progress"})
             return {"message": "Đã có bài kiểm tra lại.", "retake_quiz_id": plan.get("retake_quiz_id")}
 
         try:
@@ -1890,6 +1938,9 @@ def ensure_retake_for_attempt(attempt_id: UUID):
             retake_quiz_id = retake_quiz.get("quiz_id")
 
         _finalize_retake(plan, retake_quiz_id, original_quiz_id)
+        if not RETAKE_REQUIRED:
+            # Không bắt ôn trước: bài kiểm tra lại mở ngay, làm 1 lần
+            _update_review_plan(plan["id"], {"status": "in_progress"})
 
         return {"message": "Đã tạo bài kiểm tra lại!", "retake_quiz_id": retake_quiz_id}
 
@@ -2796,6 +2847,10 @@ def start_study_session(session_id: UUID):
             allow_session_id=session_id,
         )
 
+        # Gói ôn có sẵn đã hết hạn: xem lại phần đã học được, không bắt đầu buổi mới
+        if current_status == "scheduled" and study_packs.pack_expired_for_plan(_exam_plan_id_for_session(study_session)):
+            raise HTTPException(status_code=403, detail=study_packs.EXPIRED_REASON)
+
         # 2. Kiểm tra ngày học và kế hoạch tương ứng
         scheduled_value = study_session.get("scheduled_start")
 
@@ -3090,6 +3145,9 @@ def record_study_activity(
                     "Vui lòng thử lại."
                 )
             )
+
+        # Sao Starly: cộng giây học vào ngày hôm nay để tính chuỗi (học từ 30 giây là giữ chuỗi)
+        record_study_seconds(current_user_id(), credited_seconds, now)
 
         return {
             "message": (
@@ -3910,6 +3968,13 @@ def get_study_material_download_url(material_id: UUID):
 
         material = material_response.data[0]
 
+        # Gói ôn soạn sẵn không có file gốc trên Storage
+        if str(material.get("storage_path") or "").startswith("study-packs/"):
+            raise HTTPException(
+                status_code=404,
+                detail="Gói ôn soạn sẵn không có file gốc. Bạn xem lại nội dung trong bài học của buổi đó nhé."
+            )
+
         # 2. Tạo đường dẫn tải tạm thời có hiệu lực 1 giờ
         signed_response = (
             supabase
@@ -4263,6 +4328,7 @@ def generate_flashcards(request: FlashcardGenerateRequest):
             )
 
         topic = topic_response.data[0]
+        set_usage_exam_plan(topic.get("exam_plan_id"))
 
         if str(topic.get("source_material_id")) != str(request.material_id):
             raise HTTPException(
@@ -4347,7 +4413,7 @@ def generate_flashcards(request: FlashcardGenerateRequest):
 
         # 5. Chuẩn bị prompt tạo Flashcard
         prompt = f"""
-Bạn là trợ lý AI StudyPilot, chuyên tạo Flashcard
+Bạn là trợ lý AI Starly, chuyên tạo Flashcard
 giúp sinh viên ghi nhớ kiến thức từ tài liệu học tập.
 
 CHỦ ĐỀ:
@@ -4638,7 +4704,7 @@ def start_quiz(quiz_id: UUID):
                     status_code=403,
                     detail=(
                         "Bài kiểm tra kiến thức chỉ được làm 1 lần. Hãy xem kết quả "
-                        "hoặc làm bài kiểm tra lại của ngày học này."
+                        + ("hoặc làm bài kiểm tra lại của ngày học này." if RETAKE_REQUIRED else "và xem lại câu sai.")
                     )
                 )
 
@@ -4702,6 +4768,12 @@ def start_quiz(quiz_id: UUID):
                     )
 
                 review_plan = review_response.data[0]
+
+                if not RETAKE_REQUIRED and _quiz_submitted(quiz_id):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Bài kiểm tra lại chỉ làm 1 lần. Hãy xem kết quả và đánh giá.",
+                    )
 
                 if review_plan.get("status") != "in_progress":
                     raise HTTPException(
@@ -5966,6 +6038,7 @@ def _generate_quiz(request: QuizGenerateRequest):
             )
 
         material = material_response.data[0]
+        set_usage_exam_plan(material.get("exam_plan_id"))
 
         if material["material_type"] != "textbook":
             raise HTTPException(
@@ -6145,7 +6218,7 @@ def _generate_quiz(request: QuizGenerateRequest):
 
         # 5. Tạo prompt cho Groq AI
         prompt = f"""
-Bạn là trợ lý AI của StudyPilot, chuyên tạo câu hỏi
+Bạn là trợ lý AI của Starly, chuyên tạo câu hỏi
 trắc nghiệm phục vụ sinh viên ôn thi.
 
 Dựa trên các chủ đề và nội dung giáo trình sau:
@@ -7538,6 +7611,34 @@ def get_quizzes(exam_plan_id: UUID | None = None):
 
             quiz["is_unlocked"] = is_unlocked
             quiz["lock_reason"] = lock_reason
+
+        # Không bắt buộc kiểm tra lại (01/12/2026): ẩn bài kiểm tra lại / bài tổng hợp cũ chưa làm,
+        # chỉ giữ bài đã nộp để xem lại kết quả.
+        if not RETAKE_REQUIRED:
+            extra_ids = [str(q["id"]) for q in quizzes if q.get("is_retake") or q.get("is_final")]
+            # bài kiểm tra lại vừa mở (in_progress, chưa nộp) vẫn hiện để làm
+            done_extra = set()
+            for start in range(0, len(extra_ids), 100):
+                rows = (
+                    supabase.table("quiz_attempts")
+                    .select("quiz_id")
+                    .eq("user_id", current_user_id())
+                    .eq("status", "submitted")
+                    .in_("quiz_id", extra_ids[start:start + 100])
+                    .execute()
+                ).data or []
+                done_extra.update(str(row["quiz_id"]) for row in rows)
+            quizzes = [
+                q for q in quizzes
+                if not (q.get("is_retake") or q.get("is_final"))
+                or str(q["id"]) in done_extra
+                or (RETAKE_ONCE and not q.get("is_final") and q.get("review_status") == "in_progress")
+            ]
+            for q in quizzes:
+                if q.get("is_retake") and str(q["id"]) in done_extra:
+                    q["is_unlocked"] = False
+                    q["lock_reason"] = "Bài kiểm tra lại chỉ làm 1 lần và đã nộp."
+            quiz_ids = [str(q["id"]) for q in quizzes]
 
         # Số câu của từng bài (hiển thị trên thẻ bài kiểm tra)
         try:
@@ -9006,6 +9107,13 @@ CẤU TRÚC:
                 _update_review_plan(existing_retake_plan["id"], {"status": "completed", "needs_attention": False})
                 review_plan["status"] = "completed"
 
+            elif not RETAKE_REQUIRED and existing_retake_plan.get("status") != "completed":
+                # Bài kiểm tra lại cũ (trước 01/12/2026) chưa đạt: kết thúc buổi ôn, chỉ gắn cờ
+                # "cần chú ý", không tạo bài tổng hợp và không khoá kế hoạch.
+                _update_review_plan(existing_retake_plan["id"], {"status": "completed", "needs_attention": True})
+                review_plan["status"] = "completed"
+                review_plan["needs_attention"] = True
+
             elif existing_retake_plan.get("status") not in ("final_required", "completed"):
                 # 14.1. Bài kiểm tra lại dưới 80%: KHÔNG lặp lại bài ôn nữa.
                 # Tạo bài tổng hợp 20 câu và khoá cả kế hoạch tới khi nộp bài đó.
@@ -9051,9 +9159,10 @@ CẤU TRÚC:
             # /start đã chặn làm lại): giữ nguyên trạng thái buổi ôn.
             review_plan = _find_retake_plan_for_quiz(attempt["quiz_id"])
 
-        elif assessment_persisted and (
+        elif RETAKE_REQUIRED and assessment_persisted and (
             assessment_data["weak_areas"] or not is_pass(score)
         ):
+            # Chỉ chạy khi bật lại luồng bắt buộc ôn + kiểm tra lại (RETAKE_REQUIRED).
             # 14.2. Tạo Review Plan khi có kiến thức yếu hoặc dưới 80%.
 
             weak_areas = assessment_data["weak_areas"]
@@ -9528,7 +9637,7 @@ CẤU TRÚC:
             "assessment_persisted": assessment_persisted,
             "assessment_save_error": assessment_save_error,
             "next_session_unlocked": True,
-            "requires_retake": not is_pass(score),
+            "requires_retake": RETAKE_REQUIRED and not is_pass(score),
             "review_level": _review_level(score),
             # L4: bài ôn trượt → phải ôn lại + làm bài tổng hợp 20 câu
             "final_required": bool(review_plan and review_plan.get("status") == "final_required"),
@@ -10121,6 +10230,20 @@ def get_quiz_attempt_result(attempt_id: UUID):
                     )
                     review_context["original_quiz_id"] = original_quiz_id
                     review_context["retake"] = retake_info
+                    if not RETAKE_REQUIRED:
+                        # Kiểm tra lại 1 lần (môn tự tạo, quiz gốc dưới 80%); gói ôn có sẵn thì không
+                        is_pack = _is_pack_plan(review_context.get("exam_plan_id"))
+                        taken = bool(retake_info) and _quiz_submitted(retake_info["quiz_id"])
+                        eligible = (
+                            RETAKE_ONCE and not is_pack and not final_plan and own_retake_plan is None
+                            and not is_pass(attempt.get("score"))
+                        )
+                        review_context["retake_once"] = {
+                            "available": bool(eligible and not taken),
+                            "taken": taken,
+                            "quiz_id": retake_info["quiz_id"] if retake_info and not taken else None,
+                            "pack": is_pack,
+                        }
                     review_context["review_level"] = _review_level(
                         attempt.get("score")
                     )

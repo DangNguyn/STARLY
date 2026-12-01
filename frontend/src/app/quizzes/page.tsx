@@ -304,7 +304,7 @@ function QuizzesContent() {
     return (
       <SmartLoading
         text={tx("Đang tìm bài kiểm tra của bạn…")}
-        sub={tx("Pilot đang lục từng ngăn bài kiểm tra.")}
+        sub={tx("Starly đang lục từng ngăn bài kiểm tra.")}
         stages={QUIZ_LIST_STAGES}
         continueLabel={tx("Xem bài kiểm tra")}
         done={!loading}

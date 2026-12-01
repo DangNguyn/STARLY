@@ -432,7 +432,7 @@ export default function FlashcardsPage() {
           </div>
 
           {loading || !optionsReady ? (
-            <LoadingMascot bare className="mt-6" text={tx("Đang tải bộ thẻ…")} sub={tx("Pilot đang xếp thẻ đến hạn ôn lên trước.")} />
+            <LoadingMascot bare className="mt-6" text={tx("Đang tải bộ thẻ…")} sub={tx("Starly đang xếp thẻ đến hạn ôn lên trước.")} />
           ) : error ? (
             <div className="mt-6 rounded-[24px] bg-[var(--sp-pink-bg)] px-6 py-10 text-center">
               <p className="font-semibold text-[var(--sp-pink-dark)]">{error}</p>

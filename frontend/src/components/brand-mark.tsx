@@ -1,44 +1,30 @@
 import Image from "next/image";
 
-/* Bông tuyết trắng, viền tím đậm để nổi trên nền xanh */
-function Snowflake({ size = 14, className = "" }: { size?: number; className?: string }) {
-  const arms = [0, 60, 120];
-  return (
-    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden className={className}>
-      {[
-        { stroke: "var(--sp-purple-deep)", width: 4.2 },
-        { stroke: "#ffffff", width: 2 },
-      ].map((layer) => (
-        <g key={layer.stroke} stroke={layer.stroke} strokeWidth={layer.width} strokeLinecap="round" fill="none">
-          {arms.map((angle) => (
-            <g key={angle} transform={`rotate(${angle} 12 12)`}>
-              <path d="M12 2.5v19" />
-              <path d="M9.2 4.6 12 7.2l2.8-2.6M9.2 19.4 12 16.8l2.8 2.6" />
-            </g>
-          ))}
-        </g>
-      ))}
-    </svg>
-  );
-}
-
-/* Logo StudyPilot: Pilot (linh vật) trong ô xanh, bông tuyết góc phải */
+/* Biểu tượng tròn Starly (khỉ đội sao) — dùng khi chỗ hẹp: điện thoại, màn chờ */
 export default function BrandMark({ size = 44, logoAttr = false }: { size?: number; logoAttr?: boolean }) {
   return (
     <span
       {...(logoAttr ? { "data-sp-logo": "" } : {})}
-      className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] shadow-[2px_2px_0_var(--sp-purple-deep)]"
+      className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full"
       style={{ width: size, height: size }}
     >
+      <Image src="/brand/starly-icon.png" alt="" width={size} height={size} priority className="h-full w-full object-contain" />
+    </span>
+  );
+}
+
+/* Logo đầy đủ Starly (khỉ + chữ STARLY + "Học đúng cách hơn mỗi ngày") cho góc trên bên trái */
+export function BrandLogo({ width = 216, logoAttr = false, className = "" }: { width?: number; logoAttr?: boolean; className?: string }) {
+  return (
+    <span {...(logoAttr ? { "data-sp-logo": "" } : {})} className={`block ${className}`} style={{ width }}>
       <Image
-        src="/brand/pilot-noel.png"
-        alt=""
-        width={size}
-        height={size}
+        src="/brand/starly-logo.png"
+        alt="Starly – Học đúng cách hơn mỗi ngày"
+        width={440}
+        height={341}
         priority
-        className="mt-[6%] h-full w-[96%] object-contain"
+        className="h-auto w-full transition-transform duration-300 hover:-rotate-2 hover:scale-[1.03]"
       />
-      <Snowflake size={Math.round(size * 0.34)} className="absolute right-[6%] top-[6%]" />
     </span>
   );
 }

@@ -215,7 +215,7 @@ export default function StudyDayPicker({
           {!examDate ? (
             <p className="mt-5 rounded-2xl bg-[var(--sp-surface-2)] p-4 text-sm text-[var(--sp-muted)]">
 
-              {tx("Chọn ngày thi trước để StudyPilot hiển thị các tuần ôn tập.")}
+              {tx("Chọn ngày thi trước để Starly hiển thị các tuần ôn tập.")}
             </p>
           ) : weeks.length === 0 ? (
             <p className="mt-5 rounded-2xl bg-[var(--sp-pink-bg)] p-4 text-sm text-[var(--sp-pink-dark)]">

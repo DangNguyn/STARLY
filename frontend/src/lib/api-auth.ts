@@ -3,7 +3,7 @@
 import { getAuthClient } from "@/lib/auth";
 
 /**
- * Tự gắn "thẻ đăng nhập" (access token của Supabase) vào mọi lần gọi backend StudyPilot,
+ * Tự gắn "thẻ đăng nhập" (access token của Supabase) vào mọi lần gọi backend Starly,
  * để backend biết ai đang dùng và chỉ trả về dữ liệu của người đó.
  * Các trang vẫn gọi fetch(`${API_URL}/api/...`) như cũ, không cần sửa từng chỗ.
  */

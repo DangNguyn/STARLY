@@ -1,5 +1,5 @@
 """
-Thông báo học tập qua Gmail cho StudyPilot.
+Thông báo học tập qua Gmail cho Starly.
 
 - Gửi thư thật bằng Gmail + Mật khẩu ứng dụng (SMTP), không tốn token AI.
 - Người dùng phải xác minh email bằng mã 6 số trước khi bật thông báo,
@@ -322,7 +322,7 @@ def send_email(to: str, subject: str, html_body: str, text_body: str) -> None:
 
     message = EmailMessage()
     message["Subject"] = subject
-    message["From"] = formataddr(("StudyPilot", sender))
+    message["From"] = formataddr(("Starly", sender))
     message["To"] = to
     message.set_content(text_body)
     message.add_alternative(html_body, subtype="html")
@@ -388,7 +388,7 @@ def _send_apps_script(url: str, secret: str, to: str, subject: str, html_body: s
 
 def _send_brevo(api_key: str, sender: str, to: str, subject: str, html_body: str, text_body: str) -> None:
     payload = json.dumps({
-        "sender": {"name": "StudyPilot", "email": sender},
+        "sender": {"name": "Starly", "email": sender},
         "to": [{"email": to}],
         "subject": subject,
         "htmlContent": html_body,
@@ -480,7 +480,7 @@ def _layout(title: str, intro: str, blocks: list[str], button: tuple[str, str] |
   {''.join(blocks)}
   {button_html}
   <tr><td style="padding:16px 32px;border-top:1px solid {LINE};font-size:12px;color:{MUTED}">
-    Bạn nhận thư này vì đã bật thông báo học tập trong StudyPilot.
+    Bạn nhận thư này vì đã bật thông báo học tập trong Starly.
     Muốn tắt, mở app &rarr; biểu tượng chuông &rarr; Thông báo qua Gmail.
   </td></tr>
 </table>
@@ -655,10 +655,10 @@ def build_daily_digest(user_id: str, force: bool = False) -> tuple[str, str, str
     subject = (
         f"📚 Hôm nay học gì? {total_minutes} phút đang chờ bạn"
         if total_minutes
-        else "📚 StudyPilot nhắc lịch học hôm nay"
+        else "📚 Starly nhắc lịch học hôm nay"
     )
-    html_body = _layout("Lịch học hôm nay", intro, blocks, ("Mở StudyPilot", f"{app}/"))
-    text_body = "StudyPilot - Hôm nay học gì?\n\n" + "\n".join(text_lines or ["Hôm nay không có bài theo lịch."]) + f"\n\n{app}/"
+    html_body = _layout("Lịch học hôm nay", intro, blocks, ("Mở Starly", f"{app}/"))
+    text_body = "Starly - Hôm nay học gì?\n\n" + "\n".join(text_lines or ["Hôm nay không có bài theo lịch."]) + f"\n\n{app}/"
     return subject, html_body, text_body
 
 
@@ -813,11 +813,11 @@ def build_weak_review(user_id: str, force: bool = False) -> tuple[str, str, str]
     subject = (
         f"⚠️ Còn {nearest_days} ngày thi: {total_weak} phần cần ôn lại"
         if total_weak
-        else "⚠️ StudyPilot: ôn tập phần còn yếu"
+        else "⚠️ Starly: ôn tập phần còn yếu"
     )
     html_body = _layout("Ôn lại phần còn yếu", intro, blocks, ("Xem đánh giá năng lực", f"{app}/weak-areas"))
     text_body = (
-        "StudyPilot - Ôn lại phần còn yếu trước ngày thi\n\n"
+        "Starly - Ôn lại phần còn yếu trước ngày thi\n\n"
         + "\n".join(text_lines or ["Chưa có bài nào dưới 80%."])
         + f"\n\n{app}/weak-areas"
     )
@@ -1030,7 +1030,7 @@ def start_email_verification(request: VerifyStartRequest):
     code = f"{secrets.randbelow(1_000_000):06d}"
     html_body = _layout(
         "Mã xác minh email",
-        "Nhập mã dưới đây vào StudyPilot để bật thông báo học tập qua email. "
+        "Nhập mã dưới đây vào Starly để bật thông báo học tập qua email. "
         f"Mã có hiệu lực trong {CODE_TTL_MINUTES} phút.",
         [
             f'<tr><td style="padding:8px 32px 20px"><div style="font-size:34px;font-weight:800;letter-spacing:10px;'
@@ -1042,9 +1042,9 @@ def start_email_verification(request: VerifyStartRequest):
     try:
         send_email(
             address,
-            f"{code} là mã xác minh StudyPilot của bạn",
+            f"{code} là mã xác minh Starly của bạn",
             html_body,
-            f"Mã xác minh StudyPilot của bạn: {code} (hiệu lực {CODE_TTL_MINUTES} phút).",
+            f"Mã xác minh Starly của bạn: {code} (hiệu lực {CODE_TTL_MINUTES} phút).",
         )
     except RuntimeError as error:
         raise HTTPException(status_code=503, detail=str(error))

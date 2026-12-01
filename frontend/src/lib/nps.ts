@@ -1,6 +1,6 @@
 /*
  * Khảo sát trải nghiệm + NPS (backend/feedback.py).
- * Trạng thái dùng chung giữa popup (components/nps-survey.tsx) và mục "Góp ý cho StudyPilot" trong menu tài khoản.
+ * Trạng thái dùng chung giữa popup (components/nps-survey.tsx) và mục "Góp ý cho Starly" trong menu tài khoản.
  */
 import { useSyncExternalStore } from "react";
 

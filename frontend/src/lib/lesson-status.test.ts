@@ -15,6 +15,9 @@ import {
   type LessonQuiz,
 } from "./lesson-status.ts";
 
+// Các mục dưới kiểm luồng cũ (bắt buộc kiểm tra lại); mục cuối kiểm luồng hiện tại (chỉ làm 1 lần)
+(globalThis as { __spRetakeRequired?: boolean }).__spRetakeRequired = true;
+
 // Ngưỡng: 49 yếu, 50 giữa, 79 giữa, 80 đạt
 assert.equal(scoreLevel(49), "weak");
 assert.equal(scoreLevel(50), "mid");
@@ -206,3 +209,31 @@ assert.equal(lessonHref("sub", "s9", "review", "a1"), "/study-materials?subject=
 assert.equal(lessonHref(null, "s9", "learn"), "/study-materials?session=s9&mode=learn");
 
 console.log("OK: lesson-status");
+
+// ---- Luồng hiện tại (01/12/2026): bài kiểm tra chỉ làm 1 lần, không bắt buộc kiểm tra lại / bài tổng hợp ----
+(globalThis as { __spRetakeRequired?: boolean }).__spRetakeRequired = false;
+{
+  const now = Object.fromEntries(
+    buildLessonStatuses({ sessions, quizzes, attempts, todayKey: TODAY, links }).map((s) => [s.sessionId, s])
+  );
+  // Nộp quiz gốc xong là xong buổi, mọi mức điểm: nút chính "Xem lại", không còn buổi ôn
+  for (const id of ["s1", "s2", "s3", "s4", "s5", "s8"]) {
+    assert.equal(now[id].next.kind, "revisit", id);
+    assert.equal(now[id].review, null, id);
+    assert.equal(now[id].next.locked, false, id);
+  }
+  assert.equal(lessonStateText(now.s4).text, "Đã làm · Yếu");
+  assert.equal(lessonStateText(now.s1).text, "Đạt");
+  assert.equal(lessonCalendarResult(now.s4), "passed");
+  // Không khoá kế hoạch dù còn dữ liệu cũ "final_required"
+  assert.equal(deriveLock([{ id: "f", study_session_id: "s2", is_final: true, review_status: "final_required" }]).locked, false);
+  // Mục Hôm nay không còn việc ôn / bài tổng hợp
+  const kinds = buildTodayTasks(Object.values(now), TODAY).map((t) => t.kind);
+  assert.ok(!kinds.includes("review") && !kinds.includes("final"), kinds.join(","));
+  // Sơ đồ: buổi trượt mới chỉ có Học → Quiz gốc, các bước ôn "Không cần"; buổi làm theo luồng cũ vẫn hiện lượt cũ
+  const path4 = lessonPath(now.s4, TODAY).map((n) => `${n.key}:${n.state}`);
+  assert.deepEqual(path4, ["learn:ok", "original:bad", "review:skip", "retake:skip", "final:skip"]);
+  const path8 = lessonPath(now.s8, TODAY).map((n) => `${n.key}:${n.state}`);
+  assert.deepEqual(path8, ["learn:ok", "original:bad", "review:skip", "retake:bad", "final:mid"]);
+  console.log("OK: kiểm tra 1 lần, không bắt buộc kiểm tra lại");
+}

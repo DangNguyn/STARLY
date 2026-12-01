@@ -13,6 +13,17 @@ const tx: Translate = (vi, vars) => {
 export const WEAK_BELOW = 50;
 export const PASS_SCORE = 80;
 
+/*
+ * Bài kiểm tra cuối buổi chỉ làm 1 lần (chủ dự án chốt 01/12/2026): không còn bắt buộc
+ * ôn câu sai → kiểm tra lại → bài tổng hợp 20 câu, không khoá kế hoạch theo điểm.
+ * Giống RETAKE_REQUIRED trong backend/score_rules.py.
+ */
+export const RETAKE_REQUIRED = false;
+/* Test luồng cũ bật lại bằng globalThis.__spRetakeRequired = true (chỉ dùng trong *.test.ts) */
+export function retakeRequired() {
+  return RETAKE_REQUIRED || (globalThis as { __spRetakeRequired?: boolean }).__spRetakeRequired === true;
+}
+
 export type ScoreLevel = "weak" | "mid" | "pass";
 
 export function isPass(percent: number | null | undefined) {
