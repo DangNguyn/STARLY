@@ -4,6 +4,7 @@ import { tx } from "@/lib/i18n";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { SmartLoading } from "@/components/loading-play";
+import SubmitConfirm from "@/components/submit-confirm";
 import Link from "next/link";
 import { getMainTopicTitle } from "@/lib/content-titles";
 import { refreshStarsAfterActivity } from "@/lib/stars";
@@ -235,19 +236,17 @@ export default function QuizTakingPage() {
   }).length;
 
   // 3. Nộp bài → chuyển sang trang kết quả
+  // Popup hỏi "Bạn muốn nộp bài không?" (Starly + dấu ?), thay cho confirm() của trình duyệt
+  const [askSubmit, setAskSubmit] = useState(false);
   const handleSubmit = useCallback(
-    async (autoSubmit = false) => {
+    async (autoSubmit = false, confirmed = false) => {
       if (!attemptId || submitting || saving || finished || submitStartedRef.current) return;
 
-      if (!autoSubmit && !submitCompletedRef.current) {
-        const missing = questions.length - answeredCount;
-        const confirmed = window.confirm(
-          missing > 0
-            ? tx("Bạn còn {0} câu chưa trả lời. Vẫn nộp bài?", [missing])
-            : tx("Bạn chắc chắn muốn nộp bài?")
-        );
-        if (!confirmed) return;
+      if (!autoSubmit && !confirmed && !submitCompletedRef.current) {
+        setAskSubmit(true);
+        return;
       }
+      setAskSubmit(false);
 
       submitStartedRef.current = true;
       setSubmitting(true);
@@ -422,6 +421,14 @@ export default function QuizTakingPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
+      {askSubmit && (
+        <SubmitConfirm
+          missing={questions.length - answeredCount}
+          busy={submitting}
+          onYes={() => void handleSubmit(false, true)}
+          onNo={() => setAskSubmit(false)}
+        />
+      )}
       {/* ---------- Thanh trên ---------- */}
       <header className="flex flex-col gap-4 rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white p-4 shadow-[5px_5px_0_var(--sp-peri)] sm:p-5 lg:flex-row lg:items-center">
         <div className="flex min-w-0 flex-1 items-center gap-4">

@@ -2421,4 +2421,11 @@ export const EN: Record<string, string> = {
   "Mindmap có trong gói môn": "Mind maps come with course plans",
   "Bản dùng thử chưa có mindmap. Mua gói môn để xem cây kiến thức {0} bài của môn này, ôn lại cả môn chỉ trong vài phút.": "The trial doesn't include mind maps. Buy a course plan to see the knowledge tree of this course's {0} lessons and review it all in minutes.",
   "Xem gói học": "See plans",
+  // Popup nộp bài (03/12/2026)
+  "Bạn muốn nộp bài không?": "Do you want to submit?",
+  "Bạn còn": "You still have",
+  "{0} câu chưa trả lời": "{0} unanswered questions",
+  "Nộp rồi thì không sửa được nữa.": "You can't change answers after submitting.",
+  "Nộp rồi thì không sửa được nữa. Đáp án và giải thích hiện ngay sau khi nộp.": "You can't change answers after submitting. Answers and explanations show right after.",
+  "Có, nộp bài": "Yes, submit",
 };

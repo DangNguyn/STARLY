@@ -357,8 +357,11 @@ main button[class*="bg-[#5B7FE3]"]:disabled {
 /* Popup bật ra (popup cảm ơn đã thanh toán) */
 @keyframes sp-pop-in { from { opacity: 0; transform: scale(.88); } to { opacity: 1; transform: scale(1); } }
 .sp-pop-in { animation: sp-pop-in 0.32s cubic-bezier(.2,.9,.3,1.2); }
+/* Dấu "?" trên đầu Starly (popup nộp bài): nhún và lắc nhẹ */
+@keyframes sp-question { 0%, 100% { transform: translate(-50%, 0) rotate(-8deg); } 50% { transform: translate(-50%, -7px) rotate(8deg); } }
+.sp-question-mark { animation: sp-question 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .sp-shake, .sp-fade-in, .sp-pop-in { animation: none; }
+  .sp-shake, .sp-fade-in, .sp-pop-in, .sp-question-mark { animation: none; }
 }
 
 /* ===== Cuốn sách đăng nhập / đăng ký ===== */
