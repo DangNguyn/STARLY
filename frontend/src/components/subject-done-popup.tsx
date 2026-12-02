@@ -197,7 +197,7 @@ function SubjectShare({ task, streak, onClose }: { task: StarTask; streak: numbe
   ];
 
   return createPortal(
-    <div className="fixed inset-0 z-[65] flex items-center justify-center bg-[#24123a]/50 p-3 backdrop-blur-[3px] sm:p-5">
+    <div className="fixed inset-0 z-[65] flex items-center justify-center bg-[#2f2a4a]/50 p-3 backdrop-blur-[3px] sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
@@ -214,7 +214,7 @@ function SubjectShare({ task, streak, onClose }: { task: StarTask; streak: numbe
         </button>
 
         {/* Bên trái: chúc mừng */}
-        <div className="relative overflow-hidden bg-gradient-to-br from-[#33094a] via-[#4a1068] to-[#5b7fe3] px-6 pb-6 pt-6 text-white md:rounded-l-[24px]">
+        <div className="relative overflow-hidden bg-gradient-to-br from-[#3d3f8f] via-[#4a4fb8] to-[#5b7fe3] px-6 pb-6 pt-6 text-white md:rounded-l-[24px]">
           <span className="absolute right-5 top-14 flex h-14 w-14 rotate-12 items-center justify-center rounded-full border-[3px] border-white bg-[var(--sp-yellow)] text-[26px] shadow-lg">🏅</span>
           <p className="font-[family-name:var(--font-sp-accent)] text-[15px] italic text-[#ffd6e6]">{tx("Chúc mừng {0}!", [userName.split(" ").slice(-1)[0]])}</p>
           <h2 id="subject-done-title" className="mt-1 font-[family-name:var(--font-sp-display)] text-[34px] leading-[1.05] !text-white">
@@ -224,7 +224,7 @@ function SubjectShare({ task, streak, onClose }: { task: StarTask; streak: numbe
           </h2>
           <p className="mt-2.5 inline-block rounded-xl bg-white/15 px-2.5 py-1.5 text-[14px] font-bold">{s.name}</p>
           <div className="my-3 flex justify-center">
-            <PilotMascot size={130} />
+            <PilotMascot size={130} happy interactive />
           </div>
           <div className="grid grid-cols-2 gap-2 text-center">
             {stats.map(([n, l]) => (
@@ -343,7 +343,7 @@ function SubjectShare({ task, streak, onClose }: { task: StarTask; streak: numbe
 
         {/* Hỏi lại khi bấm ✕ */}
         {confirmClose && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center rounded-[24px] bg-[#24123a]/45 p-4">
+          <div className="absolute inset-0 z-20 flex items-center justify-center rounded-[24px] bg-[#2f2a4a]/45 p-4">
             <div role="alertdialog" aria-labelledby="subject-close-title" className="sp-star-toast w-full max-w-[360px] rounded-[22px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] p-5 text-center shadow-[4px_4px_0_var(--sp-purple-deep)]">
               <span className="text-[38px]">🥺</span>
               <h4 id="subject-close-title" className="mt-1 text-[18px] font-bold text-[var(--sp-ink)]">

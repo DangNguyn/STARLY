@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useCommunityFilters } from "@/components/community-filters";
 import { tx } from "@/lib/i18n";
 import { useCurrentUserName } from "@/lib/current-user";
 import { Modal, btn, btnGhost, card, mini, useToast } from "@/components/study-pack-ui";
@@ -32,15 +33,14 @@ import {
 } from "@/lib/community";
 
 const SHOW_DEMO_TOOLS = process.env.NODE_ENV !== "production";
-type Tab = "all" | "follow" | "lesson" | "review" | "saved";
+
 
 export default function CommunityPage() {
   const s = useCommunity();
   const userName = useCurrentUserName();
   const me: Person = useMemo(() => ({ name: userName || tx("Bạn"), short: initials(userName || "B"), color: "#5b7fe3", school: "", me: true }), [userName]);
   const [now] = useState(() => Date.now());
-  const [tab, setTab] = useState<Tab>("all");
-  const [subject, setSubject] = useState("");
+  const { tab, subject, setTab, setSubject } = useCommunityFilters();
   const [composer, setComposer] = useState<PostType | null>(null);
   const [openComments, setOpenComments] = useState<Record<string, boolean>>({ s4: true });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -98,14 +98,6 @@ export default function CommunityPage() {
     if (!p.item) return;
     toast(p.item.kind === "quiz" ? tx("Bản thật sẽ mở bài làm thử") : tx('Bản thật sẽ chép "{0}" vào tài khoản của bạn', [p.item.title]));
   }
-
-  const tabs: [Tab, string][] = [
-    ["all", tx("Dành cho bạn")],
-    ["follow", tx("Đang theo dõi")],
-    ["lesson", tx("Bài ôn")],
-    ["review", tx("Đánh giá")],
-    ["saved", tx("Đã lưu")],
-  ];
 
   function renderPost(p: Post) {
     const label = TYPE_LABEL[p.type];
@@ -228,13 +220,13 @@ export default function CommunityPage() {
   }
 
   return (
-    <div className="mx-auto grid max-w-[1000px] gap-6 xl:grid-cols-[minmax(0,640px)_300px]">
+    <div className="grid w-full gap-6 xl:grid-cols-[minmax(0,1fr)_clamp(280px,25%,380px)]">
       {toastNode}
       <div className="min-w-0">
         <h1 className="text-[40px]">{tx("Cộng đồng ôn thi")}</h1>
         <p className="mb-4 mt-1.5 text-[14.5px] text-[var(--sp-text-2)]">{tx("Khoe tiến độ, chia sẻ bài ôn và đánh giá gói ôn với các bạn cùng môn.")}</p>
 
-        <div className={`${card} p-4`}>
+        <div className={`${card} mb-5 p-4`}>
           <div className="flex items-center gap-3">
             <Avatar p={me} />
             <button
@@ -252,31 +244,6 @@ export default function CommunityPage() {
               </button>
             ))}
           </div>
-        </div>
-
-        <div className="mb-1.5 mt-5 flex flex-wrap gap-1.5">
-          {tabs.map(([k, l]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setTab(k)}
-              className={`h-9 rounded-full border-[1.5px] px-3.5 text-[13px] font-bold ${tab === k ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white" : "border-[var(--sp-line)] bg-[var(--sp-surface)] text-[var(--sp-purple-deep)]"}`}
-            >
-              {l}
-            </button>
-          ))}
-        </div>
-        <div className="mb-4 mt-2 flex flex-wrap gap-1.5">
-          {["", ...subjects].map((x) => (
-            <button
-              key={x || "all"}
-              type="button"
-              onClick={() => setSubject(x)}
-              className={`h-[30px] rounded-lg px-2.5 text-[12.5px] font-semibold ${subject === x ? "bg-[var(--sp-lav)] text-[var(--sp-peri-dark)] ring-[1.5px] ring-[var(--sp-peri)]" : "bg-[var(--sp-surface)] text-[var(--sp-text-2)] ring-1 ring-[var(--sp-line)]"}`}
-            >
-              {x ? tx(x) : tx("Tất cả môn")}
-            </button>
-          ))}
         </div>
 
         {posts.length ? (
@@ -402,7 +369,7 @@ function SnapshotPreview({ item }: { item: Snapshot }) {
               key={i}
               type="button"
               onClick={() => setFlipped((f) => ({ ...f, [i]: !f[i] }))}
-              className={`min-h-[86px] rounded-xl border p-2.5 text-[13px] font-semibold ${flipped[i] ? "border-[var(--sp-lav-line)] bg-[var(--sp-lav)] text-[var(--sp-peri-dark)]" : "border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] text-[#24123a]"}`}
+              className={`min-h-[86px] rounded-xl border p-2.5 text-[13px] font-semibold ${flipped[i] ? "border-[var(--sp-lav-line)] bg-[var(--sp-lav)] text-[var(--sp-peri-dark)]" : "border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] text-[#2f2a4a]"}`}
             >
               {flipped[i] ? c.back : c.front}
             </button>
@@ -610,7 +577,7 @@ function Composer({ me, kind, setKind, onClose, onPosted }: { me: Person; kind: 
         <div>
           <p className="text-[14px] font-bold">{tx("Gói bạn đã mua")} <span className="font-normal text-[var(--sp-muted)]">({tx("mẫu")})</span></p>
           <div className="mt-1.5 flex items-center gap-2.5 rounded-xl border-[1.5px] border-[var(--sp-peri)] bg-[var(--sp-lav)] px-3 py-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg border-[1.5px] border-[var(--sp-purple-deep)] bg-[#fdecec] text-[11px] font-extrabold text-[#33094a]">LSĐ</span>
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg border-[1.5px] border-[var(--sp-purple-deep)] bg-[#fdecec] text-[11px] font-extrabold text-[#3d3f8f]">LSĐ</span>
             <span>
               <b className="block text-[13.5px]">Lịch sử Đảng Cộng sản Việt Nam</b>
               <small className="text-[12px] text-[var(--sp-muted)]">{tx("Gói 2 tuần · đã học 3/4 buổi")}</small>

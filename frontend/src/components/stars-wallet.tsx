@@ -191,7 +191,7 @@ function StarBook({
   // overscroll-contain: cuộn hết trang sách cũng không kéo trang phía sau
   const page = "relative min-h-0 overscroll-contain bg-[var(--sp-surface)] md:h-full md:overflow-y-auto sp-no-scrollbar";
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center overscroll-none bg-[#24123a]/45 p-3 sm:p-5" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center overscroll-none bg-[#2f2a4a]/45 p-3 sm:p-5" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         role="dialog"
         aria-modal="true"
@@ -431,7 +431,7 @@ function StreakCalendar({ data }: { data: NonNullable<ReturnType<typeof useStars
               <span>{d.getDate()}</span>
               {studied && <span className="-mt-0.5 text-[10px] leading-none">🔥</span>}
               {(milestone || isNext) && (
-                <span className="absolute -right-1.5 -top-1.5 rounded-full border-2 border-[var(--sp-surface)] bg-[var(--sp-yellow)] px-1 text-[9.5px] font-extrabold leading-[14px] text-[#33094a]">
+                <span className="absolute -right-1.5 -top-1.5 rounded-full border-2 border-[var(--sp-surface)] bg-[var(--sp-yellow)] px-1 text-[9.5px] font-extrabold leading-[14px] text-[#3d3f8f]">
                   +{milestone ? milestone.stars : next?.stars}
                 </span>
               )}
@@ -453,7 +453,7 @@ function StreakCalendar({ data }: { data: NonNullable<ReturnType<typeof useStars
           <i className="h-3 w-3 rounded border-2 border-dashed border-[var(--sp-pink)]" /> {tx("Mốc sắp tới")}
         </span>
         <span className="flex items-center gap-1.5">
-          <i className="rounded-full bg-[var(--sp-yellow)] px-1 text-[9px] font-extrabold not-italic text-[#33094a]">+N</i> {tx("Sao thưởng")}
+          <i className="rounded-full bg-[var(--sp-yellow)] px-1 text-[9px] font-extrabold not-italic text-[#3d3f8f]">+N</i> {tx("Sao thưởng")}
         </span>
       </div>
 

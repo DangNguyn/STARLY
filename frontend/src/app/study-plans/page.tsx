@@ -1478,7 +1478,7 @@ export default function StudyPlansPage() {
   return (
     <div className="mx-auto max-w-6xl space-y-7">
       {(isSubmitting || createdHref) && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-[rgba(36,18,58,0.45)] px-4 py-10 backdrop-blur-[2px]">
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-[rgba(47,42,74,0.45)] px-4 py-10 backdrop-blur-[2px]">
           <LoadingPlay
             kicker={tx("AI đang dựng kế hoạch ôn thi cho bạn")}
             title={submissionStep || tx("Đang tạo kế hoạch…")}
@@ -1716,7 +1716,7 @@ export default function StudyPlansPage() {
       {/* Chọn ngày học cụ thể: hộp nổi */}
       {isScheduleDialogOpen && (
         <div
-          className="sp-dialog-veil fixed inset-0 z-50 flex items-center justify-center bg-[rgba(36,18,58,0.45)] p-4 backdrop-blur-[2px]"
+          className="sp-dialog-veil fixed inset-0 z-50 flex items-center justify-center bg-[rgba(47,42,74,0.45)] p-4 backdrop-blur-[2px]"
           onClick={(event) => event.target === event.currentTarget && setIsScheduleDialogOpen(false)}
         >
           <div className="sp-dialog-pop max-h-[92vh] w-full max-w-[860px] overflow-y-auto rounded-[24px]">

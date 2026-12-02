@@ -101,20 +101,21 @@ export function StarlyChaseBar({ percent, startAt = 0, className = "" }: { perce
   const bananaRef = useRef<HTMLDivElement>(null);
   const fillRef = useRef<HTMLSpanElement>(null);
   const pctRef = useRef<HTMLSpanElement>(null);
-  const holder = useRef<HTMLDivElement>(null);
   const target = useRef(percent);
   useEffect(() => {
     target.current = Math.max(0, Math.min(100, percent));
   }, [percent]);
-  const ready = useStarlyViewer(holder, { orbit: "-50deg 86deg 6.4m", target: "0m 1.0m 0m", clip: "Chase" });
 
   // Cập nhật vị trí bằng requestAnimationFrame + transform (mượt, không vẽ lại React mỗi khung)
   const startRef = useRef(startAt);
   useEffect(() => {
     let shown = Math.max(0, Math.min(1, startRef.current / 100));
     let raf = 0;
-    const frame = () => {
-      shown += (target.current / 100 - shown) * 0.08;
+    let previous = performance.now();
+    const frame = (now: number) => {
+      const delta = Math.min(now - previous, 50);
+      previous = now;
+      shown += (target.current / 100 - shown) * (1 - Math.exp(-delta / 125));
       const lane = laneRef.current;
       const chibi = chibiRef.current;
       if (lane && chibi) {
@@ -142,8 +143,7 @@ export function StarlyChaseBar({ percent, startAt = 0, className = "" }: { perce
         </div>
         <div ref={chibiRef} className="sp-chase-chibi">
           <span className="sp-chase-sweat">💦</span>
-          <RunStill hidden={ready} />
-          <div ref={holder} className="sp-chase-3d" />
+          <RunStill hidden={false} />
         </div>
       </div>
       <div className="sp-chase-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}>
@@ -168,18 +168,9 @@ const STEPS = [tx("Đang lấy dữ liệu…"), tx("Đang sắp xếp nội dun
 type FinishJob = { id: number; text: string; from: number; rect: DOMRect; area: DOMRect; bare: boolean };
 let finishJobs: FinishJob[] = [];
 let finishId = 0;
-let skipNext = false;
 const finishListeners = new Set<() => void>();
 const emitFinish = () => finishListeners.forEach((listener) => listener());
-/* SmartLoading gọi khi chuyển từ màn tải ngắn sang khung game: không chạy nốt thanh lần này */
-export function skipLoaderFinish() {
-  skipNext = true;
-}
 function pushFinish(job: Omit<FinishJob, "id">) {
-  if (skipNext) {
-    skipNext = false;
-    return;
-  }
   finishJobs = [...finishJobs, { ...job, id: ++finishId }];
   emitFinish();
 }
@@ -250,6 +241,7 @@ export function StarlyChaseLoader({
   expectedSeconds = 6,
   className = "",
   cover = "page",
+  finish = true,
 }: {
   text: string;
   sub?: string;
@@ -258,15 +250,16 @@ export function StarlyChaseLoader({
   className?: string;
   /* tải xong thì phủ cả vùng nội dung ("page") hay chỉ ô màn tải ("self") để chạy nốt thanh */
   cover?: "page" | "self";
+  finish?: boolean;
 }) {
   const [percent, setPercent] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const last = useRef<{ rect: DOMRect | null; percent: number; bare: boolean }>({ rect: null, percent: 0, bare: false });
   const pending = useRef(0);
-  const info = useRef({ text, cover });
-  useEffect(() => {
-    info.current = { text, cover };
-  }, [text, cover]);
+  const info = useRef({ text, cover, finish });
+  useLayoutEffect(() => {
+    info.current = { text, cover, finish };
+  }, [text, cover, finish]);
 
   useLayoutEffect(() => {
     window.clearTimeout(pending.current);
@@ -279,7 +272,8 @@ export function StarlyChaseLoader({
       pending.current = window.setTimeout(() => {
         const rect = snapshot.rect;
         if (!rect || !rect.width) return;
-        const { cover: mode, text: label } = info.current;
+        const { cover: mode, text: label, finish: shouldFinish } = info.current;
+        if (!shouldFinish) return;
         const main = document.querySelector("main");
         const page = main?.getBoundingClientRect();
         const area =
@@ -345,17 +339,19 @@ const saveBest = (value: number) => {
 
 export function JungleRunnerGame({
   paused,
+  active = true,
   onStart,
   pauseText = tx("Đã xong. Bấm để chơi tiếp hoặc vào ngay."),
 }: {
   paused: boolean;
+  active?: boolean;
   onStart?: () => void;
   pauseText?: string;
 }) {
-  const hooks = useRef({ onStart, pauseText });
+  const hooks = useRef({ onStart, pauseText, active });
   useEffect(() => {
-    hooks.current = { onStart, pauseText };
-  }, [onStart, pauseText]);
+    hooks.current = { onStart, pauseText, active };
+  }, [onStart, pauseText, active]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const runnerRef = useRef<HTMLDivElement>(null);
   const holder = useRef<HTMLDivElement>(null);
@@ -392,7 +388,7 @@ export function JungleRunnerGame({
     let H = 0;
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = Math.min(2, window.devicePixelRatio || 1);
       W = rect.width;
       H = rect.height;
       canvas.width = W * ratio;
@@ -400,7 +396,8 @@ export function JungleRunnerGame({
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     };
     resize();
-    window.addEventListener("resize", resize);
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
 
     let running = false;
     let alive = true;
@@ -574,6 +571,7 @@ export function JungleRunnerGame({
       vy += 1900 * dt;
       y += vy * dt;
       if (y >= 0) {
+        if (!onGround && viewer.current) viewer.current.animationName = "Sprint";
         y = 0;
         vy = 0;
         onGround = true;
@@ -647,6 +645,7 @@ export function JungleRunnerGame({
       },
       jump: () => {
         if (running && onGround) {
+          if (viewer.current) viewer.current.animationName = "Jump";
           vy = -700;
           onGround = false;
         }
@@ -655,6 +654,7 @@ export function JungleRunnerGame({
     };
 
     const onKey = (event: KeyboardEvent) => {
+      if (!hooks.current.active || (event.target instanceof Element && event.target.closest("button, input, textarea, select, a, [contenteditable], [role=button]"))) return;
       if (event.code !== "Space" && event.code !== "ArrowUp") return;
       event.preventDefault();
       if (engine.current?.running()) engine.current.jump();
@@ -668,7 +668,7 @@ export function JungleRunnerGame({
     const idle = (now: number) => {
       const dt = Math.min(0.05, (now - idleLast) / 1000);
       idleLast = now;
-      if (!running && alive) {
+      if (hooks.current.active && !running && alive) {
         const keep = speed;
         speed = 90;
         t += dt;
@@ -682,15 +682,15 @@ export function JungleRunnerGame({
     return () => {
       cancelAnimationFrame(idleRaf);
       cancelAnimationFrame(raf);
-      window.removeEventListener("resize", resize);
+      observer.disconnect();
       document.removeEventListener("keydown", onKey);
       engine.current = null;
     };
   }, []);
 
   useEffect(() => {
-    if (paused) engine.current?.pause();
-  }, [paused]);
+    if (paused || !active) engine.current?.pause();
+  }, [paused, active]);
 
   return (
     <div className="absolute inset-0">

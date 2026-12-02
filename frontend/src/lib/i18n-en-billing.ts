@@ -1,4 +1,4 @@
-/* Bản dịch tiếng Anh cho gói môn, gói nạp và thanh toán (components/plan-wallet.tsx). */
+/* Bản dịch tiếng Anh cho gói môn, cổng quyền truy cập và thanh toán. */
 export const EN_BILLING: Record<string, string> = {
   "Còn {0} lượt môn": "{0} subject credits left",
   "Gói và hạn mức": "Plan and limits",
@@ -86,6 +86,20 @@ export const EN_BILLING: Record<string, string> = {
   "Không tải được thông tin gói.": "Couldn't load plan details.",
   "Đang tải...": "Loading...",
   "Thử lại": "Try again",
+  "Đang kiểm tra gói của bạn...": "Checking your plan...",
+  "Chưa kiểm tra được quyền truy cập": "Couldn't verify access",
+  "Tài khoản cần có gói đang hoạt động hoặc mã dùng thử để mở khóa các tính năng.": "Your account needs an active plan or trial code to unlock the app.",
+  "Thanh toán đã nhận nhưng chưa mở được quyền truy cập. Hãy thử tải lại gói.": "Payment was received, but access isn't active yet. Try refreshing your plan.",
+  "Không kiểm tra được trạng thái gói.": "Couldn't verify the plan status.",
+  "Không kiểm tra được trạng thái thanh toán.": "Couldn't check the payment status.",
+  "Chưa nhận được quyền truy cập sau khi xử lý lựa chọn đã lưu.": "The saved selection didn't grant access.",
+  "Không thể hoàn tất lựa chọn đã lưu.": "Couldn't complete the saved selection.",
+  "Mã đã nhận nhưng chưa mở được quyền truy cập. Hãy tải lại gói.": "The code was accepted, but access isn't active yet. Try refreshing your plan.",
+  "Đã cộng {0} lượt tạo môn của {1} vào tài khoản. Gói có hiệu lực trong 6 tháng.": "Added {0} subject credits from {1} to your account. The plan is valid for 6 months.",
+  "Mã đơn {0}. Hoá đơn đã gửi vào Gmail.": "Order {0}. The receipt has been sent to your Gmail.",
+  "Đang mở khóa StudyPilot...": "Unlocking StudyPilot...",
+  "Đã có gói hoặc đã kích hoạt mã?": "Already have a plan or activated a code?",
+  "Tải lại quyền truy cập": "Refresh access",
   "Có lỗi xảy ra, vui lòng thử lại.": "Something went wrong, please try again.",
   "Đã kích hoạt bản dùng thử {0} ngày. Bạn có 1 lượt tạo môn.": "Your {0}-day trial is active. You have 1 subject credit.",
   "Không kích hoạt được mã dùng thử.": "Couldn't activate the trial code.",

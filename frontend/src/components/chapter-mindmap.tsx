@@ -497,7 +497,7 @@ function MindmapCanvas({
         >
           <defs>
             <filter id={`${uid}-soft`} x="-20%" y="-20%" width="140%" height="160%">
-              <feDropShadow dx="0" dy="3" stdDeviation="4" floodColor="#2a0b45" floodOpacity="0.14" />
+              <feDropShadow dx="0" dy="3" stdDeviation="4" floodColor="#2b2d6e" floodOpacity="0.14" />
             </filter>
             <radialGradient id={`${uid}-root`} cx=".35" cy=".3" r=".9">
               <stop offset="0" stopColor="#7a3cbc" />
@@ -593,8 +593,8 @@ function MindmapCanvas({
             {!placeholder &&
               links.map((link) => (
                 <g key={`${link.key}-label`} style={{ opacity: far ? 0 : linkOn(link) ? 1 : 0.1, transition: "opacity .2s" }}>
-                  <rect x={link.tx - link.width / 2 + 2} y={link.ty - 9} width={link.width} height="24" rx="12" fill="#2a0b45" opacity=".9" />
-                  <rect x={link.tx - link.width / 2} y={link.ty - 12} width={link.width} height="24" rx="12" fill="#fff0f5" stroke="#2a0b45" strokeWidth="2" />
+                  <rect x={link.tx - link.width / 2 + 2} y={link.ty - 9} width={link.width} height="24" rx="12" fill="#2b2d6e" opacity=".9" />
+                  <rect x={link.tx - link.width / 2} y={link.ty - 12} width={link.width} height="24" rx="12" fill="#fff0f5" stroke="#2b2d6e" strokeWidth="2" />
                   <text x={link.tx - link.width / 2 + 12} y={link.ty + 4.5} fontSize="11">
                     🔗
                   </text>
@@ -678,8 +678,8 @@ function MapNode({
     const tagWidth = node.tag ? node.tag.length * 7.5 + 22 : 0;
     const tagEl = node.tag ? (
       <>
-        <rect x={width / 2 - tagWidth / 2} y={top} width={tagWidth} height="22" rx="11" fill="#f6c343" stroke="#2a0b45" strokeWidth="2" />
-        <text x={width / 2} y={top + 15.5} textAnchor="middle" fontSize="12" fontWeight="800" fill="#2a0b45">
+        <rect x={width / 2 - tagWidth / 2} y={top} width={tagWidth} height="22" rx="11" fill="#f6c343" stroke="#2b2d6e" strokeWidth="2" />
+        <text x={width / 2} y={top + 15.5} textAnchor="middle" fontSize="12" fontWeight="800" fill="#2b2d6e">
           {node.tag}
         </text>
       </>
@@ -687,8 +687,8 @@ function MapNode({
     if (node.tag) top += TAG[0];
     body = (
       <>
-        <rect x="4" y="5" width={width} height={node.h} rx="26" fill="#2a0b45" />
-        <rect width={width} height={node.h} rx="26" fill={`url(#${uid}-root)`} stroke="#2a0b45" strokeWidth="3" />
+        <rect x="4" y="5" width={width} height={node.h} rx="26" fill="#2b2d6e" />
+        <rect width={width} height={node.h} rx="26" fill={`url(#${uid}-root)`} stroke="#2b2d6e" strokeWidth="3" />
         <rect x="12" y="6" width={width - 24} height="9" rx="4.5" fill="#fff" opacity=".16" />
         {tagEl}
         {block(width / 2, "middle", "#fff", top, node.h - top - PADY[0], 800)}
@@ -714,10 +714,10 @@ function MapNode({
     if (node.tag) top += TAG[1];
     body = (
       <>
-        <rect x="3" y="4" width={width} height={node.h} rx="18" fill="#2a0b45" />
-        <rect width={width} height={node.h} rx="18" fill={node.color} stroke="#2a0b45" strokeWidth="2.5" />
+        <rect x="3" y="4" width={width} height={node.h} rx="18" fill="#2b2d6e" />
+        <rect width={width} height={node.h} rx="18" fill={node.color} stroke="#2b2d6e" strokeWidth="2.5" />
         <rect x="10" y="5" width={width - 20} height="7" rx="3.5" fill="#fff" opacity=".22" />
-        <circle cx={at(31)} cy={node.h / 2} r="17" fill="#fff" stroke="#2a0b45" strokeWidth="2" />
+        <circle cx={at(31)} cy={node.h / 2} r="17" fill="#fff" stroke="#2b2d6e" strokeWidth="2" />
         <text x={at(31)} y={node.h / 2 + 6} textAnchor="middle" fontSize="17">
           {node.icon}
         </text>
@@ -757,8 +757,8 @@ function MapNode({
         />
         {node.star ? (
           <>
-            <circle cx={at(17)} cy={node.h / 2} r="8.5" fill="#f6c343" stroke="#2a0b45" strokeWidth="1.5" />
-            <text x={at(17)} y={node.h / 2 + 3.8} textAnchor="middle" fontSize="10.5" fontWeight="800" fill="#2a0b45">
+            <circle cx={at(17)} cy={node.h / 2} r="8.5" fill="#f6c343" stroke="#2b2d6e" strokeWidth="1.5" />
+            <text x={at(17)} y={node.h / 2 + 3.8} textAnchor="middle" fontSize="10.5" fontWeight="800" fill="#2b2d6e">
               ★
             </text>
           </>
@@ -786,8 +786,8 @@ function MapNode({
       {body}
       {!node.leaf && node.depth > 0 && (
         <g transform={`translate(${outer} ${node.h / 2})`}>
-          <circle r="11" fill="#fff" stroke="#2a0b45" strokeWidth="2" />
-          <text y="4.5" textAnchor="middle" fontSize="14" fontWeight="800" fill="#2a0b45">
+          <circle r="11" fill="#fff" stroke="#2b2d6e" strokeWidth="2" />
+          <text y="4.5" textAnchor="middle" fontSize="14" fontWeight="800" fill="#2b2d6e">
             {collapsed ? "+" : "−"}
           </text>
         </g>

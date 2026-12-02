@@ -1,5 +1,7 @@
 "use client";
 
+import StarlyModel from "@/components/starly-model";
+
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IconX } from "@/components/icons";
@@ -165,7 +167,7 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
 
   return (
     <div
-      className="fixed inset-0 z-[65] flex items-center justify-center bg-[rgba(36,18,58,0.45)] p-3 backdrop-blur-[6px]"
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-[rgba(47,42,74,0.45)] p-3 backdrop-blur-[6px]"
       onMouseDown={(event) => event.target === event.currentTarget && (sent === null ? nudge() : onDone())}
     >
       <div
@@ -192,8 +194,7 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
         {sent === null ? (
           <>
             <div className="flex items-center gap-3.5 rounded-t-[24px] border-b-[1.5px] border-[var(--sp-lav-line)] bg-[var(--sp-lav)] px-5 pb-3.5 pt-5 pr-14">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/brand/pilot-wave.png" alt="" width={74} height={76} className="h-auto w-[74px] shrink-0" />
+              <div className="h-[76px] w-[74px] shrink-0"><StarlyModel clip="Wave" /></div>
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[12px] font-bold text-emerald-800">
                   ✓ {tx("Xong buổi học đầu tiên")}
@@ -326,8 +327,7 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
           </>
         ) : (
           <div className="flex flex-col items-center gap-2 px-6 pb-6 pt-7 text-center">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/pilot-wave.png" alt="" width={120} height={124} className="h-auto w-[120px]" />
+            <div className="h-[124px] w-[120px] shrink-0"><StarlyModel clip="Cheer" /></div>
             <h2 id="nps-title" className="mt-1 font-[family-name:var(--font-sp-display)] text-[30px] text-[var(--sp-purple-deep)]">
               {tx("Cảm ơn bạn!")}
             </h2>

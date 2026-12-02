@@ -1,5 +1,7 @@
 "use client";
 
+import StarlyModel from "@/components/starly-model";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
@@ -512,7 +514,7 @@ function PlanModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(36,18,58,0.45)] p-3 backdrop-blur-[6px]"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(47,42,74,0.45)] p-3 backdrop-blur-[6px]"
       onMouseDown={(event) => closable && event.target === event.currentTarget && onClose()}
     >
       <div
@@ -863,8 +865,7 @@ function PlanModal({
                 </div>
                 <div className="rounded-[20px] border border-[var(--sp-line)] bg-[var(--sp-paper)] p-4">
                   <div className="mb-1.5 flex items-center gap-2.5">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src="/brand/pilot-wave.png" alt="" width={44} height={46} className="h-auto w-11" />
+                    <div className="h-[46px] w-[44px] shrink-0"><StarlyModel clip="Wave" /></div>
                     <div>
                       <p className="text-[13px] font-bold text-emerald-700">{tx("Bản dùng thử")}</p>
                       <p className="font-[family-name:var(--font-sp-display)] text-[22px] leading-tight text-[var(--sp-purple)]">{tx("Miễn phí {0} ngày", [TRIAL_DAYS])}</p>
@@ -929,8 +930,7 @@ function PlanModal({
               ) : (
                 <>
                   <div className="flex items-center gap-4 rounded-[20px] border-2 border-emerald-700 bg-emerald-50 p-5">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src="/brand/pilot-wave.png" alt="" width={88} height={90} className="h-auto w-[88px] shrink-0" />
+                    <div className="h-[90px] w-[88px] shrink-0"><StarlyModel clip="Proud" /></div>
                     <div>
                       <p className="font-[family-name:var(--font-sp-display)] text-[24px] text-emerald-900">
                         {redeemed.kind === "trial" ? tx("Đã kích hoạt dùng thử {0} ngày", [TRIAL_DAYS]) : tx("Đã kích hoạt {0}", [tx(redeemed.name ?? "")])}

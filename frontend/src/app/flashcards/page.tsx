@@ -1191,7 +1191,7 @@ function UploadDeckDialog({ onClose, onCreated }: { onClose: () => void; onCreat
   }
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[rgba(36,18,58,0.45)] p-4 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[rgba(47,42,74,0.45)] p-4 backdrop-blur-[2px]">
       <div
         role="dialog"
         aria-modal="true"

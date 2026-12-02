@@ -6,14 +6,14 @@ import { getAuthClient } from "@/lib/auth";
 import type { UnlockRule } from "@/lib/pilot-progress";
 
 /*
- * Tủ đồ của Starly (danh sách món, mở khoá, lưu trữ). Hình vẽ từng món nằm ở components/pilot-figure.tsx,
+ * Tủ đồ của Starly (danh sách món, mở khoá, lưu trữ). Các món 3D nằm trong starly-wardrobe.glb,
  * dùng chung cho mọi chỗ có Starly. Trang phục lưu theo tài khoản ở user_metadata.sp_pilot_outfit.
  * Đồ Noel (27/11/2026) chỉ là món thêm, đồ cũ giữ nguyên; bộ đã lưu thiếu ngăn mới thì lấy đồ gốc.
  */
 
 export type PilotOutfit = { hat: HatId; glasses: GlassesId; scarf: ScarfId; held: HeldId; cover: CoverId; gloves: GlovesId; shoes: ShoesId };
 type HatId = "pilot" | "none" | "beanie" | "bow" | "grad" | "crown" | "santa" | "antler" | "xmasbeanie";
-type GlassesId = "none" | "round" | "sun" | "star";
+type GlassesId = "none" | "round" | "sun" | "star" | "holly";
 type ScarfId = "pink" | "none" | "blue" | "yellow" | "stripe" | "noel";
 type HeldId = "page" | "none" | "pencil" | "mug" | "trophy" | "gift" | "cane";
 type CoverId = "purple" | "blue" | "pink" | "mint" | "sun";
@@ -63,6 +63,7 @@ export const WARDROBE = {
       round: { name: tx("Kính tròn") },
       sun: { name: tx("Kính râm") },
       star: { name: tx("Kính ngôi sao"), need: "streak7" },
+      holly: { name: tx("Kính lá nhựa ruồi"), noel: true },
     } satisfies Record<GlassesId, WearItem>,
   },
   scarf: {
@@ -89,7 +90,7 @@ export const WARDROBE = {
     } satisfies Record<HeldId, WearItem>,
   },
   cover: {
-    label: tx("Màu bìa"),
+    label: tx("Màu balo"),
     items: {
       purple: { name: tx("Tím gốc") },
       blue: { name: tx("Xanh biển") },

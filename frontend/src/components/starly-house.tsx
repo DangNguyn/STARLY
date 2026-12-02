@@ -35,7 +35,7 @@ export function StarlyHouseArt({ className }: { className?: string }) {
         <radialGradient id="shEraser" cx=".35" cy=".3" r=".8"><stop offset="0" stopColor="#ffc0d2"/><stop offset="1" stopColor="#e5658e"/></radialGradient>
         <linearGradient id="shBasket" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#a5672f"/><stop offset=".4" stopColor="#d9a066"/><stop offset="1" stopColor="#93582a"/></linearGradient>
         <linearGradient id="shStep" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#f6e6c8"/><stop offset="1" stopColor="#c9a878"/></linearGradient>
-        <filter id="shSoft" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="1" dy="3" stdDeviation="2" floodColor="#33094a" floodOpacity=".22"/></filter>
+        <filter id="shSoft" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="1" dy="3" stdDeviation="2" floodColor="#3d3f8f" floodOpacity=".22"/></filter>
         <filter id="shBlur"><feGaussianBlur stdDeviation="1.6"/></filter>
       </defs>
       {/* lá chuối phía sau */}

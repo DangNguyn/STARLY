@@ -2,35 +2,35 @@
 
 /*
  * Starly design tokens
- * Tím đậm (thương hiệu) · Xanh dừa (hành động chính) · Hồng (ôn lại)
- * Vàng (điểm nhấn, tiến độ) · Nền kem
+ * Concept "Kẹo bông" theo linh vật Starly (2/12/2026): chàm (thương hiệu, tên biến cũ --sp-purple)
+ * · Xanh dừa nhạt (hành động) · Hồng (ôn lại) · Vàng chuối (điểm nhấn) · Nền tím sữa
  */
 :root {
-  --sp-paper: #fbf8f1;
-  --sp-paper-dot: #e9e2d3;
-  --sp-sidebar: #f6f2ea;
+  --sp-paper: #fbf7ff;
+  --sp-paper-dot: #ebe4f7;
+  --sp-sidebar: #f7f3ff;
   --sp-surface: #ffffff;
-  --sp-surface-2: #f7f5fa;
+  --sp-surface-2: #f8f5ff;
 
-  --sp-ink: #24123a;
-  --sp-text-2: #4d4366;
-  --sp-muted: #716a82;
-  --sp-soft: #a39db3;
-  --sp-line: #ece6ef;
+  --sp-ink: #2f2a4a;
+  --sp-text-2: #545073;
+  --sp-muted: #6f6a8c;
+  --sp-soft: #a29dbd;
+  --sp-line: #ebe6f6;
 
-  --sp-purple: #4a1068;
-  --sp-purple-deep: #33094a;
-  --sp-peri: #5b7fe3;
-  --sp-peri-dark: #4566d1;
-  --sp-lav: #eef1fd;
-  --sp-lav-line: #d5ddf8;
+  --sp-purple: #4a4fb8;
+  --sp-purple-deep: #3d3f8f;
+  --sp-peri: #6c7cf5;
+  --sp-peri-dark: #4f5fe0;
+  --sp-lav: #eef0ff;
+  --sp-lav-line: #cfd4fb;
 
-  --sp-pink: #e0457b;
-  --sp-pink-dark: #c42a63;
-  --sp-pink-bg: #fdedf3;
-  --sp-pink-line: #f6c6d7;
+  --sp-pink: #f2558f;
+  --sp-pink-dark: #d23a75;
+  --sp-pink-bg: #fff0f6;
+  --sp-pink-line: #ffcfe2;
 
-  --sp-yellow: #f6c343;
+  --sp-yellow: #ffd45c;
   --sp-amber-dark: #9a6400;
   --sp-amber-bg: #fff5d6;
   --sp-amber-line: #f3dc9b;
@@ -41,8 +41,8 @@
   --sp-red-line: #f3b8b8;
 
   --sp-radius: 20px;
-  --sp-shadow-card: 0 1px 2px rgba(36, 18, 58, 0.04),
-    0 8px 24px rgba(36, 18, 58, 0.05);
+  --sp-shadow-card: 0 1px 2px rgba(47, 42, 74, 0.04),
+    0 8px 24px rgba(47, 42, 74, 0.05);
   --sp-shadow-pop: 4px 4px 0 var(--sp-purple-deep);
 
   /* Giữ tên biến cũ để các đoạn code cũ vẫn hoạt động */
@@ -99,10 +99,10 @@ textarea {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Tiêu đề trang: chữ đậm cô đặc, màu tím thương hiệu */
+/* Tiêu đề trang: chữ tròn đậm (Baloo 2), màu chàm thương hiệu */
 h1 {
   font-family: var(--font-sp-display), Impact, sans-serif;
-  font-weight: 400;
+  font-weight: 800;
   letter-spacing: 0.01em;
   line-height: 1.1;
 }
@@ -395,7 +395,7 @@ main button[class*="bg-[#5B7FE3]"]:disabled {
   top: -12px;
   bottom: -12px;
   background: var(--sp-purple-deep);
-  border: 2px solid #24062f;
+  border: 2px solid #3d3f8f;
   transform: translateZ(calc(var(--sp-book-depth) * -1 - 2px));
 }
 .is-left > .sp-book-board { left: -16px; right: 0; border-right: 0; border-radius: 20px 0 0 20px; }
@@ -735,16 +735,9 @@ main button[class*="bg-[#5B7FE3]"]:disabled {
 @keyframes sp-wait-dot { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
 .sp-thin-fill { width: 0; animation: sp-thin-fill 3s cubic-bezier(0.2, 0.6, 0.3, 1) forwards; }
 @keyframes sp-thin-fill { to { width: var(--to); } }
-.sp-smart-long > section > * { animation: sp-rise-in 0.45s cubic-bezier(0.3, 1.2, 0.4, 1) both; }
-.sp-smart-long > section > *:nth-child(2) { animation-delay: 0.08s; }
-.sp-smart-long > section > *:nth-child(3) { animation-delay: 0.14s; }
-.sp-smart-long > section > *:nth-child(4) { animation-delay: 0.2s; }
-.sp-smart-long > section > *:nth-child(5) { animation-delay: 0.26s; }
-.sp-smart-long > section > *:nth-child(6) { animation-delay: 0.32s; }
-.sp-smart-long .sp-game-overlay { animation: sp-rise-in 0.35s ease-out 0.85s both; }
 @keyframes sp-rise-in { from { opacity: 0; transform: translateY(10px); } }
 @media (prefers-reduced-motion: reduce) {
-  .sp-wait-dots i, .sp-smart-long > section > *, .sp-smart-long .sp-game-overlay { animation: none; }
+  .sp-wait-dots i { animation: none; }
   .sp-thin-fill { animation: none; width: var(--to); }
 }
 
@@ -766,19 +759,19 @@ main button[class*="bg-[#5B7FE3]"]:disabled {
  */
 html.dark {
   color-scheme: dark;
-  --sp-paper: #15101f;
-  --sp-paper-dot: #2b2339;
-  --sp-sidebar: #1b1527;
-  --sp-surface: #221a30;
-  --sp-surface-2: #2a2140;
+  --sp-paper: #12131f;
+  --sp-paper-dot: #25273d;
+  --sp-sidebar: #17182a;
+  --sp-surface: #1e2033;
+  --sp-surface-2: #262942;
 
   --sp-ink: #efe9f7;
   --sp-text-2: #cfc5df;
   --sp-muted: #a89fbc;
   --sp-soft: #7f7794;
-  --sp-line: #3a3050;
+  --sp-line: #363a58;
 
-  --sp-purple-deep: #8a6cc0;
+  --sp-purple-deep: #8f95e8;
   --sp-peri-dark: #9db4ff;
   --sp-lav: #2c2a4f;
   --sp-lav-line: #4b4a85;
@@ -798,13 +791,13 @@ html.dark {
 }
 
 /* Chữ tím trên nền tối: sáng hơn cho dễ đọc (nền tím đậm vẫn giữ nguyên) */
-html.dark .text-\[var\(--sp-purple\)\] { color: #d6c2ff; }
-html.dark .border-\[var\(--sp-purple\)\] { border-color: #7d5aa8; }
+html.dark .text-\[var\(--sp-purple\)\] { color: #c9ceff; }
+html.dark .border-\[var\(--sp-purple\)\] { border-color: #6f76d6; }
 html.dark .bg-\[var\(--sp-purple-deep\)\],
-html.dark .hover\:bg-\[var\(--sp-purple-deep\)\]:hover { background-color: #2a0a3d; }
-html.dark .text-\[var\(--sp-purple-deep\)\] { color: #e6dcff; }
+html.dark .hover\:bg-\[var\(--sp-purple-deep\)\]:hover { background-color: #2b2d6e; }
+html.dark .text-\[var\(--sp-purple-deep\)\] { color: #dfe2ff; }
 html.dark .bg-\[var\(--sp-yellow\)\].text-\[var\(--sp-purple-deep\)\],
-html.dark .bg-\[var\(--sp-yellow\)\] .text-\[var\(--sp-purple-deep\)\] { color: #2a0a3d; }
+html.dark .bg-\[var\(--sp-yellow\)\] .text-\[var\(--sp-purple-deep\)\] { color: #2b2d6e; }
 html.dark .bg-\[var\(--sp-peri-dark\)\],
 html.dark .hover\:bg-\[var\(--sp-peri-dark\)\]:hover { background-color: #4566d1; }
 html.dark .bg-\[var\(--sp-pink-dark\)\] { background-color: #c42a63; }
@@ -854,7 +847,7 @@ html.dark input::placeholder,
 html.dark textarea::placeholder { color: var(--sp-soft); }
 html.dark img { filter: brightness(0.92); }
 html.dark main h1 { color: #d6c2ff; }
-html.dark .text-\[\#24123A\] { color: var(--sp-ink); }
+html.dark .text-\[\#2f2a4a\] { color: var(--sp-ink); }
 html.dark .text-\[\#4566D1\] { color: var(--sp-peri-dark); }
 html.dark .text-\[\#C42A63\] { color: var(--sp-pink-dark); }
 html.dark .border-\[\#ECE6EF\] { border-color: var(--sp-line); }
@@ -873,85 +866,13 @@ html.sp-theme-fade *::after {
   transition: background-color 0.45s ease, color 0.45s ease, border-color 0.45s ease, fill 0.45s ease !important;
 }
 
-/* ================= Nền chuyển động (study-backdrop.tsx) ================= */
-/* Khi bật nền động, lưới chấm của body nhường cho lớp nền trôi */
-/* body trong suốt để lớp nền (z-index -1) nằm trên màu giấy của html, không bị nền body che */
-html.sp-bg-live body { background: transparent; }
-.sp-bg-desk {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  overflow: hidden;
-  background-image: radial-gradient(var(--sp-paper-dot) 1.2px, transparent 1.2px);
-  background-size: 24px 24px;
-  animation: sp-bg-grid 40s linear infinite;
-}
-@keyframes sp-bg-grid { to { background-position: 240px 240px; } }
-.sp-bg-doodle {
-  position: absolute;
-  opacity: 0.5;
-  animation: sp-bg-float var(--d, 18s) ease-in-out infinite;
-  animation-delay: var(--dl, 0s);
-}
-.sp-bg-chip {
-  position: absolute;
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--sp-pink-dark);
-  background: var(--sp-surface);
-  border: 2px solid var(--sp-pink-line);
-  border-radius: 10px;
-  padding: 4px 10px;
-  opacity: 0.7;
-  animation: sp-bg-float 22s ease-in-out infinite;
-  animation-delay: var(--dl, 0s);
-}
-@keyframes sp-bg-float {
-  0%, 100% { transform: translate(0, 0) rotate(var(--r, 0deg)); }
-  33% { transform: translate(14px, -22px) rotate(calc(var(--r, 0deg) + 8deg)); }
-  66% { transform: translate(-10px, -8px) rotate(calc(var(--r, 0deg) - 6deg)); }
-}
-/* Nền tối: chỉ vẽ nét viền sáng (ruột pastel trên nền tối thành khối xám) */
-html.dark .sp-bg-doodle { opacity: 0.45; }
-html.dark .sp-bg-doodle svg * { fill: none; }
-html.dark .sp-bg-chip { opacity: 0.55; background: transparent; }
-
-.sp-bg-strip {
-  position: fixed;
-  left: 272px;
-  right: 0;
-  bottom: 0;
-  height: 88px;
-  z-index: 5;
-  pointer-events: none;
-  display: none;
-  background: color-mix(in srgb, var(--sp-paper) 92%, transparent);
-  backdrop-filter: blur(4px);
-  border-top: 2px dashed var(--sp-lav-line);
-}
-@media (min-width: 1024px) { .sp-bg-strip { display: block; } }
-.sp-route { fill: none; stroke: var(--sp-lav-line); stroke-width: 4; stroke-dasharray: 2 14; stroke-linecap: round; }
-.sp-route-done { fill: none; stroke: var(--sp-peri); stroke-width: 4; stroke-dasharray: 2 14; stroke-linecap: round; opacity: 0.6; }
-.sp-route-cp { fill: var(--sp-surface); stroke: var(--sp-lav-line); stroke-width: 3; }
-.sp-route-cp.is-done { fill: var(--sp-peri); stroke: var(--sp-purple-deep); }
-.sp-route-cp.is-exam { fill: var(--sp-yellow); stroke: #33094a; }
-.sp-route-label { font-size: 12px; font-weight: 800; fill: var(--sp-muted); }
-.sp-route-flag { font-size: 13px; font-weight: 800; fill: var(--sp-pink-dark); }
-.sp-route-plane { animation: sp-plane-bob 2.4s ease-in-out infinite; }
-@keyframes sp-plane-bob { 50% { transform: translateY(-6px); } }
-
-@media (prefers-reduced-motion: reduce) {
-  .sp-bg-desk, .sp-bg-doodle, .sp-bg-chip, .sp-route-plane { animation: none; }
-}
-
 /* ================= Nhà của Pilot (pilot-house.tsx) ================= */
 .sp-pilot-still * { animation: none !important; }
 .sp-house-room { background: #fdf3e4; min-height: 260px; }
 .sp-house-wall { position: absolute; inset: 0 0 34% 0; background-color: #efe6ff; background-image: radial-gradient(#ddd0fb 2px, transparent 2px); background-size: 26px 26px; transition: background-color 0.4s; }
-.sp-house-floor { position: absolute; inset: 66% 0 0 0; background: repeating-linear-gradient(90deg, #e9c99c 0 58px, #e2bf8f 58px 60px); border-top: 3px solid #33094a; }
-.sp-house-window { position: absolute; left: 8%; top: 17%; width: 120px; height: 110px; border: 3px solid #33094a; border-radius: 60px 60px 10px 10px; overflow: hidden; background: linear-gradient(#9ec5ff, #d7e8ff); transition: background 0.4s; }
-.sp-house-window::before, .sp-house-window::after { content: ""; position: absolute; background: #33094a; }
+.sp-house-floor { position: absolute; inset: 66% 0 0 0; background: repeating-linear-gradient(90deg, #e9c99c 0 58px, #e2bf8f 58px 60px); border-top: 3px solid #3d3f8f; }
+.sp-house-window { position: absolute; left: 8%; top: 17%; width: 120px; height: 110px; border: 3px solid #3d3f8f; border-radius: 60px 60px 10px 10px; overflow: hidden; background: linear-gradient(#9ec5ff, #d7e8ff); transition: background 0.4s; }
+.sp-house-window::before, .sp-house-window::after { content: ""; position: absolute; background: #3d3f8f; }
 .sp-house-window::before { left: 50%; top: 0; bottom: 0; width: 3px; transform: translateX(-50%); }
 .sp-house-window::after { top: 55%; left: 0; right: 0; height: 3px; }
 .sp-house-window span { position: absolute; right: 14px; top: 16px; width: 26px; height: 26px; border-radius: 99px; background: #f6c343; transition: 0.4s; }
@@ -961,14 +882,14 @@ html.dark .sp-bg-chip { opacity: 0.55; background: transparent; }
 .sp-house-dim { position: absolute; inset: 0; background: rgba(30, 20, 70, 0.18); opacity: 0; transition: 0.4s; pointer-events: none; }
 .sp-house-room.is-night .sp-house-dim { opacity: 1; }
 .sp-house-shelf { position: absolute; right: 8%; top: 20%; width: 150px; }
-.sp-house-shelf i { display: block; width: 14px; border: 2.5px solid #33094a; border-bottom: 0; border-radius: 3px 3px 0 0; }
-.sp-house-board { height: 9px; border: 3px solid #33094a; border-radius: 4px; background: #c98d4f; }
-.sp-house-frame { position: absolute; right: 13%; top: 42%; width: 66px; height: 50px; border: 3px solid #33094a; background: #fff; border-radius: 6px; display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #c42a63; transform: rotate(3deg); }
+.sp-house-shelf i { display: block; width: 14px; border: 2.5px solid #3d3f8f; border-bottom: 0; border-radius: 3px 3px 0 0; }
+.sp-house-board { height: 9px; border: 3px solid #3d3f8f; border-radius: 4px; background: #c98d4f; }
+.sp-house-frame { position: absolute; right: 13%; top: 42%; width: 66px; height: 50px; border: 3px solid #3d3f8f; background: #fff; border-radius: 6px; display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #c42a63; transform: rotate(3deg); }
 .sp-house-lamp { position: absolute; left: 9%; bottom: 28%; width: 40px; }
 .sp-house-plant { position: absolute; right: 7%; bottom: 26%; width: 52px; }
 .sp-house-rug { position: absolute; left: 50%; bottom: 6%; width: 62%; height: 15%; transform: translateX(-50%); border-radius: 50%; background: #fdedf3; border: 3px solid #e0457b; box-shadow: inset 0 0 0 8px #fff, inset 0 0 0 11px #f6c6d7; }
 .sp-house-stage { position: absolute; left: 50%; bottom: 8%; transform: translateX(-50%); border: 0; background: none; padding: 0; cursor: pointer; z-index: 2; }
-.sp-house-bubble { position: absolute; right: 52%; bottom: 50%; z-index: 4; white-space: nowrap; background: #fff; border: 2px solid #33094a; border-radius: 16px; padding: 8px 14px; font-weight: 700; font-size: 13.5px; color: #4a1068; box-shadow: 3px 3px 0 #33094a; animation: sp-house-say 0.25s ease-out both; }
+.sp-house-bubble { position: absolute; right: 52%; bottom: 50%; z-index: 4; white-space: nowrap; background: #fff; border: 2px solid #3d3f8f; border-radius: 16px; padding: 8px 14px; font-weight: 700; font-size: 13.5px; color: #4a4fb8; box-shadow: 3px 3px 0 #3d3f8f; animation: sp-house-say 0.25s ease-out both; }
 @keyframes sp-house-say { from { opacity: 0; transform: translateY(6px); } }
 
 /* Thẻ Nhà của Pilot ở thanh bên */
@@ -986,8 +907,8 @@ html.dark .sp-bg-chip { opacity: 0.55; background: transparent; }
 .sp-starly-fx { position: absolute; inset: 0; z-index: 3; }
 .sp-starly-fx > * { position: absolute; }
 .sp-starly-fx svg { display: block; width: 100%; height: auto; }
-.sp-starly-say { right: 84px; top: 8px; white-space: nowrap; background: #fff; border: 2px solid #2b1240; border-radius: 10px; padding: 2px 7px; font-weight: 800; font-size: 10.5px; line-height: 1.3; color: #2b1240; box-shadow: 2px 2px 0 #f4b8d0; animation: sp-starly-say 2.4s ease forwards; }
-.sp-starly-say::after { content: ""; position: absolute; right: -6px; top: 8px; border: 5px solid transparent; border-left-color: #2b1240; }
+.sp-starly-say { right: 84px; top: 8px; white-space: nowrap; background: #fff; border: 2px solid #3d3f8f; border-radius: 10px; padding: 2px 7px; font-weight: 800; font-size: 10.5px; line-height: 1.3; color: #3d3f8f; box-shadow: 2px 2px 0 #f4b8d0; animation: sp-starly-say 2.4s ease forwards; }
+.sp-starly-say::after { content: ""; position: absolute; right: -6px; top: 8px; border: 5px solid transparent; border-left-color: #3d3f8f; }
 @keyframes sp-starly-say { 0% { opacity: 0; transform: scale(0.6) translateX(8px); } 10%, 85% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-4px); } }
 .sp-starly-ban-fall { left: 32px; top: -36px; width: 26px; animation: sp-starly-ban-fall 1.5s cubic-bezier(0.55, 0, 1, 0.6) forwards; }
 @keyframes sp-starly-ban-fall {
@@ -1060,18 +981,51 @@ html.dark .sp-hl { background: linear-gradient(transparent 45%, #6b5420 45%); }
 @media (prefers-reduced-motion: reduce) { .sp-lock-shake { animation: none; } }
 
 /* ===== Khung chào trang Tổng quan: Starly 3D + chuối rơi (components/starly-stage.tsx) ===== */
-.sp-hello { background: linear-gradient(120deg, #fff 45%, #eef7fd 100%); }
+.sp-plan-hero { background: linear-gradient(135deg, var(--sp-surface) 45%, var(--sp-lav) 100%); }
+.sp-hello { background: linear-gradient(120deg, var(--sp-surface) 50%, var(--sp-amber-bg) 100%); }
 .sp-stage-wrap { position: relative; display: flex; align-items: flex-end; justify-content: center; gap: 4px; }
 .sp-stage { position: relative; width: 170px; height: 190px; cursor: pointer; outline: none; }
 .sp-stage:focus-visible { box-shadow: 0 0 0 3px var(--sp-peri); border-radius: 20px; }
-.sp-stage-still, .sp-stage-3d, .sp-stage-3d model-viewer { position: absolute; inset: 0; width: 100%; height: 100%; }
-.sp-stage-still { object-fit: contain; object-position: 50% 100%; pointer-events: none; transition: opacity 0.4s; }
-.sp-stage.is-ready .sp-stage-still { opacity: 0; }
 /* Bong bóng đặt tuyệt đối phía trên Starly: câu dài/ngắn không đẩy Starly lên xuống */
 .sp-stage-col { position: relative; padding-top: 74px; }
 .sp-stage-bubble { position: absolute; left: 50%; bottom: 200px; translate: -50% 0; width: max-content; max-width: 240px; background: #fff; border: 2px solid var(--sp-purple-deep); border-radius: 18px; padding: 8px 14px; font-size: 13.5px; font-weight: 700; color: var(--sp-ink); text-align: center; box-shadow: 3px 3px 0 var(--sp-pink-line); animation: sp-stage-pop 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.4); }
 .sp-stage-bubble::after { content: ""; position: absolute; left: 50%; bottom: -10px; transform: translateX(-50%); border: 8px solid transparent; border-top-color: var(--sp-purple-deep); border-bottom: 0; }
 @keyframes sp-stage-pop { from { transform: scale(0.85); opacity: 0.4; } to { transform: none; opacity: 1; } }
+
+/* Starly dịch chuyển ninja giữa khung chào và Góc đọc (starly-teleport.tsx, 02/12/2026) */
+.sp-tp-actor { position: absolute; inset: 0; transform-origin: 50% 85%; transition: opacity 0.22s ease, transform 0.22s ease; }
+.sp-tp-actor.is-poof { opacity: 0; transform: scale(0.75); }
+.sp-tp-actor.is-gone { visibility: hidden; }
+.sp-smoke { position: absolute; left: 50%; bottom: -30px; width: 460px; height: 260px; translate: -50% 0; pointer-events: none; z-index: 5; }
+.sp-stage-away { position: absolute; inset: auto -20px 22px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; font-size: 13px; font-weight: 700; color: var(--sp-muted); animation: sp-away-in 0.5s ease-out 1.5s both; }
+.sp-stage-away-ring { width: 92px; height: 26px; border-radius: 50%; border: 2px dashed var(--sp-lav-line); }
+.sp-stage-away button { font-size: 13px; font-weight: 800; color: var(--sp-peri-dark); }
+.sp-stage-away button:hover { text-decoration: underline; }
+@keyframes sp-away-in { from { opacity: 0; transform: translateY(6px); } }
+
+.sp-nook { background: linear-gradient(180deg, var(--sp-lav) 0, var(--sp-surface-2) 100%); }
+.sp-nook-ground { position: absolute; inset: auto 0 0 0; height: 205px; background: #dff5ea; border-top: 2px solid #a9ddc2; }
+.sp-nook-ground::before { content: ""; position: absolute; left: 0; right: 0; top: -2px; height: 14px; background: radial-gradient(circle at 10px 0, #dff5ea 9px, transparent 10px) 0 0 / 20px 14px repeat-x; }
+.sp-nook-sun { position: absolute; right: 26px; bottom: 280px; width: 44px; height: 44px; border-radius: 50%; background: #fff2b8; box-shadow: 0 0 0 8px rgba(255, 212, 92, 0.18); }
+.sp-nook-tree { position: absolute; left: 4px; bottom: 66px; width: 170px; height: 240px; transform-origin: 50% 100%; animation: sp-nook-sway 6s ease-in-out infinite; }
+@keyframes sp-nook-sway { 50% { transform: rotate(-1.6deg); } }
+.sp-nook-mat { position: absolute; right: 30px; bottom: 74px; width: 170px; height: 34px; border-radius: 50%; background: var(--sp-pink-line); border: 2px solid var(--sp-purple-deep); }
+.sp-nook-book { position: absolute; right: 52px; bottom: 82px; width: 34px; height: 12px; border-radius: 3px; background: var(--sp-peri); border: 2px solid var(--sp-purple-deep); display: none; }
+.sp-nook.is-empty .sp-nook-book { display: block; }
+.sp-nook-spot { position: absolute; right: 20px; bottom: 82px; width: 190px; height: 200px; }
+.sp-nook-bubble { bottom: 186px; white-space: nowrap; }
+.sp-nook-zzz { position: absolute; right: 50px; bottom: 250px; font-weight: 900; font-size: 16px; color: var(--sp-peri); opacity: 0; }
+.sp-nook-zzz.is-on { animation: sp-nook-zzz 2.4s ease-out infinite; }
+@keyframes sp-nook-zzz { 0% { opacity: 0; transform: translateY(6px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(12px, -26px); } }
+.sp-nook-fall { position: absolute; left: 92px; bottom: 158px; width: 30px; pointer-events: none; animation: sp-nook-fall 1.5s cubic-bezier(0.4, 0, 0.7, 1) forwards; }
+.sp-nook-fall.is-eaten { opacity: 0; transition: opacity 0.3s; }
+@keyframes sp-nook-fall {
+  0% { transform: translate(0, 0) rotate(0); }
+  45% { transform: translate(10px, 72px) rotate(140deg); }
+  60% { transform: translate(34px, 56px) rotate(200deg); }
+  100% { transform: translate(112px, 96px) rotate(420deg); }
+}
+@media (prefers-reduced-motion: reduce) { .sp-nook-tree, .sp-nook-zzz.is-on, .sp-nook-fall { animation: none; } }
 
 /* Chuối rơi ở chỗ trống bên trái Starly: rơi xuống, nảy, lăn nhẹ rồi nằm yên, mờ dần (bấm để Starly ăn) */
 .sp-banana-zone { position: relative; width: 190px; height: 230px; align-self: stretch; pointer-events: none; }
@@ -1138,3 +1092,21 @@ html.dark .sp-hl { background: linear-gradient(transparent 45%, #6b5420 45%); }
 @keyframes sp-finish-out { to { opacity: 0; } }
 .sp-finish-card { position: absolute; box-sizing: border-box; background: #fff; border: 2px solid var(--sp-purple-deep); border-radius: 24px; padding: 20px 24px; box-shadow: 6px 6px 0 var(--sp-lav-line); }
 .sp-finish-card.is-bare { border: 0; box-shadow: none; border-radius: 16px; background: var(--sp-surface-2); padding: 16px 20px; }
+
+.sp-model { position: relative; width: 100%; height: 100%; }
+.sp-model[data-interactive] { cursor: pointer; touch-action: none; }
+.sp-model[data-dragging] { cursor: grabbing; }
+.sp-model-actor, .sp-model-viewer, .sp-model-viewer model-viewer, .sp-model-actor > img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sp-model-actor { pointer-events: none; transition: transform 240ms ease-out; }
+.sp-model[data-dragging] .sp-model-actor { transition: none; }
+.sp-model-actor > img { object-fit: contain; opacity: 1; transition: opacity 260ms ease; }
+.sp-model-actor > img.is-ready { opacity: 0; }
+.sp-loading-scene { position: absolute; inset: 0; z-index: 0; opacity: 0; pointer-events: none; transition: opacity 280ms ease; }
+.sp-loading-scene[data-active="true"] { z-index: 1; opacity: 1; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .sp-model-actor, .sp-model-actor > img, .sp-loading-scene { transition: none; }
+}
+
+.sp-short-loader-exit { position: absolute; inset: 0 8px auto 0; z-index: 2; pointer-events: none; animation: sp-short-loader-fade 300ms ease-out both; }
+@keyframes sp-short-loader-fade { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sp-short-loader-exit { display: none; } }

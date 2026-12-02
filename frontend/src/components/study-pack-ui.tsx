@@ -41,7 +41,7 @@ export const miniGhost =
 export function PackIcon({ pack, size = 54 }: { pack: StudyPack; size?: number }) {
   return (
     <span
-      className="flex shrink-0 items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] font-extrabold text-[#33094a]"
+      className="flex shrink-0 items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] font-extrabold text-[#3d3f8f]"
       style={{ width: size, height: size, background: pack.tint, fontSize: size * (pack.code.length > 3 ? 0.26 : 0.32) }}
     >
       {pack.code}
@@ -66,7 +66,7 @@ export function Modal({ onClose, children, wide = false }: { onClose: () => void
   }, [onClose]);
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#24123a]/45 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2f2a4a]/45 p-4"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div role="dialog" aria-modal="true" className={`${card} relative max-h-[92vh] w-full overflow-y-auto p-6 ${wide ? "max-w-[620px]" : "max-w-[500px]"}`}>

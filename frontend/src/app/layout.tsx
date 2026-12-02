@@ -1,7 +1,7 @@
 
 import type { Metadata } from "next";
 import {
-  Anton,
+  Baloo_2,
   Be_Vietnam_Pro,
   Geist_Mono,
   Playfair_Display,
@@ -12,11 +12,11 @@ import { AuthProvider } from "@/components/auth-provider";
 import { Suspense } from "react";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 
-// Chữ tiêu đề lớn (cô đặc, đậm)
-const anton = Anton({
+// Chữ tiêu đề lớn: tròn, mập, hợp chữ STARLY của logo (thay Anton 2/12/2026)
+const anton = Baloo_2({
   variable: "--font-sp-display",
   subsets: ["latin", "vietnamese"],
-  weight: "400",
+  weight: ["700", "800"],
 });
 
 // Chữ nội dung: thiết kế riêng cho tiếng Việt, dễ đọc

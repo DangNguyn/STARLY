@@ -2,11 +2,12 @@
 
 import { tx } from "@/lib/i18n";
 import { useEffect, useRef, useState } from "react";
-import { PilotMascot } from "@/components/loading-play";
+import StarlyModel from "@/components/starly-model";
 import {
   DEFAULT_OUTFIT,
   NEED_TEXT,
   WARDROBE,
+  WEAR_SLOTS,
   savePilotOutfit,
   usePilotOutfit,
   wearItem,
@@ -76,16 +77,17 @@ function usePilotProgress(active: boolean) {
   return progress;
 }
 
-/* Starly (khỉ 3D) mới đội được mũ; kính, khăn, đồ cầm tay… chờ phụ kiện 3D của nhóm */
-const STARLY_SLOTS: WearSlot[] = ["hat"];
+const CHRISTMAS_OUTFIT: PilotOutfit = {
+  hat: "santa", glasses: "holly", scarf: "noel", held: "cane", cover: "mint", gloves: "noel", shoes: "noel",
+};
 
 function outfitSummary(outfit: PilotOutfit) {
   const names: string[] = [];
-  for (const slot of STARLY_SLOTS) {
+  for (const slot of WEAR_SLOTS) {
     const id = outfit[slot];
     if (id === "none") continue;
     const name = wearItem(slot, id)?.name || "";
-    names.push(slot === "cover" ? tx("bìa {0}", [name.toLowerCase()]) : name);
+    names.push(slot === "cover" ? tx("balo {0}", [name.toLowerCase()]) : name);
   }
   return names.join(" · ");
 }
@@ -103,8 +105,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
   const [night, setNight] = useState(false);
   const [bubble, setBubble] = useState<{ text: string; at: number } | null>(null);
   /* Starly mừng rỡ một lúc sau mỗi lần đổi đồ */
-  const [cheer, setCheer] = useState(false);
-  const cheerTimer = useRef<number | undefined>(undefined);
+  const [action, setAction] = useState<{ clip: string }>();
   const [saving, setSaving] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
   const bubbleTimer = useRef<number | undefined>(undefined);
@@ -117,14 +118,9 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
     window.clearTimeout(bubbleTimer.current);
     bubbleTimer.current = window.setTimeout(() => setBubble(null), 2000);
   }
-  function bump() {
-    setCheer(true);
-    window.clearTimeout(cheerTimer.current);
-    cheerTimer.current = window.setTimeout(() => setCheer(false), 1300);
-  }
   function wear(next: PilotOutfit, line: string) {
     setTrying(next);
-    bump();
+    setAction({ clip: "Cheer" });
     say(line);
   }
 
@@ -149,7 +145,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
 
   function randomOutfit() {
     const next = { ...trying };
-    for (const key of STARLY_SLOTS) {
+    for (const key of WEAR_SLOTS) {
       const ids = Object.entries(WARDROBE[key].items as Record<string, { need?: Parameters<typeof isUnlocked>[0] }>)
         .filter(([, item]) => unlocked(item.need))
         .map(([id]) => id);
@@ -162,7 +158,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
     setSaving(true);
     try {
       await savePilotOutfit(trying);
-      bump();
+      setAction({ clip: "Cheer" });
       say(tx("Đã lưu! Mình mặc thế này nha ✦"));
     } catch {
       say(tx("Chưa lưu được, thử lại nha…"));
@@ -172,12 +168,12 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="sp-dialog-veil fixed inset-0 z-50 flex items-center justify-center bg-[rgba(36,18,58,.45)] p-4" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="sp-dialog-veil fixed inset-0 z-50 flex items-center justify-center bg-[rgba(47,42,74,.45)] p-4" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={tx("Nhà của Starly")}
-        className="sp-dialog-pop grid h-[min(640px,calc(100dvh-32px))] w-[min(1060px,100%)] grid-rows-[minmax(260px,1fr)_auto] overflow-hidden rounded-[28px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] shadow-[6px_6px_0_var(--sp-purple-deep)] md:grid-cols-[1.1fr_1fr] md:grid-rows-1"
+        className="sp-dialog-pop grid h-[min(640px,calc(100dvh-32px))] w-[min(1060px,100%)] max-md:h-[calc(100dvh-32px)] grid-rows-[minmax(160px,30%)_minmax(0,1fr)] overflow-hidden rounded-[28px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] shadow-[6px_6px_0_var(--sp-purple-deep)] md:grid-cols-[1.1fr_1fr] md:grid-rows-1"
       >
         {/* Căn phòng */}
         <div className={`sp-house-room relative overflow-hidden border-b-2 border-[var(--sp-purple-deep)] md:border-b-0 md:border-r-2 ${night ? "is-night" : ""}`}>
@@ -191,37 +187,30 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
               <i style={{ height: 30, background: "#f6c343" }} />
               <i style={{ height: 38, background: "#5b2a86" }} />
               <svg width="30" height="30" viewBox="0 0 30 30" className="ml-2.5">
-                <path d="M8 4 h14 v7 q0 9 -7 9 q-7 0 -7 -9 Z" fill="#f6c343" stroke="#33094a" strokeWidth="2.5" />
-                <rect x="10" y="22" width="10" height="6" rx="1" fill="#c98d4f" stroke="#33094a" strokeWidth="2.5" />
+                <path d="M8 4 h14 v7 q0 9 -7 9 q-7 0 -7 -9 Z" fill="#f6c343" stroke="#3d3f8f" strokeWidth="2.5" />
+                <rect x="10" y="22" width="10" height="6" rx="1" fill="#c98d4f" stroke="#3d3f8f" strokeWidth="2.5" />
               </svg>
             </div>
             <div className="sp-house-board" />
           </div>
           <div className="sp-house-frame" aria-hidden="true">A+ ✦</div>
           <svg className="sp-house-lamp" viewBox="0 0 40 90" aria-hidden="true">
-            <path d="M6 30 L34 30 L28 6 L12 6 Z" fill="#f6c343" stroke="#33094a" strokeWidth="3" strokeLinejoin="round" />
-            <rect x="18" y="30" width="4" height="50" fill="#33094a" />
-            <rect x="8" y="80" width="24" height="7" rx="3" fill="#33094a" />
+            <path d="M6 30 L34 30 L28 6 L12 6 Z" fill="#f6c343" stroke="#3d3f8f" strokeWidth="3" strokeLinejoin="round" />
+            <rect x="18" y="30" width="4" height="50" fill="#3d3f8f" />
+            <rect x="8" y="80" width="24" height="7" rx="3" fill="#3d3f8f" />
           </svg>
           <svg className="sp-house-plant" viewBox="0 0 52 70" aria-hidden="true">
-            <path d="M26 40 C10 34 6 18 12 10 C22 14 28 26 26 40 Z" fill="#3fae8c" stroke="#33094a" strokeWidth="2.5" />
-            <path d="M26 40 C40 32 46 18 40 8 C30 14 24 26 26 40 Z" fill="#5cc8a3" stroke="#33094a" strokeWidth="2.5" />
-            <path d="M12 40 h28 l-4 28 h-20 Z" fill="#e0457b" stroke="#33094a" strokeWidth="3" strokeLinejoin="round" />
+            <path d="M26 40 C10 34 6 18 12 10 C22 14 28 26 26 40 Z" fill="#3fae8c" stroke="#3d3f8f" strokeWidth="2.5" />
+            <path d="M26 40 C40 32 46 18 40 8 C30 14 24 26 26 40 Z" fill="#5cc8a3" stroke="#3d3f8f" strokeWidth="2.5" />
+            <path d="M12 40 h28 l-4 28 h-20 Z" fill="#e0457b" stroke="#3d3f8f" strokeWidth="3" strokeLinejoin="round" />
           </svg>
           <div className="sp-house-rug" />
           <div className="sp-house-dim" />
 
-          <button
-            type="button"
-            className="sp-house-stage"
-            aria-label={tx("Chạm vào Starly")}
-            onClick={() => {
-              bump();
-              say(pick(PRAISE));
-            }}
-          >
-            <PilotMascot size={230} outfit={trying} happy={cheer} />
-          </button>
+          <div className="sp-house-stage size-[min(24dvh,200px)] md:size-[230px]">
+            <StarlyModel clip={night ? "Doze" : "Idle"} action={action} outfit={trying}
+              interactive onPoke={() => say(pick(PRAISE))} />
+          </div>
           {bubble && (
             <p key={bubble.at} className="sp-house-bubble" role="status">
               {bubble.text}
@@ -230,11 +219,11 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
 
           <div className="absolute inset-x-4 top-4 z-[3] flex items-center justify-between gap-2">
             <span className="rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-white px-3.5 py-1 shadow-[3px_3px_0_var(--sp-purple-deep)]">
-              <b className="font-[family-name:var(--font-sp-display)] text-[22px] font-normal text-[#4a1068]">{tx("Nhà của Starly")}</b>
+              <b className="font-[family-name:var(--font-sp-display)] text-[22px] font-normal text-[#4a4fb8]">{tx("Nhà của Starly")}</b>
             </span>
             <span className="flex gap-2">
               <span
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border-2 border-[#33094a] bg-[#fff5d6] px-3 text-[13px] font-extrabold text-[#9a6400]"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border-2 border-[#3d3f8f] bg-[#fff5d6] px-3 text-[13px] font-extrabold text-[#9a6400]"
                 title={tx("1 sao mỗi buổi học xong, thêm 1 sao mỗi bài quiz đạt từ 80%")}
               >
                 ⭐ {progress ? tx("{0} sao", [progress.stars]) : "…"}
@@ -243,9 +232,10 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
                 type="button"
                 onClick={() => {
                   setNight((value) => !value);
+                  setAction(undefined);
                   say(night ? tx("Sáng rồi, học thôi!") : tx("Buồn ngủ quá… zzz"));
                 }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border-2 border-[#33094a] bg-white px-3 text-[13px] font-bold text-[#33094a]"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border-2 border-[#3d3f8f] bg-white px-3 text-[13px] font-bold text-[#3d3f8f]"
               >
                 <IconMoon size={15} />
                 {night ? tx("Bật đèn") : tx("Tắt đèn")}
@@ -255,7 +245,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
         </div>
 
         {/* Tủ đồ */}
-        <div className="flex min-h-0 flex-col">
+        <div className="flex min-h-0 flex-col max-md:overflow-y-auto">
           <div className="flex items-start justify-between gap-3 px-6 pb-3.5 pt-5">
             <div>
               <h2 className="font-[family-name:var(--font-sp-display)] text-[28px] leading-none text-[var(--sp-purple)]">{tx("Tủ đồ")}</h2>
@@ -272,8 +262,8 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
             </button>
           </div>
 
-          <div className="grid grid-cols-5 gap-1.5 px-6" role="tablist">
-            {STARLY_SLOTS.map((key) => (
+          <div className="grid grid-cols-4 gap-1.5 px-6" role="tablist">
+            {WEAR_SLOTS.map((key) => (
               <button
                 key={key}
                 type="button"
@@ -291,7 +281,7 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
             ))}
           </div>
 
-          <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-3 overflow-y-auto px-6 py-4">
+          <div className="grid min-h-0 max-md:min-h-[135px] flex-1 auto-rows-min grid-cols-3 gap-3 overflow-y-auto px-6 py-4">
             {Object.entries(WARDROBE[slot].items as Record<string, { name: string; need?: Parameters<typeof isUnlocked>[0]; noel?: boolean }>).map(([id, item]) => {
               const on = trying[slot] === id;
               const open = unlocked(item.need);
@@ -314,7 +304,9 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
                     </span>
                   )}
                   <span className={`flex justify-center ${open ? "" : "opacity-30 grayscale"}`}>
-                    <PilotMascot size={92} outfit={{ ...trying, [slot]: id } as PilotOutfit} className="sp-pilot-still" />
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`/mascot/wardrobe/${id === "none" && slot !== "glasses" ? "base.idle" : `${slot}.${id}`}.png`}
+                      alt="" loading="lazy" width={92} height={92} />
                   </span>
                   {item.noel && (
                     <span className="absolute left-1.5 top-1.5 rounded-full border-2 border-[#f3c0c7] bg-[#fff5f6] px-1.5 text-[10.5px] font-extrabold text-[#c62f45]">
@@ -333,6 +325,10 @@ function PilotHouseDialog({ onClose }: { onClose: () => void }) {
             })}
           </div>
 
+          <button type="button" onClick={() => wear(CHRISTMAS_OUTFIT, tx("Giáng sinh vui vẻ!"))}
+            className="mx-6 mb-2 rounded-xl border-2 border-[var(--sp-line)] px-3 py-2 text-sm font-bold hover:bg-[var(--sp-lav)]">
+            🎄 {tx("Mặc bộ Giáng sinh")}
+          </button>
           <div className="grid grid-cols-[1fr_1fr_1.4fr] items-center gap-2 border-t-2 border-[var(--sp-line)] px-6 pb-4 pt-3">
             <p className="col-span-3 text-[12.5px] leading-snug text-[var(--sp-muted)]">
               <b className={changed ? "text-[var(--sp-pink-dark)]" : "text-[var(--sp-ink)]"}>{changed ? tx("Đang thử:") : tx("Đang mặc:")}</b>{" "}

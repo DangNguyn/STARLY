@@ -1988,7 +1988,7 @@ function SectionBlock({
       }`}
     >
       <h3 className="flex items-center gap-3 border-b-2 border-[var(--sp-purple-deep)] bg-[var(--sp-lav)] px-4 py-3 text-[17px] text-[var(--sp-purple)] sm:px-5">
-        <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[11px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] text-sm font-extrabold text-[#33094a]">
+        <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[11px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] text-sm font-extrabold text-[#3d3f8f]">
           {number}
         </span>
         <span className="flex-1">{renderRich(stripOutlineNumbers(section.heading || ""))}</span>

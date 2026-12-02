@@ -1,11 +1,12 @@
 "use client";
 
 import { tx } from "@/lib/i18n";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { usePilotOutfit, type PilotOutfit } from "@/components/pilot-wear";
-import { PILOT_VIEWBOX, PilotFigure, type FigurePose } from "@/components/pilot-figure";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type PilotOutfit } from "@/components/pilot-wear";
+import type { FigurePose } from "@/components/pilot-figure";
+import StarlyModel from "@/components/starly-model";
 import { IconBook, IconCheck } from "@/components/icons";
-import { JungleRunnerGame, StarlyChaseBar, StarlyChaseLoader, skipLoaderFinish } from "@/components/starly-runner";
+import { JungleRunnerGame, StarlyChaseBar, StarlyChaseLoader } from "@/components/starly-runner";
 
 /*
  * Màn chờ có linh vật Starly (quyển vở tím đội mũ phi công) và mini-game
@@ -23,7 +24,7 @@ const SAY = [
 ];
 const POKE = [
   tx("Hihi, nhột quá!"),
-  tx("Bay lên nào! ✈️"),
+  tx("Bật nhảy nào! 🐵"),
   tx("Bạn học chăm thật đó!"),
   tx("Bấm nữa là mình chóng mặt đó nha…"),
   tx("Đếm ngược tới ngày thi, cố lên!"),
@@ -48,7 +49,7 @@ export function PilotMascot({
 }: {
   size?: number;
   interactive?: boolean;
-  onPoke?: (event: React.MouseEvent<SVGSVGElement>) => void;
+  onPoke?: (event: React.MouseEvent<HTMLDivElement>) => void;
   /* Bộ đồ để mặc thử (Nhà của Starly); bỏ trống thì mặc bộ đã lưu của tài khoản */
   outfit?: PilotOutfit;
   /* happy: mừng rỡ (vd. bài đạt) */
@@ -57,49 +58,15 @@ export function PilotMascot({
   pose?: FigurePose;
   className?: string;
 }) {
-  const savedOutfit = usePilotOutfit();
-  const outfit = outfitOverride ?? savedOutfit;
-  const uid = useId().replace(/:/g, "");
-  const ref = useRef<SVGSVGElement>(null);
-  const [eye, setEye] = useState({ x: 0, y: 0 });
-  const [jumping, setJumping] = useState(false);
-
-  // Mắt nhìn theo con trỏ chuột
-  useEffect(() => {
-    if (!interactive) return;
-    const move = (event: MouseEvent) => {
-      const box = ref.current?.getBoundingClientRect();
-      if (!box?.width) return;
-      const clamp = (value: number) => Math.max(-3, Math.min(3, value));
-      setEye({
-        x: clamp((event.clientX - (box.left + box.width / 2)) / 60),
-        y: clamp((event.clientY - (box.top + box.height * 0.45)) / 60),
-      });
-    };
-    document.addEventListener("mousemove", move);
-    return () => document.removeEventListener("mousemove", move);
-  }, [interactive]);
-
+  const clips: Partial<Record<FigurePose, string>> = {
+    read: "Read", wave: "Wave", jump: "Jump", run: "Run", cheer: "Cheer",
+    sleep: "Doze", surprised: "Startle", point: "Guide",
+  };
   return (
-    <svg
-      ref={ref}
-      viewBox={PILOT_VIEWBOX}
-      width={size}
-      height={size}
-      overflow="visible"
-      role={interactive ? "button" : "img"}
-      aria-label={interactive ? tx("Starly, chú khỉ linh vật. Bấm để Starly nhảy") : tx("Starly, chú khỉ linh vật")}
-      className={`sp-pilot ${interactive ? "cursor-pointer" : ""} ${className}`}
-      onClick={(event) => {
-        if (!interactive) return;
-        setJumping(false);
-        requestAnimationFrame(() => setJumping(true));
-        window.setTimeout(() => setJumping(false), 900);
-        onPoke?.(event);
-      }}
-    >
-      <PilotFigure outfit={outfit} uid={uid} pose={jumping ? "jump" : happy ? "cheer" : pose ?? "idle"} look={interactive ? eye : undefined} />
-    </svg>
+    <div style={{ width: size, height: size }}>
+      <StarlyModel clip={happy ? "Cheer" : clips[pose ?? "idle"]} outfit={outfitOverride}
+        interactive={interactive} onPoke={onPoke} className={className} />
+    </div>
   );
 }
 
@@ -126,7 +93,7 @@ export function LoadingMascot({
           : `mx-auto rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white px-6 py-5 shadow-[6px_6px_0_var(--sp-lav-line)] ${className}`
       }
     >
-      <StarlyChaseLoader text={text} sub={sub} cover={bare ? "self" : "page"} />
+      <StarlyChaseLoader text={text} sub={sub} finish={!bare} cover={bare ? "self" : "page"} />
     </div>
   );
 }
@@ -166,6 +133,7 @@ export function SmartLoading({
 }) {
   const [long, setLong] = useState(false);
   const [played, setPlayed] = useState(false);
+  const [shortVisible, setShortVisible] = useState(true);
   const wrapRef = useRef<HTMLDivElement>(null);
   const before = useRef<{ height: number }>({ height: 0 });
   const holdRef = useRef(onHoldChange);
@@ -177,13 +145,17 @@ export function SmartLoading({
     if (done || long) return;
     const id = window.setTimeout(() => {
       before.current = { height: wrapRef.current?.offsetHeight || 0 };
-      // sang khung game: màn tải ngắn bị gỡ nhưng trang chưa xong, không chạy nốt thanh
-      skipLoaderFinish();
       setLong(true);
       holdRef.current?.(true);
     }, SWITCH_AFTER_MS);
     return () => window.clearTimeout(id);
   }, [done, long]);
+
+  useEffect(() => {
+    if (!long) return;
+    const timer = window.setTimeout(() => setShortVisible(false), 320);
+    return () => window.clearTimeout(timer);
+  }, [long]);
 
   // Tải xong mà chưa bấm chơi: báo xong một nhịp rồi tự vào trang
   useEffect(() => {
@@ -199,7 +171,7 @@ export function SmartLoading({
   useLayoutEffect(() => {
     const wrap = wrapRef.current;
     if (!long || !wrap) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (window.matchMedia("(max-width: 639px), (prefers-reduced-motion: reduce)").matches) return;
     const { height } = before.current;
     const target = wrap.scrollHeight;
     wrap.style.height = `${height}px`;
@@ -211,8 +183,8 @@ export function SmartLoading({
   }, [long]);
 
   return (
-    <div ref={wrapRef} className={`mx-auto max-w-[908px] overflow-hidden pb-2 pr-2 transition-[height] duration-500 ease-[cubic-bezier(.3,1.1,.4,1)] ${long ? "sp-smart-long" : ""}`}>
-      {long ? (
+    <div ref={wrapRef} className="relative mx-auto max-w-[908px] overflow-hidden pb-2 pr-2 transition-[height] duration-500 ease-out">
+      {long && (
         <LoadingPlay
           kicker={done ? tx("Cảm ơn bạn đã chờ") : tx("Hơi lâu một chút… chạy cùng Starly nhé!")}
           title={text}
@@ -228,9 +200,11 @@ export function SmartLoading({
           onGameStart={() => setPlayed(true)}
           onContinue={() => holdRef.current?.(false)}
         />
-      ) : (
-        <div data-loader-box className="rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white px-6 py-5 shadow-[6px_6px_0_var(--sp-lav-line)]">
-          <StarlyChaseLoader text={text} sub={sub} expectedSeconds={SMART_EXPECTED_S} />
+      )}
+      {shortVisible && (
+        <div data-loader-box aria-hidden={long || undefined}
+          className={`rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white px-6 py-5 shadow-[6px_6px_0_var(--sp-lav-line)] ${long ? "sp-short-loader-exit" : ""}`}>
+          <StarlyChaseLoader text={text} sub={sub} expectedSeconds={SMART_EXPECTED_S} finish={!long} />
         </div>
       )}
     </div>
@@ -285,7 +259,7 @@ export function LoadingPlay({
     const id = window.setTimeout(() => setVisible(true), appearAfterMs);
     return () => window.clearTimeout(id);
   }, [visible, appearAfterMs]);
-  const [progress, setProgress] = useState(0);
+  const [progress, setProgress] = useState(() => 95 * (1 - Math.exp(-startAt / (expectedSeconds / 2.5))));
   const [sayIndex, setSayIndex] = useState(0);
   const [pokeText, setPokeText] = useState<string | null>(null);
   const [tipIndex, setTipIndex] = useState(0);
@@ -335,7 +309,7 @@ export function LoadingPlay({
     onPlayingChange?.(next);
   };
 
-  const poke = (event: React.MouseEvent<SVGSVGElement>) => {
+  const poke = (event: React.MouseEvent<HTMLDivElement>) => {
     setPokeText(POKE[pokeCount.current++ % POKE.length]);
     const box = boxRef.current?.getBoundingClientRect();
     if (!box) return;
@@ -367,7 +341,7 @@ export function LoadingPlay({
       </div>
 
       {/* Thanh tiến độ: Starly chibi đuổi chuối, chạy tới đâu thanh đầy tới đó */}
-      <StarlyChaseBar percent={shown} className="mt-2" />
+      <StarlyChaseBar percent={shown} startAt={startAt ? progress : 0} className="mt-2" />
 
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {stages.map((label, index) => (
@@ -391,12 +365,13 @@ export function LoadingPlay({
         ref={boxRef}
         className="sp-loading-box relative mt-5 h-[300px] overflow-hidden rounded-[20px] border-2 border-dashed border-[var(--sp-lav-line)] sm:h-[260px]"
       >
-        {playing ? (
-          <JungleRunnerGame paused={done} onStart={onGameStart} pauseText={tx("{0} Bấm để chơi tiếp hoặc vào ngay.", [doneNote])} />
-        ) : (
+        <div className="sp-loading-scene" data-active={playing} inert={!playing} aria-hidden={!playing}>
+          <JungleRunnerGame active={playing} paused={done} onStart={onGameStart} pauseText={tx("{0} Bấm để chơi tiếp hoặc vào ngay.", [doneNote])} />
+        </div>
+        <div className="sp-loading-scene" data-active={!playing} inert={playing} aria-hidden={playing}>
           <div className="grid h-full grid-cols-1 items-center gap-1.5 p-3 sm:grid-cols-[220px_minmax(0,1fr)] sm:gap-6 sm:px-7">
             <div className="justify-self-center">
-              <PilotMascot size={170} interactive onPoke={poke} />
+              <div className="size-[170px]"><StarlyModel clip={done ? "Cheer" : "Read"} active={!playing} interactive onPoke={poke} /></div>
             </div>
             <div>
               <div className="sp-loading-bubble relative rounded-[18px] border-2 border-[var(--sp-purple-deep)] bg-white px-4 py-3.5 shadow-[4px_4px_0_var(--sp-pink-line)]">
@@ -409,7 +384,7 @@ export function LoadingPlay({
               </p>
             </div>
           </div>
-        )}
+        </div>
         {sparks.map((spark) => (
           <span
             key={spark.id}
