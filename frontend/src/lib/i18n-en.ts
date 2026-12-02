@@ -1744,6 +1744,7 @@ export const EN: Record<string, string> = {
   "Nhà của Starly đang khoá. Kích hoạt gói để mở.": "Starly's home is locked. Activate a plan to open it.",
   "Thay đồ, phụ kiện cho Starly.": "Dress Starly up.",
   "Chạm vào Starly": "Tap Starly",
+  "Hí hí! 🍌": "Hehe! 🍌",
   "1 sao mỗi buổi học xong, thêm 1 sao mỗi bài quiz đạt từ 80%": "1 star per finished session, plus 1 star per quiz scored 80% or more",
   "{0} sao": "{0} stars",
   "Sáng rồi, học thôi!": "Morning! Time to study!",

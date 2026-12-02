@@ -257,3 +257,9 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 - Thẻ "Cần ôn lại thêm": lưới cố định 64px (số % + "trung bình"/mức điểm, kẻ đứt) | nội dung; `WeakItem.facts` mỗi ý một dòng, nhãn trái số phải ("Bài dưới 80%" 2/3, "Yếu nhất: …" 20%); nút rộng hết cột.
 - Thẻ kế hoạch: 4 ô số liệu dùng container query (`@[30rem]:grid-cols-4`), khung hẹp thì 2 × 2.
 
+
+## Màn chào sau đăng nhập: Starly nhảy vào logo (2/12/2026)
+- `components/login-splash.tsx`: Starly 3D (`starly-wardrobe.glb`, khung `model-viewer` phủ cả màn hình, đặt chỗ/cỡ bằng camera `place()`) vẫy tay, bấm vào thì cười; lời chào + việc hôm nay; rồi clip `LeapAway` (quay lưng, ngoái lại, nhún, bật lên, bay) và bay parabol (`parabola()`: đỉnh cao hơn đích, đầu không ra khỏi mép trên, nghiêng người theo hướng vận tốc bằng cách xoay cả khung 3D quanh Starly) tới đầu chú khỉ trong logo (`[data-sp-logo]`, ảnh logo: 37% ngang, 27,5% dọc; biểu tượng tròn: giữa hình). Tiến độ bay đọc theo thời gian của clip (0,8 → 1,58 s) nên đường bay và dáng người luôn khớp. Chạm logo: `.sp-logo-catch` nảy một lần + lấp lánh.
+- 3D chưa tải trong 3,5 giây / lỗi WebGL / giảm chuyển động: ảnh `mascot/starly/wave.png`, mờ đi rồi logo nảy.
+- Logo không cử động khi rê chuột (`BrandLogo`).
+- Clip `LeapAway` thêm bằng `tools/add_ninja.py` (khoá được làm mượt kiểu "Auto Clamped" của Blender, 60 khung/giây, chỉ áp cho clip này). Chạy lại tool từ bản glb gốc để khỏi dồn dữ liệu thừa.

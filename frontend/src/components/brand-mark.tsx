@@ -23,7 +23,7 @@ export function BrandLogo({ width = 216, logoAttr = false, className = "" }: { w
         width={440}
         height={341}
         priority
-        className="h-auto w-full transition-transform duration-300 hover:-rotate-2 hover:scale-[1.03]"
+        className="h-auto w-full"
       />
     </span>
   );
