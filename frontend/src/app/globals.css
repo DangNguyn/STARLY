@@ -1100,10 +1100,12 @@ html.dark .sp-hl { background: linear-gradient(transparent 45%, #6b5420 45%); }
 .sp-model[data-dragging] .sp-model-actor { transition: none; }
 .sp-model-actor > img { object-fit: contain; opacity: 1; transition: opacity 260ms ease; }
 .sp-model-actor > img.is-ready { opacity: 0; }
+.sp-model-viewer { opacity: 0; transition: opacity 260ms ease; }
+.sp-model-viewer.is-ready { opacity: 1; }
 .sp-loading-scene { position: absolute; inset: 0; z-index: 0; opacity: 0; pointer-events: none; transition: opacity 280ms ease; }
 .sp-loading-scene[data-active="true"] { z-index: 1; opacity: 1; pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) {
-  .sp-model-actor, .sp-model-actor > img, .sp-loading-scene { transition: none; }
+  .sp-model-actor, .sp-model-actor > img, .sp-model-viewer, .sp-loading-scene { transition: none; }
 }
 
 .sp-short-loader-exit { position: absolute; inset: 0 8px auto 0; z-index: 2; pointer-events: none; animation: sp-short-loader-fade 300ms ease-out both; }

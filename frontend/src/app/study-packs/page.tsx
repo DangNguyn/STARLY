@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import StarlyModel from "@/components/starly-model";
 import { useRouter } from "next/navigation";
 import { tx } from "@/lib/i18n";
 import {
@@ -47,18 +48,63 @@ export default function StudyPacksPage() {
   return (
     <div className="space-y-7">
       {toastNode}
-      <section className={`${card} overflow-hidden !bg-[var(--sp-purple-deep)] p-6 text-white sm:p-8`}>
-        <p className="font-serif text-[15px] italic opacity-80">{tx("Do nhóm Starly biên soạn")}</p>
-        <h1 className="mt-1 font-[family-name:var(--font-sp-display)] text-[34px] leading-tight !text-white sm:text-[40px]">{tx("Gói ôn sẵn")}</h1>
-        <p className="mt-2 max-w-[620px] text-[14.5px] leading-6 opacity-90">
-          {tx("Bài học, câu hỏi và đề luyện đã soạn sẵn theo giáo trình. Gói ôn 2 tuần, mua xong học ngay, không trừ lượt tạo môn.")}
-        </p>
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder={tx("Tìm môn học…")}
-          className="mt-5 h-11 w-full max-w-[420px] rounded-2xl border-2 border-white/30 bg-white/10 px-4 text-[14.5px] text-white placeholder:text-white/60 outline-none focus:border-white"
-        />
+      <section className={`${card} relative overflow-hidden !bg-[var(--sp-purple)] text-white`}>
+        <span aria-hidden className="pointer-events-none absolute right-[230px] top-5 text-[18px] text-[var(--sp-yellow)]">✦</span>
+        <span aria-hidden className="pointer-events-none absolute right-8 top-7 text-[13px] text-[var(--sp-pink-line)]">✦</span>
+        <div className="grid items-end gap-4 px-6 pb-5 pt-6 sm:px-8 md:grid-cols-[minmax(0,1fr)_240px]">
+          <div className="pb-1">
+            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-3 py-0.5 text-[12px] font-bold text-[#5c3b00]">
+              ✦ {tx("Do nhóm Starly biên soạn")}
+            </span>
+            <h1 className="mt-3 font-[family-name:var(--font-sp-display)] text-[34px] font-bold leading-[1.1] !text-white sm:text-[42px]">
+              {tx("Gói ôn sẵn,")} <span className="sp-accent font-normal italic text-[var(--sp-yellow)]">{tx("mở ra là học")}</span>
+            </h1>
+            <p className="mt-2 max-w-[520px] text-[14.5px] leading-6 text-white/85">
+              {tx("Bài học, câu hỏi và đề luyện soạn theo giáo trình. Không trừ lượt tạo môn.")}
+            </p>
+            <form
+              className="mt-5 grid max-w-[460px] grid-cols-[minmax(0,1fr)_96px] gap-1.5 rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] p-1.5 shadow-[3px_3px_0_var(--sp-purple-deep)]"
+              onSubmit={(e) => {
+                e.preventDefault();
+                document.getElementById("all-packs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+            >
+              <label className="flex items-center gap-2 px-2.5 text-[var(--sp-muted)]">
+                <svg aria-hidden width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+                <input
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder={tx("Tìm môn học…")}
+                  aria-label={tx("Tìm môn học…")}
+                  className="h-9 w-full bg-transparent text-[14.5px] text-[var(--sp-ink)] outline-none placeholder:text-[var(--sp-soft)]"
+                />
+              </label>
+              <button type="submit" className="sp-btn sp-btn-primary h-10 text-[14px]">{tx("Tìm")}</button>
+            </form>
+          </div>
+          <div className="relative -mb-5 hidden flex-col items-center md:flex">
+            <p className="relative -mb-2 w-max max-w-[230px] rounded-[18px] border-2 border-[var(--sp-purple-deep)] bg-white px-3.5 py-1.5 text-center text-[13px] font-bold text-[var(--sp-ink)] shadow-[3px_3px_0_var(--sp-pink-line)] after:absolute after:left-1/2 after:top-full after:-translate-x-1/2 after:border-8 after:border-b-0 after:border-transparent after:border-t-[var(--sp-purple-deep)]">
+              {tx("Mình học cùng bạn nhé!")}
+            </p>
+            <div className="relative h-[220px] w-[220px]">
+              <span aria-hidden className="absolute bottom-3 left-1/2 h-4 w-[120px] -translate-x-1/2 rounded-[50%] bg-[var(--sp-purple-deep)]/60" />
+              <StarlyModel clip="Idle" interactive />
+            </div>
+          </div>
+        </div>
+        <ol className="grid gap-2 border-t-2 border-[var(--sp-purple-deep)] bg-white/10 px-6 py-3 sm:grid-cols-[minmax(0,1fr)_20px_minmax(0,1fr)_20px_minmax(0,1fr)] sm:items-center sm:px-8">
+          {[tx("Chọn môn, thanh toán"), tx("Học buổi soạn sẵn"), tx("Làm bài 15 câu mỗi buổi")].map((label, i) => (
+            <Fragment key={label}>
+              {i > 0 && <span aria-hidden className="hidden text-center text-white/60 sm:block">→</span>}
+              <li className="flex items-center gap-2.5 text-[13.5px] font-semibold">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] text-[13px] font-bold text-[#5c3b00]">
+                  {i + 1}
+                </span>
+                {label}
+              </li>
+            </Fragment>
+          ))}
+        </ol>
       </section>
 
       {s.owned.length > 0 && (
@@ -97,7 +143,7 @@ export default function StudyPacksPage() {
       )}
 
       <section>
-        <div className="mb-3 flex items-end justify-between gap-3">
+        <div id="all-packs" className="mb-3 flex scroll-mt-6 items-end justify-between gap-3">
           <h2 className="text-[18px] font-bold text-[var(--sp-ink)]">{tx("Tất cả gói")}</h2>
           <span className="text-[13px] text-[var(--sp-muted)]">{tx("{0} môn", [list.length])}</span>
         </div>

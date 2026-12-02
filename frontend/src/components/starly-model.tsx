@@ -11,6 +11,23 @@ const SOURCE = "/mascot/starly-wardrobe.glb";
 type Node = { name: string; mesh?: number; extras?: { wearMesh?: number } };
 type Model = { nodes: Node[]; materials: { name: string; pbrMetallicRoughness: { baseColorFactor: number[] } }[] };
 let modelData: Promise<ArrayBuffer> | undefined;
+// Mỗi bộ đồ một URL dùng lại suốt phiên: model-viewer nhớ mô hình theo URL nên đổi trang không phải dựng lại.
+const dressed = new Map<string, Promise<string>>();
+function modelUrl(key: string) {
+  if (!key) return Promise.resolve(SOURCE);
+  let url = dressed.get(key);
+  if (!url) {
+    url = dressedModel(JSON.parse(key));
+    url.catch(() => dressed.delete(key));
+    dressed.set(key, url);
+    if (dressed.size > 4) {
+      const [oldest, old] = dressed.entries().next().value!;
+      dressed.delete(oldest);
+      void old.then(URL.revokeObjectURL, () => {});
+    }
+  }
+  return url;
+}
 const colors = { purple: [.33, .12, .55], blue: [.09, .31, .68], mint: [.10, .59, .40], pink: [.84, .21, .43], sun: [.91, .36, .08] };
 
 async function dressedModel(outfit: PilotOutfit) {
@@ -74,6 +91,8 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
   const [reduced, setReduced] = useState(false);
   const [reaction, setReaction] = useState<{ clip: string }>();
   const displayClip = reaction ?? action ?? clip;
+  const startClip = useRef(clip);
+  useEffect(() => { startClip.current = clip; }, [clip]);
   const [dragging, setDragging] = useState(false);
   const suppress = useRef(false);
   const taps = useRef(0);
@@ -97,24 +116,22 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
     const box = host.current;
     if (!box || still) return;
     let disposed = false;
-    let source: string | undefined;
     let model: Viewer | undefined;
-    Promise.all([loadViewer(), outfitKey ? dressedModel(JSON.parse(outfitKey)) : SOURCE]).then(([, url]) => {
-      source = url;
-      if (disposed) {
-        if (url !== SOURCE) URL.revokeObjectURL(url);
-        return;
-      }
+    Promise.all([loadViewer(), modelUrl(outfitKey)]).then(([, url]) => {
+      if (disposed) return;
       model = document.createElement("model-viewer") as Viewer;
       for (const [key, value] of Object.entries({
         loading: "lazy", reveal: "auto", alt: "", "camera-orbit": "-12deg 82deg 6.0m",
         "camera-target": "0m 1.15m 0m", "field-of-view": "30deg", "interaction-prompt": "none",
-        "animation-crossfade-duration": "360",
+        "animation-crossfade-duration": "360", "animation-name": startClip.current,
       })) model.setAttribute(key, value);
       const progress = document.createElement("span");
       progress.slot = "progress-bar";
       model.append(progress);
-      model.addEventListener("load", () => { if (!disposed) setReady(true); });
+      // Chờ khung hình đầu đúng tư thế rồi mới hiện 3D, tránh nháy tư thế gốc.
+      model.addEventListener("load", () => {
+        requestAnimationFrame(() => requestAnimationFrame(() => { if (!disposed) setReady(true); }));
+      });
       viewer.current = model;
       box.append(model);
       model.setAttribute("src", url);
@@ -124,7 +141,6 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
       model?.remove();
       viewer.current = null;
       setReady(false);
-      if (source && source !== SOURCE) URL.revokeObjectURL(source);
     };
   }, [outfitKey, still]);
 
@@ -240,7 +256,7 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
       <div className="sp-model-actor" ref={actor}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={poseImage[clip] ? `/mascot/starly/${poseImage[clip]}.png` : "/mascot/wardrobe/base.idle.png"} alt="" className={ready ? "is-ready" : ""} />
-        <div ref={host} className="sp-model-viewer" aria-hidden="true" />
+        <div ref={host} className={`sp-model-viewer${ready ? " is-ready" : ""}`} aria-hidden="true" />
       </div>
     </div>
   );
