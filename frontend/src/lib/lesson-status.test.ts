@@ -11,6 +11,7 @@ import {
   lessonHref,
   lessonLinksFor,
   lessonStateText,
+  retakeNoteText,
   lessonPath,
   type LessonQuiz,
 } from "./lesson-status.ts";
@@ -224,6 +225,11 @@ console.log("OK: lesson-status");
   }
   assert.equal(lessonStateText(now.s4).text, "Đã làm · Yếu");
   assert.equal(lessonStateText(now.s1).text, "Đạt");
+  // Bài chưa đạt: kiểm tra lại là tuỳ chọn 1 lần, không còn chữ "Chưa có bài ôn"
+  assert.equal(retakeNoteText(now.s4), "Còn 1 lần kiểm tra lại");
+  assert.equal(retakeNoteText(now.s4, true), "Gói ôn có sẵn chỉ kiểm tra 1 lần");
+  assert.equal(retakeNoteText(now.s2), "Đã kiểm tra lại · 70% → 50%");
+  assert.equal(retakeNoteText(now.s5), "Bài kiểm tra lại đang mở");
   assert.equal(lessonCalendarResult(now.s4), "passed");
   // Không khoá kế hoạch dù còn dữ liệu cũ "final_required"
   assert.equal(deriveLock([{ id: "f", study_session_id: "s2", is_final: true, review_status: "final_required" }]).locked, false);

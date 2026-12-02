@@ -418,6 +418,14 @@ export function lessonStateText(status: LessonStatus): { text: string; tone: Les
   }
 }
 
+/* Bài chưa đạt khi không bắt buộc ôn: kiểm tra lại là tuỳ chọn, 1 lần (gói ôn có sẵn không có) */
+export function retakeNoteText(status: LessonStatus, pack = false): string {
+  const done = status.trail.retake?.[0];
+  if (done && status.firstScore !== null) return tx("Đã kiểm tra lại · {0}% → {1}%", [status.firstScore, done.score]);
+  if (status.trail.retake) return tx("Bài kiểm tra lại đang mở");
+  return pack ? tx("Gói ôn có sẵn chỉ kiểm tra 1 lần") : tx("Còn 1 lần kiểm tra lại");
+}
+
 /*
  * Sơ đồ đường đi của một buổi, LUÔN đủ 5 bước theo thứ tự cố định (để các buổi thẳng cột):
  * Học → Quiz gốc → Ôn câu sai → Kiểm tra lại → Bài tổng hợp.

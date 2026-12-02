@@ -30,6 +30,7 @@ import {
   firstRequiredFinal,
   lessonHref as sharedLessonHref,
   lessonLinksFor,
+  retakeNoteText,
   type LessonStatus,
 } from "@/lib/lesson-status";
 import { PASS_SCORE, isPass, levelLabel, scoreLevel } from "@/lib/score-rules";
@@ -44,6 +45,8 @@ type Subject = { id: string; name: string; created_at?: string };
 
 type ExamPlan = {
   id: string;
+  /* "study_pack" = gói ôn có sẵn */
+  source?: string | null;
   subject_id?: string;
   title?: string;
   exam_date?: string;
@@ -675,7 +678,11 @@ function WeakAreasPageContent() {
       };
     }
     return {
-      text: status.level === "attention" ? tx("Đã ôn xong · Cần chú ý") : tx("Chưa có bài ôn cho bài này"),
+      text: status.level === "attention"
+        ? tx("Đã ôn xong · Cần chú ý")
+        : status.review
+          ? tx("Chưa có bài ôn cho bài này")
+          : retakeNoteText(status, plan?.source === "study_pack"),
       tone: "muted",
       rank: 3,
       primary: { label: next.label, href },

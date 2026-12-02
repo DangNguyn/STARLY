@@ -29,6 +29,7 @@ import {
   buildLessonStatuses,
   buildTodayTasks,
   lessonLinksFor,
+  retakeNoteText,
   type LessonStatus,
   compareRequiredFinal,
   firstRequiredFinal,
@@ -44,6 +45,8 @@ type Subject = { id: string; name?: string };
 
 type ExamPlan = {
   id: string;
+  /* "study_pack" = gói ôn có sẵn */
+  source?: string | null;
   created_at?: string;
   title?: string;
   subject_id?: string;
@@ -554,7 +557,11 @@ function buildView(data: Dashboard, todayKey: string, planId?: string) {
       dateKey: null,
       rank: 3,
       tone: "muted",
-      text: status.level === "attention" ? tx("Đã ôn xong · Cần chú ý") : tx("Chưa có bài ôn cho bài này"),
+      text: status.level === "attention"
+        ? tx("Đã ôn xong · Cần chú ý")
+        : status.review
+          ? tx("Chưa có bài ôn cho bài này")
+          : retakeNoteText(status, plan?.source === "study_pack"),
       label: next.label,
       href,
     };
