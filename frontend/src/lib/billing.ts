@@ -37,6 +37,7 @@ export type Wallet = {
   credits: number;
   expires_at: string | null;
   purchases: number;
+  has_access: boolean;
   trial?: boolean;
   trial_limits?: TrialLimits | null;
   subjects: SubjectUsage[];
@@ -59,7 +60,10 @@ export type Product = {
   badge?: string;
 };
 
-export type OrderRequest = { product: CourseCode } | { product: "addon_100"; exam_plan_id: string; quantity: number };
+export type OrderRequest =
+  | { product: CourseCode; use_voucher?: boolean }
+  | { product: "addon_100"; exam_plan_id: string; quantity: number }
+  | { product: `pack:${string}` }; // gói ôn soạn sẵn (backend/study_packs.py)
 
 export type Order = {
   code: string;
@@ -67,8 +71,10 @@ export type Order = {
   status: "pending" | "paid" | "expired" | "review";
   qr_url: string | null;
   expires_at: string | null;
-  /* Máy chủ chạy ở máy (localhost): bấm thanh toán là xong, không hiện QR */
+  /* BILLING_ALLOW_SIMULATE=true (chạy thử trên máy): dưới QR có thêm nút "Chạy thử: ngân hàng báo đã nhận tiền" */
   simulate?: boolean;
+  /* Số tiền đã giảm nhờ phiếu đổi bằng sao */
+  discount?: number;
 };
 
 export type RedeemResult = {
@@ -129,6 +135,7 @@ const demo = {
     purchases: 0,
     trial: false,
     locked: true,
+    has_access: false,
     trial_offer: { active: true, ends_at: "2026-12-31" },
     codes: [],
     subjects: [],
@@ -149,6 +156,7 @@ function demoCopy(): Wallet {
     used: item.used,
   }));
   wallet.locked = wallet.purchases === 0 && !wallet.trial;
+  wallet.has_access = !wallet.locked;
   wallet.trial_offer = { active: !demo.trialUsed && wallet.purchases === 0, ends_at: "2026-12-31" };
   return JSON.parse(JSON.stringify(wallet)) as Wallet;
 }
@@ -217,7 +225,10 @@ export async function fetchWallet(): Promise<Wallet | null> {
   if (BILLING_DEMO) return demoCopy();
   try {
     const result = await call<{ data: Wallet }>("/me");
-    return result.data;
+    const wallet = result.data;
+    // Backend cũ chỉ trả "locked": suy ra has_access để không khoá nhầm tài khoản đã kích hoạt gói
+    if (typeof wallet.has_access !== "boolean") wallet.has_access = wallet.locked !== true;
+    return wallet;
   } catch (error) {
     const status = (error as { status?: number }).status;
     if (status === 404) return null;
@@ -257,4 +268,51 @@ export async function redeemCode(code: string): Promise<RedeemResult> {
   if (BILLING_DEMO) return demoRedeem(value);
   const result = await call<{ data: RedeemResult }>("/redeem", { method: "POST", body: JSON.stringify({ code: value }) });
   return result.data;
+}
+
+export type PurchaseIntent =
+  | { kind: "pack"; product: Exclude<ProductCode, "addon_100"> }
+  | { kind: "trial"; code: string }
+  | { kind: "claim"; product: Exclude<ProductCode, "addon_100">; code: string; token: string };
+
+const INTENT_KEY = "sp-buy-intent";
+const INTENT_MAX_AGE = 24 * 60 * 60 * 1000;
+
+export function savePurchaseIntent(intent: PurchaseIntent): void {
+  try {
+    window.localStorage.setItem(INTENT_KEY, JSON.stringify({ ...intent, at: Date.now() }));
+  } catch {
+    /* trình duyệt chặn lưu trữ: người dùng mua lại sau khi đăng nhập */
+  }
+}
+
+export function peekPurchaseIntent(): PurchaseIntent | null {
+  try {
+    const raw = window.localStorage.getItem(INTENT_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as PurchaseIntent & { at?: number };
+    if (!data.at || Date.now() - data.at > INTENT_MAX_AGE) {
+      window.localStorage.removeItem(INTENT_KEY);
+      return null;
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPurchaseIntent(): void {
+  try {
+    window.localStorage.removeItem(INTENT_KEY);
+  } catch {
+    /* bỏ qua */
+  }
+}
+
+export async function claimOrder(code: string, token: string): Promise<{ added: number }> {
+  const result = await call<{ data: { added?: number } }>(`/orders/${encodeURIComponent(code)}/claim`, {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+  return { added: result.data.added ?? 0 };
 }

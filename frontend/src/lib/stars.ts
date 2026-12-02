@@ -20,6 +20,8 @@ export type StarTask = {
   next?: number;
   /* Nhiệm vụ "Chia sẻ thành tích học xong môn" */
   subject?: SubjectDone;
+  /* Sao đã nhân đôi nhờ thẻ Nhân đôi sao */
+  boosted?: boolean;
 };
 
 export type SubjectDone = {
@@ -41,10 +43,36 @@ export function openSubjectShare(planId: string) {
 
 export type StarEvent = { date: string; kind: string; stars: number; label: string };
 
+export type StreakClock = {
+  now: string;
+  last_at: string | null;
+  deadline: string | null;
+  window_hours: number;
+  freezes: number;
+  freeze_max: number;
+  leave_used: boolean;
+  /* Thẻ trong túi: khôi phục chuỗi, ngày nghỉ phép; các ngày đã chọn nghỉ phép */
+  restores?: number;
+  leaves?: number;
+  leave_days?: string[];
+  broken: null | { length: number; broke_at: string; restore_until: string; price: number; can_restore: boolean; reason: string };
+};
+
 export type StarSummary = {
   /* false = máy chủ chưa chạy supabase_stars.sql, chưa nhận sao được */
   ready_ledger?: boolean;
   balance: number;
+  /* Món đã mở bằng sao ("outfit.pajama", "house.rug"...) và bảng giá Khu đổi sao */
+  owned?: string[];
+  shop?: Record<string, number>;
+  /* Chuỗi 24 giờ: hạn chót tính từ lần học gần nhất (ISO, UTC) */
+  streak_clock?: StreakClock;
+  /* Đã đổi thẻ Nhân đôi sao hôm nay: sao nhiệm vụ ngày ×2 */
+  double_today?: boolean;
+  /* Phiếu giảm giá còn dùng được khi mua gói môn */
+  vouchers?: number;
+  voucher_value?: number;
+  voucher_month?: boolean;
   today: number;
   /* Số nhiệm vụ đã xong chờ bấm Nhận */
   ready: number;
@@ -59,6 +87,8 @@ export type StarSummary = {
   studied_today?: boolean;
   calendar?: {
     days: string[];
+    /* Ngày được thẻ đóng băng / nghỉ phép / khôi phục che */
+    frozen?: string[];
     milestones: { date: string; stars: number; label: string }[];
     next: { date: string; length: number; stars: number };
   };
@@ -69,6 +99,7 @@ type Snapshot = { data: StarSummary | null; error: boolean };
 let snapshot: Snapshot = { data: null, error: false };
 const listeners = new Set<() => void>();
 let inflight: Promise<void> | null = null;
+let snapshotVersion = 0;
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -84,20 +115,26 @@ export function useStars(): Snapshot {
 /* Tải lại số sao; lỗi (vd backend cũ chưa có API) thì ẩn nút, không làm phiền */
 export function refreshStars(): Promise<void> {
   if (inflight) return inflight;
+  const version = snapshotVersion;
   inflight = fetch(API(), { cache: "no-store" })
     .then(async (response) => {
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result?.data) throw new Error("stars");
-      snapshot = { data: result.data as StarSummary, error: false };
+      if (version === snapshotVersion) snapshot = { data: result.data as StarSummary, error: false };
     })
     .catch(() => {
-      snapshot = { ...snapshot, error: true };
+      if (version === snapshotVersion) snapshot = { ...snapshot, error: true };
     })
     .finally(() => {
       inflight = null;
       listeners.forEach((listener) => listener());
     });
   return inflight;
+}
+
+export async function refreshStarsAfterActivity(): Promise<void> {
+  await inflight;
+  return refreshStars();
 }
 
 const API = () => `${API_URL}/api/stars`;
@@ -111,12 +148,49 @@ export async function claimStar(claimKey: string): Promise<{ stars: number; titl
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (response.status === 409) void refreshStars();
+    if (response.status === 409) void refreshStarsAfterActivity();
     throw new Error(result?.detail || "Không nhận được sao, thử lại nhé.");
   }
+  snapshotVersion += 1;
   snapshot = { data: result.data.summary as StarSummary, error: false };
   listeners.forEach((listener) => listener());
+  void refreshStarsAfterActivity();
   return { stars: result.data.stars, title: result.data.title };
+}
+
+/* Mở một món tủ đồ bằng sao (vd "outfit.pajama"): máy chủ trừ sao và trả bảng sao mới */
+export async function unlockWithStars(item: string): Promise<{ price: number; name: string }> {
+  const response = await fetch(`${API()}/unlock`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ item }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    void refreshStarsAfterActivity();
+    throw new Error(result?.detail || "Chưa mở được, thử lại nhé.");
+  }
+  snapshotVersion += 1;
+  snapshot = { data: result.data.summary as StarSummary, error: false };
+  listeners.forEach((listener) => listener());
+  return { price: result.data.price, name: result.data.name };
+}
+
+/* Dùng thẻ trong túi: khôi phục chuỗi vừa đứt, hoặc chọn ngày nghỉ phép (YYYY-MM-DD) */
+export async function applyStarCard(item: "streak.restore" | "streak.leave", day?: string): Promise<void> {
+  const response = await fetch(`${API()}/use`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(day ? { item, day } : { item }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    void refreshStarsAfterActivity();
+    throw new Error(result?.detail || "Chưa dùng được thẻ, thử lại nhé.");
+  }
+  snapshotVersion += 1;
+  snapshot = { data: result.data.summary as StarSummary, error: false };
+  listeners.forEach((listener) => listener());
 }
 
 /* Nhiệm vụ vừa hoàn thành mà chưa báo (nhớ theo trình duyệt để không báo lại khi tải trang) */
@@ -146,6 +220,7 @@ export function takeNewlyReady(tasks: StarTask[]): StarTask[] {
 
 /* Đăng xuất: bỏ số sao của tài khoản cũ */
 export function resetStars() {
+  snapshotVersion += 1;
   snapshot = { data: null, error: false };
   listeners.forEach((listener) => listener());
 }

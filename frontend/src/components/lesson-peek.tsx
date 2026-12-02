@@ -137,7 +137,7 @@ export default function LessonPeek({
 
   return createPortal(
     <>
-      <div className="sp-dialog-veil fixed inset-0 z-40 bg-[rgba(36,18,58,.22)]" onMouseDown={onClose} aria-hidden="true" />
+      <div className="sp-dialog-veil fixed inset-0 z-40 bg-[rgba(47,42,74,.22)]" onMouseDown={onClose} aria-hidden="true" />
       <div
         ref={boxRef}
         role="dialog"

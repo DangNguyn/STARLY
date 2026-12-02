@@ -17,6 +17,7 @@ type Settings = {
   daily_enabled: boolean;
   daily_hour: number;
   weak_enabled: boolean;
+  streak_enabled?: boolean;
   disabled_reason: string | null;
   pending_email: string | null;
   gmail_configured: boolean;
@@ -206,6 +207,14 @@ function NotificationPanel({
               hint={tx("Còn 7, 5, 3, 2, 1 ngày tới ngày thi mà vẫn có bài dưới 80% thì nhắc vào ôn lại")}
               checked={settings.weak_enabled}
               onChange={(value) => update({ weak_enabled: value })}
+            />
+          </div>
+          <div className="mt-2.5">
+            <Toggle
+              label={tx("Nhắc giữ chuỗi")}
+              hint={tx("Còn 3 giờ nữa là quá 24 giờ chưa học thì gửi thư nhắc, để chuỗi không bị mất")}
+              checked={settings.streak_enabled ?? true}
+              onChange={(value) => update({ streak_enabled: value })}
             />
           </div>
         </div>

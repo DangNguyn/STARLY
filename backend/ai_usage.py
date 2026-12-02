@@ -99,14 +99,18 @@ def _insert(record: dict) -> None:
         from supabase_client import supabase
 
         _resolve_exam_plan(record)
-        try:
-            supabase.table("ai_usage").insert(record).execute()
-        except Exception as error:
-            if "exam_plan_id" not in str(error):
-                raise
-            # Chưa chạy SQL thêm cột exam_plan_id: vẫn ghi phần còn lại
-            record.pop("exam_plan_id", None)
-            supabase.table("ai_usage").insert(record).execute()
+        # Chưa chạy SQL thêm cột (exam_plan_id, status/error_type/attempt): bỏ cột thiếu rồi ghi phần còn lại
+        optional = ["exam_plan_id", "status", "error_type", "attempt"]
+        while True:
+            try:
+                supabase.table("ai_usage").insert(record).execute()
+                break
+            except Exception as error:
+                missing = [column for column in optional if column in record and column in str(error)]
+                if not missing:
+                    raise
+                for column in missing:
+                    record.pop(column, None)
     except Exception as error:
         message = str(error)
         if "ai_usage" in message and not _warned_missing_table:
@@ -134,7 +138,7 @@ def _base_record() -> dict:
 _UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
 _PATH_PLAN = re.compile(r"/api/exam-plans/" + _UUID)
 _PATH_LOOKUPS = (
-    (re.compile(r"/api/study-sessions/" + _UUID), "study_sessions"),
+    (re.compile(r"/api/study-sessions/" + _UUID), "study_sessions"),  # buổi học → chủ đề (topics) → môn
     (re.compile(r"/api/quizzes/" + _UUID), "quizzes"),
     (re.compile(r"/api/study-materials/" + _UUID), "study_materials"),
 )
@@ -151,8 +155,14 @@ def _plan_of(table: str, row_id: str) -> str | None:
     try:
         from supabase_client import supabase
 
-        rows = supabase.table(table).select("exam_plan_id").eq("id", row_id).limit(1).execute().data or []
-        plan = rows[0].get("exam_plan_id") if rows else None
+        if table == "study_sessions":
+            # Bảng buổi học không có exam_plan_id: đi qua chủ đề của buổi
+            rows = supabase.table("study_sessions").select("topic_id").eq("id", row_id).limit(1).execute().data or []
+            topic_id = rows[0].get("topic_id") if rows else None
+            plan = _plan_of("topics", str(topic_id)) if topic_id else None
+        else:
+            rows = supabase.table(table).select("exam_plan_id").eq("id", row_id).limit(1).execute().data or []
+            plan = rows[0].get("exam_plan_id") if rows else None
     except Exception:
         plan = None
     if len(_plan_cache) > 5000:
@@ -210,12 +220,17 @@ def _send(record: dict) -> None:
 
 
 def record_ai_call(provider: str, model: str, input_tokens: int, output_tokens: int,
-                   cache_read_tokens: int = 0, cache_write_tokens: int = 0) -> None:
+                   cache_read_tokens: int = 0, cache_write_tokens: int = 0,
+                   status: str = "ok", attempt: int = 1) -> None:
+    """status: ok (dùng được) · truncated (bị cắt, gọi lại) · invalid (trả về hỏng) · refusal (từ chối).
+    Chỉ "ok" là lần gọi cần thiết; còn lại là gọi lại do lỗi (CP-17), vẫn bị tính tiền."""
     try:
         record = _base_record()
         record.update({
             "provider": provider,
             "model": model,
+            "status": status,
+            "attempt": int(attempt or 1),
             "input_tokens": int(input_tokens or 0) + int(cache_read_tokens or 0) + int(cache_write_tokens or 0),
             "output_tokens": int(output_tokens or 0),
             "cost_usd": estimate_cost_usd(
@@ -226,6 +241,26 @@ def record_ai_call(provider: str, model: str, input_tokens: int, output_tokens: 
         _send(record)
     except Exception as error:
         print("Không ghi được chi phí AI:", str(error)[:200])
+
+
+def record_ai_error(provider: str, model: str, error_type: str, attempt: int) -> None:
+    """Một lần gọi AI bị lỗi (429, 5xx, mất kết nối, hết giờ...). Không có token nên tiền = 0.
+    Dùng để đo CP-17 (tỷ lệ gọi lại do lỗi) trong view admin_ai_retry_rate."""
+    try:
+        record = _base_record()
+        record.update({
+            "provider": provider,
+            "model": model,
+            "status": "error",
+            "error_type": (error_type or "")[:80] or None,
+            "attempt": int(attempt or 1),
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cost_usd": 0,
+        })
+        _send(record)
+    except Exception as error:
+        print("Không ghi được lỗi AI:", str(error)[:200])
 
 
 def link_preview_usage(material_id: str | None, file_name: str | None) -> None:

@@ -139,7 +139,7 @@ export default function AvatarCropper({ file, busy = false, onCancel, onPickAnot
   const zoomPercent = Math.round(((zoom - 1) / (MAX_ZOOM - 1)) * 100);
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-[rgba(36,18,58,0.45)] p-4 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-[rgba(47,42,74,0.45)] p-4 backdrop-blur-[2px]">
       <div
         ref={dialogRef}
         role="dialog"
@@ -204,7 +204,7 @@ export default function AvatarCropper({ file, busy = false, onCancel, onPickAnot
             {/* Phần ngoài vòng tròn bị làm tối, viền tròn là phần sẽ được lưu */}
             <div
               className="pointer-events-none absolute inset-0 rounded-full"
-              style={{ boxShadow: "0 0 0 999px rgba(36,18,58,0.45)", border: "3px solid #fff" }}
+              style={{ boxShadow: "0 0 0 999px rgba(47,42,74,0.45)", border: "3px solid #fff" }}
             />
           </div>
         </div>

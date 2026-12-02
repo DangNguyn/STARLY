@@ -616,7 +616,7 @@ export function PlanPreviewDialog({
 
   return (
     <div
-      className="sp-dialog-veil fixed inset-0 z-50 flex items-center justify-center bg-[rgba(36,18,58,0.45)] p-4 backdrop-blur-[2px]"
+      className="sp-dialog-veil fixed inset-0 z-50 flex items-center justify-center bg-[rgba(47,42,74,0.45)] p-4 backdrop-blur-[2px]"
       onClick={(event) => event.target === event.currentTarget && onClose()}
     >
       <div

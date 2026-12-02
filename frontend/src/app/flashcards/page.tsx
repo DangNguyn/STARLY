@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import Link from "next/link";
 import { LoadingMascot } from "@/components/loading-play";
 import { getMainTopicTitle } from "@/lib/content-titles";
+import { refreshStarsAfterActivity } from "@/lib/stars";
 import {
   IconBook,
   IconCheck,
@@ -319,6 +320,7 @@ export default function FlashcardsPage() {
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.detail || tx("Không thể lưu kết quả ôn tập."));
+        void refreshStarsAfterActivity();
         setReviewed((current) => ({ ...current, [currentCard.id]: rating }));
         if (showDueOnly) setRefreshKey((value) => value + 1);
         else setCurrentIndex((index) => index + 1);
@@ -1191,7 +1193,7 @@ function UploadDeckDialog({ onClose, onCreated }: { onClose: () => void; onCreat
   }
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[rgba(36,18,58,0.45)] p-4 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[rgba(47,42,74,0.45)] p-4 backdrop-blur-[2px]">
       <div
         role="dialog"
         aria-modal="true"

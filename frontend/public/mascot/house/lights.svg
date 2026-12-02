@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 90" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <path d="M4 8 C90 52 170 52 260 18 C350 52 430 52 516 8" stroke="#3d3f8f" stroke-width="3"/>
+  <g stroke="#3d3f8f" stroke-width="2.5">
+    <path d="M44 30 v8 M84 41 v8 M126 46 v8 M168 44 v8 M210 36 v8 M304 36 v8 M346 44 v8 M388 46 v8 M430 41 v8 M472 30 v8"/>
+    <path d="M38 38 h12 v6 h-12z M78 49 h12 v6 h-12z M120 54 h12 v6 h-12z M162 52 h12 v6 h-12z M204 44 h12 v6 h-12z M298 44 h12 v6 h-12z M340 52 h12 v6 h-12z M382 54 h12 v6 h-12z M424 49 h12 v6 h-12z M466 38 h12 v6 h-12z" fill="#c98d4f"/>
+    <path d="M44 44 c-9 8 -9 20 0 24 c9 -4 9 -16 0 -24z" fill="#f6c343"/>
+    <path d="M84 55 c-9 8 -9 20 0 24 c9 -4 9 -16 0 -24z" fill="#f08ab3"/>
+    <path d="M126 60 c-9 8 -9 20 0 24 c9 -4 9 -16 0 -24z" fill="#7cd8b2"/>
+    <path d="M168 58 c-9 8 -9 20 0 24 c9 -4 9 -16 0 -24z" fill="#9ec5ff"/>
+    <path d="M210 50 c-9 8 -9 20 0 24 c9 -4 9 -16 0 -24z" fill="#f6c343"/>
+    <path d="M304 50 c-9 8 -9 20 0 24 c9 -4 9 -16 0 -24z" fill="#f08ab3"/>
+    <path d="M346 58 c-9 8 -9 20 0 24 c9 -4 9 -16 0 -24z" fill="#7cd8b2"/>
+    <path d="M388 60 c-9 8 -9 20 0 24 c9 -4 9 -16 0 -24z" fill="#9ec5ff"/>
+    <path d="M430 55 c-9 8 -9 20 0 24 c9 -4 9 -16 0 -24z" fill="#f6c343"/>
+    <path d="M472 44 c-9 8 -9 20 0 24 c9 -4 9 -16 0 -24z" fill="#f08ab3"/>
+  </g>
+</svg>

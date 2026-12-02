@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, 
 import Link from "next/link";
 import { usePilotRest } from "@/components/home-pilot";
 import { StarlyStage, type StarlyStageHandle } from "@/components/starly-stage";
-import { LoadingMascot, PilotMascot } from "@/components/loading-play";
+import { StarlyNook, useStarlyTeleport } from "@/components/starly-teleport";
+import { LoadingMascot } from "@/components/loading-play";
 import { getMainTopicTitle } from "@/lib/content-titles";
 import { useCurrentUserName } from "@/lib/current-user";
 import {
@@ -28,6 +29,7 @@ import {
   buildLessonStatuses,
   buildTodayTasks,
   lessonLinksFor,
+  retakeNoteText,
   type LessonStatus,
   compareRequiredFinal,
   firstRequiredFinal,
@@ -43,6 +45,8 @@ type Subject = { id: string; name?: string };
 
 type ExamPlan = {
   id: string;
+  /* "study_pack" = gói ôn có sẵn */
+  source?: string | null;
   created_at?: string;
   title?: string;
   subject_id?: string;
@@ -194,6 +198,7 @@ export default function Home() {
   const [error, setError] = useState("");
   const [pilotRest] = usePilotRest();
   const stageRef = useRef<StarlyStageHandle>(null);
+  const starly = useStarlyTeleport(!pilotRest);
 
   const apply = useCallback((result: { data: Dashboard; error: string }) => {
     setData(result.data);
@@ -221,28 +226,17 @@ export default function Home() {
   }, [apply]);
 
   const todayKey = toKey(new Date());
-  // Nhiều kế hoạch: thẻ tím + thanh "Bạn ở đây" theo kế hoạch đang chọn; "Hôm nay học gì?" và điểm yếu gom mọi kế hoạch
+  // Nhiều kế hoạch: hàng chọn môn điều khiển mọi thẻ bên dưới (kế hoạch, Hôm nay, điểm yếu); chỉ lời chào tóm tắt mọi môn
   // AppShell chỉ vẽ trang sau khi hydrate nên đọc localStorage ngay được
   const [chosenPlan, setChosenPlan] = useState<string | null>(readHomePlan);
   const allViews = useMemo(
     () => orderedPlans(data, todayKey).map((item) => buildView(data, todayKey, item.id)),
     [data, todayKey]
   );
-  const view = useMemo(() => {
-    const selected = allViews.find((item) => item.plan?.id === chosenPlan) || allViews[0] || buildView(data, todayKey);
-    if (allViews.length < 2) return selected;
-    const label = (item: View) => item.planName;
-    const weak = allViews.flatMap((item) =>
-      item.weak.map((entry) => ({ ...entry, key: `${item.plan?.id}:${entry.key}`, kicker: `${label(item)} · ${entry.kicker}` }))
-    );
-    return {
-      ...selected,
-      today: allViews.flatMap((item) => item.today.map((task) => ({ ...task, key: `${item.plan?.id}:${task.key}`, planLabel: label(item) }))),
-      weak,
-      weakCount: tx("{0} mục", [weak.length]),
-      weakTotal: allViews.reduce((sum, item) => sum + item.weakTotal, 0),
-    };
-  }, [allViews, chosenPlan, data, todayKey]);
+  const view = useMemo(
+    () => allViews.find((item) => item.plan?.id === chosenPlan) || allViews[0] || buildView(data, todayKey),
+    [allViews, chosenPlan, data, todayKey]
+  );
   const choosePlan = (planId: string) => {
     setChosenPlan(planId);
     saveHomePlan(planId);
@@ -258,12 +252,21 @@ export default function Home() {
   })();
 
   const open = view.today.filter((item) => !item.done);
-  const openMinutes = open.reduce((sum, item) => sum + (item.minutes || 0), 0);
-  const minutesText =
-    openMinutes >= 60 ? tx("{0} giờ", [(Math.round((openMinutes / 60) * 10) / 10).toLocaleString(currentLocale())]) : tx("{0} phút", [openMinutes]);
+  const minutesOf = (items: TodayItem[]) => items.reduce((sum, item) => sum + (item.minutes || 0), 0);
+  const formatMinutes = (minutes: number) =>
+    minutes >= 60 ? tx("{0} giờ", [(Math.round((minutes / 60) * 10) / 10).toLocaleString(currentLocale())]) : tx("{0} phút", [minutes]);
+  const minutesText = formatMinutes(minutesOf(open));
   const allDone = view.today.length > 0 && open.length === 0;
 
-  const countOf = (kind: TodayItem["kind"]) => open.filter((item) => item.kind === kind).length;
+  // Lời chào: gộp việc chưa xong của mọi môn
+  const views = allViews.length ? allViews : [view];
+  const openAll = views.flatMap((item) => item.today.filter((task) => !task.done));
+  const openMinutes = minutesOf(openAll);
+  const helloMinutes = formatMinutes(openMinutes);
+  const allDoneAll = views.some((item) => item.today.length > 0) && openAll.length === 0;
+  const subjectsWithWork = views.filter((item) => item.today.some((task) => !task.done)).length;
+
+  const countOf = (kind: TodayItem["kind"]) => openAll.filter((item) => item.kind === kind).length;
   const todayParts = [
     countOf("lesson") && tx("{0} buổi học mới", [countOf("lesson")]),
     countOf("retake") && tx("{0} bài kiểm tra lại", [countOf("retake")]),
@@ -318,9 +321,10 @@ export default function Home() {
             <>
 
               {tx("Hôm nay có")} <b className="text-[var(--sp-pink-dark)]">{todayParts.join(", ")}</b>
-              {openMinutes > 0 && tx(", khoảng {0}", [minutesText])}{tx(". Làm xong là Starly cho bạn nghỉ!")}
+              {subjectsWithWork > 1 && tx(" ở {0} môn", [subjectsWithWork])}
+              {openMinutes > 0 && tx(", khoảng {0}", [helloMinutes])}{tx(". Làm xong là Starly cho bạn nghỉ!")}
             </>
-          ) : allDone ? (
+          ) : allDoneAll ? (
             <>
 
               {tx("Bạn đã")} <b className="text-[var(--sp-pink-dark)]">{tx("xong hết việc hôm nay")}</b>{tx(". Tối nay nghỉ ngơi, mai mình ôn tiếp nhé!")}
@@ -336,13 +340,16 @@ export default function Home() {
             {tx("Tạo kế hoạch mới")}
           </Link>
           {!pilotRest && (
-            <button type="button" onClick={() => stageRef.current?.greet()} className="sp-btn sp-btn-secondary h-11 px-4 text-[14px]">
+            <button type="button" onClick={() => (starly.shown === "nook" ? void starly.go() : stageRef.current?.greet())} className="sp-btn sp-btn-secondary h-11 px-4 text-[14px]">
               {tx("Chào Starly 👋")}
             </button>
           )}
         </div>
         </div>
-        <StarlyStage ref={stageRef} lines={starlyLines} rest={pilotRest} />
+        <StarlyStage ref={stageRef} lines={starlyLines} rest={pilotRest} teleport={{
+          spotRef: starly.topRef, present: starly.shown === "top", poof: starly.poof === "top", moving: starly.moving,
+          cue: starly.cue, onCallBack: () => void starly.go(),
+        }} />
       </section>
 
       {error && (
@@ -355,10 +362,14 @@ export default function Home() {
         </p>
       )}
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
+      {allViews.length > 1 && (
+        <SubjectTabs views={allViews} activeId={view.plan?.id} todayKey={todayKey} onChoose={choosePlan} />
+      )}
+
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         {/* ---------- Cột trái ---------- */}
         <div className="min-w-0 space-y-6">
-          <PlanHero view={view} percent={percent} loading={loading} todayKey={todayKey} onChoosePlan={choosePlan} />
+          <PlanHero view={view} percent={percent} loading={loading} />
           <TodayCard view={view} todayKey={todayKey} loading={loading} allDone={allDone} minutesText={minutesText} openCount={open.length} />
           <QuickLinks />
         </div>
@@ -367,7 +378,8 @@ export default function Home() {
         <div className="flex min-w-0 flex-col gap-6">
           <WeakCard view={view} loading={loading} />
 
-          <PilotNook />
+          <StarlyNook spotRef={starly.nookRef} present={starly.shown === "nook"} poof={starly.poof === "nook"}
+            moving={starly.moving} cue={starly.cue} />
         </div>
       </div>
 
@@ -414,8 +426,6 @@ type TodayItem = {
   action: string;
   /* Kế hoạch đang khoá chờ bài tổng hợp */
   locked?: boolean;
-  /* Nhiều kế hoạch: tên môn của việc này */
-  planLabel?: string;
 };
 
 type WeakItem = {
@@ -423,7 +433,10 @@ type WeakItem = {
   kicker: string;
   title: string;
   percent: number;
-  text: string;
+  /* Chữ nhỏ dưới số %: "trung bình" (chương) hoặc mức điểm (bài) */
+  unit: string;
+  /* Mỗi ý một dòng: nhãn trái, số phải */
+  facts: { label: string; value: string }[];
   tone: Review["tone"];
   label: string;
   href: string;
@@ -544,7 +557,11 @@ function buildView(data: Dashboard, todayKey: string, planId?: string) {
       dateKey: null,
       rank: 3,
       tone: "muted",
-      text: status.level === "attention" ? tx("Đã ôn xong · Cần chú ý") : tx("Chưa có bài ôn cho bài này"),
+      text: status.level === "attention"
+        ? tx("Đã ôn xong · Cần chú ý")
+        : status.review
+          ? tx("Chưa có bài ôn cho bài này")
+          : retakeNoteText(status, plan?.source === "study_pack"),
       label: next.label,
       href,
     };
@@ -605,7 +622,11 @@ function buildView(data: Dashboard, todayKey: string, planId?: string) {
         kicker: tx("Chương {0} · Ưu tiên {1}", [chapter.no, index + 1]),
         title: chapter.title,
         percent: average as number,
-        text: tx("{0}/{1} bài dưới {2}% · yếu nhất: {3} ({4}%)", [weakOnes.length, total, PASS_SCORE, weakest.name, weakest.percent]),
+        unit: tx("trung bình"),
+        facts: [
+          { label: tx("Bài dưới {0}%", [PASS_SCORE]), value: `${weakOnes.length}/${total}` },
+          { label: tx("Yếu nhất: {0}", [weakest.name]), value: `${weakest.percent}%` },
+        ],
         tone: todo.review.tone,
         label: todo.review.label,
         href: todo.review.href,
@@ -619,7 +640,8 @@ function buildView(data: Dashboard, todayKey: string, planId?: string) {
       kicker: tx("Ưu tiên {0} · Buổi {1}", [index + 1, lesson.status.order]),
       title: lesson.title,
       percent: lesson.percent,
-      text: `${lesson.status.levelLabel} · ${lesson.review.text}`,
+      unit: lesson.status.levelLabel,
+      facts: [{ label: lesson.review.text, value: "" }],
       tone: lesson.review.tone,
       label: lesson.review.label,
       href: lesson.review.href,
@@ -794,36 +816,27 @@ function PlanHero({
   view,
   percent,
   loading,
-  todayKey,
-  onChoosePlan,
 }: {
   view: View;
   percent: number;
   loading: boolean;
-  todayKey: string;
-  onChoosePlan: (planId: string) => void;
 }) {
   const { plan } = view;
 
   return (
-    <section className="relative rounded-[28px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-purple)] p-6 text-white shadow-[6px_6px_0_var(--sp-pink)] sm:p-8">
+    <section className="sp-plan-hero relative rounded-[26px] border-2 border-[var(--sp-purple-deep)] p-6 shadow-[5px_5px_0_var(--sp-pink)] sm:px-8 sm:py-7">
       {!plan ? (
         <div className="relative max-w-lg">
-          <p className="sp-accent text-[18px] text-[#ffd3e2]">{tx("Bắt đầu thôi")}</p>
-          <h2 className="mt-1 text-[28px] font-extrabold leading-tight text-white">
+          <p className="sp-accent text-[18px] text-[var(--sp-pink)]">{tx("Bắt đầu thôi")}</p>
+          <h2 className="mt-1 text-[28px] font-extrabold leading-tight text-[var(--sp-ink)]">
             {loading ? tx("Đang tải kế hoạch...") : tx("Bạn chưa có kế hoạch ôn thi")}
           </h2>
           {!loading && (
             <>
-              <p className="mt-2 text-[15px] leading-6 text-white/80">
-
+              <p className="mt-2 text-[15px] leading-6 text-[var(--sp-text-2)]">
                 {tx("Tải tài liệu lên, chọn ngày thi. AI sẽ chia bài và xếp lịch học từng ngày cho bạn.")}
               </p>
-              <Link
-                href="/study-plans#create-plan"
-                className="sp-btn mt-5 border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-5 py-3 text-[15px] text-[var(--sp-purple-deep)] shadow-[3px_3px_0_var(--sp-pink)]"
-              >
-
+              <Link href="/study-plans#create-plan" className="sp-btn sp-btn-primary mt-5 h-11 px-5 text-[15px]">
                 {tx("Tạo kế hoạch đầu tiên")}
                 <IconArrowRight size={16} />
               </Link>
@@ -831,52 +844,11 @@ function PlanHero({
           )}
         </div>
       ) : (
-        <>
-        {view.plans.length > 1 && (
-          /* Nhiều kế hoạch: chọn kế hoạch hiện trên thẻ (nhớ cho lần sau) */
-          <div role="tablist" aria-label={tx("Chọn kế hoạch")} className="mb-6 grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3">
-            {view.plans.map((item) => {
-              const active = item.id === plan.id;
-              const left = item.examKey ? Math.max(0, daysBetween(todayKey, item.examKey)) : null;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  title={item.name}
-                  onClick={() => onChoosePlan(item.id)}
-                  className={`grid h-[64px] min-w-0 grid-cols-[40px_minmax(0,1fr)] items-center gap-3 rounded-2xl border-2 px-3 text-left transition ${
-                    active
-                      ? "border-[var(--sp-purple-deep)] bg-white text-[var(--sp-purple)] shadow-[4px_4px_0_var(--sp-pink)]"
-                      : "border-white/25 bg-white/[0.08] text-white hover:-translate-y-0.5 hover:border-[var(--sp-pink)] hover:bg-white/[0.14]"
-                  }`}
-                >
-                  <span
-                    className={`flex h-10 w-10 items-center justify-center rounded-xl ${
-                      active ? "bg-[var(--sp-pink)] text-white" : "bg-white/15 text-[#ffd3e2]"
-                    }`}
-                  >
-                    <IconFlag size={18} />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-[15px] font-extrabold leading-5">{item.name}</span>
-                    <span className={`mt-0.5 block truncate text-[12.5px] font-semibold leading-4 ${active ? "text-[var(--sp-pink-dark)]" : "text-white/70"}`}>
-                      {item.examKey
-                        ? tx("Thi {0} · còn {1} ngày", [dayMonth(item.examKey), left ?? 0])
-                        : tx("Chưa có ngày thi")}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-        <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-[150px_minmax(0,1fr)] lg:gap-7">
+        <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-[148px_minmax(0,1fr)] lg:gap-8">
           {/* Vòng tiến độ */}
-          <div className="relative h-[150px] w-[150px] justify-self-center">
+          <div className="relative h-[148px] w-[148px] justify-self-center">
             <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" aria-hidden="true">
-              <circle cx="60" cy="60" r="50" fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="11" />
+              <circle cx="60" cy="60" r="50" fill="none" stroke="var(--sp-lav)" strokeWidth="11" />
               <circle
                 cx="60"
                 cy="60"
@@ -890,52 +862,106 @@ function PlanHero({
               />
             </svg>
             <span className="absolute inset-0 flex flex-col items-center justify-center">
-              <span className="text-[34px] font-black leading-none">{percent}%</span>
-              <span className="mt-1 text-[13px] text-white/75">
-                {tx("{0}/{1} buổi", [view.completedSessions, view.totalSessions])}</span>
+              <span className="font-[family-name:var(--font-sp-display)] text-[36px] font-extrabold leading-none text-[var(--sp-purple-deep)]">{percent}%</span>
+              <span className="mt-1 text-[13px] font-semibold text-[var(--sp-muted)]">
+                {tx("{0}/{1} buổi", [view.completedSessions, view.totalSessions])}
+              </span>
             </span>
           </div>
 
-          <div className="min-w-0">
-            <p className="sp-accent text-[18px] text-[#ffd3e2]">
+          <div className="@container min-w-0">
+            <p className="sp-accent text-[17px] text-[var(--sp-pink)]">{tx("Kế hoạch đang chạy")}</p>
+            <h2 className="truncate text-[28px] font-extrabold leading-tight text-[var(--sp-ink)]" title={view.planName}>{view.planName}</h2>
 
-              {tx("Kế hoạch đang chạy")}
-            </p>
-            <h2 className="truncate text-[30px] font-extrabold leading-tight text-white">{view.planName}</h2>
-
-            <dl className="mt-3 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-[repeat(4,max-content)]">
-              <div>
-                <dt className="text-[13px] text-white/70">{tx("Ngày thi")}</dt>
-                <dd className="text-[20px] font-extrabold">{view.examKey ? formatDay(view.examKey) : "—"}</dd>
-              </div>
-              <div>
-                <dt className="text-[13px] text-white/70">{tx("Còn lại")}</dt>
-                <dd className="text-[20px] font-extrabold">{view.daysLeft === null ? "—" : tx("{0} ngày", [view.daysLeft])}</dd>
-              </div>
-              <div>
-                <dt className="text-[13px] text-white/70">{tx("Cần ôn")}</dt>
-                <dd className="text-[20px] font-extrabold">{tx("{0} bài", [view.reviewCount])}</dd>
-              </div>
-              <div>
-                <dt className="text-[13px] text-white/70">{tx("Ôn gần nhất")}</dt>
-                <dd className={`text-[20px] font-extrabold ${view.nearest?.hot ? "text-[#ffd76e]" : ""}`}>{view.nearest?.text || "—"}</dd>
-              </div>
+            {/* Bốn số liệu chia 4 cột khi khung đủ rộng (≥ 480px), hẹp thì 2 × 2; viền gạch giữa các cột */}
+            <dl className="mt-3 grid grid-cols-2 overflow-hidden rounded-2xl border-2 border-[var(--sp-line)] bg-[var(--sp-surface)] @[30rem]:grid-cols-4">
+              {[
+                [tx("Ngày thi"), view.examKey ? dayMonth(view.examKey) : "—", false],
+                [tx("Còn lại"), view.daysLeft === null ? "—" : tx("{0} ngày", [view.daysLeft]), false],
+                [tx("Cần ôn"), tx("{0} bài", [view.reviewCount]), false],
+                [tx("Ôn gần nhất"), view.nearest?.text || "—", Boolean(view.nearest?.hot)],
+              ].map(([label, value, hot], index) => (
+                <div
+                  key={String(label)}
+                  className={`min-w-0 px-4 py-2.5 ${index % 2 ? "border-l-2 border-dashed border-[var(--sp-line)]" : ""} ${index === 2 ? "@[30rem]:border-l-2 @[30rem]:border-dashed @[30rem]:border-[var(--sp-line)]" : ""} ${index >= 2 ? "border-t-2 border-dashed border-[var(--sp-line)] @[30rem]:border-t-0" : ""}`}
+                >
+                  <dt className="text-[12px] font-semibold text-[var(--sp-muted)]">{label}</dt>
+                  <dd className={`truncate text-[19px] font-extrabold leading-snug ${hot ? "text-[var(--sp-red)]" : "text-[var(--sp-ink)]"}`}>{value}</dd>
+                </div>
+              ))}
             </dl>
 
-            <Link
-              href={`/study-plans/${plan.id}`}
-              className="sp-btn mt-5 border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-5 py-2.5 text-[15px] text-[var(--sp-purple-deep)] shadow-[3px_3px_0_var(--sp-pink)] hover:brightness-105"
-            >
-
+            <Link href={`/study-plans/${plan.id}`} className="sp-btn sp-btn-primary mt-5 h-11 px-5 text-[15px]">
               {tx("Xem kế hoạch chi tiết")}
               <IconArrowRight size={16} />
             </Link>
           </div>
-
         </div>
-        </>
       )}
     </section>
+  );
+}
+
+/* ================= Chọn môn: điều khiển mọi thẻ bên dưới ================= */
+
+function SubjectTabs({
+  views,
+  activeId,
+  todayKey,
+  onChoose,
+}: {
+  views: View[];
+  activeId?: string;
+  todayKey: string;
+  onChoose: (planId: string) => void;
+}) {
+  return (
+    <div role="tablist" aria-label={tx("Chọn môn")} className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3">
+      {views.map((item) => {
+        if (!item.plan) return null;
+        const id = item.plan.id;
+        const active = id === activeId;
+        const left = item.examKey ? Math.max(0, daysBetween(todayKey, item.examKey)) : null;
+        const todo = item.today.filter((task) => !task.done).length;
+        return (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            title={item.planName}
+            onClick={() => onChoose(id)}
+            className={`grid h-[72px] min-w-0 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 rounded-[18px] border-2 px-3.5 text-left transition ${
+              active
+                ? "border-[var(--sp-purple-deep)] bg-[var(--sp-lav)] shadow-[4px_4px_0_var(--sp-pink)]"
+                : "border-[var(--sp-line)] bg-[var(--sp-surface)] hover:-translate-y-0.5 hover:border-[var(--sp-lav-line)]"
+            }`}
+          >
+            <span
+              className={`flex h-11 w-11 items-center justify-center rounded-[13px] ${
+                active ? "bg-[var(--sp-peri)] text-white" : "bg-[var(--sp-lav)] text-[var(--sp-peri-dark)]"
+              }`}
+            >
+              <IconFlag size={19} />
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-[15px] font-extrabold leading-5 text-[var(--sp-ink)]">{item.planName}</span>
+              <span className="mt-0.5 block truncate text-[12.5px] font-semibold leading-4 text-[var(--sp-muted)]">
+                {item.examKey ? tx("Thi {0} · còn {1} ngày", [dayMonth(item.examKey), left ?? 0]) : tx("Chưa có ngày thi")}
+              </span>
+            </span>
+            <span
+              title={tx("{0} việc hôm nay", [todo])}
+              className={`flex h-6 min-w-7 items-center justify-center rounded-full px-2 text-[12px] font-extrabold ${
+                todo ? "bg-[var(--sp-pink-bg)] text-[var(--sp-pink-dark)]" : "bg-[var(--sp-surface-2)] text-[var(--sp-soft)]"
+              }`}
+            >
+              {todo || "✓"}
+            </span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -1014,7 +1040,7 @@ function TodayCard({
             return (
               <li
                 key={item.key}
-                className={`grid grid-cols-[52px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 rounded-[20px] border-2 px-4 py-4 sm:grid-cols-[64px_minmax(0,1fr)_132px] sm:px-5 ${style.row}`}
+                className={`grid grid-cols-[52px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 rounded-[20px] border-2 px-4 py-4 sm:grid-cols-[64px_minmax(0,1fr)_168px] sm:px-5 ${style.row}`}
               >
                 <div className="border-r-2 border-dashed border-black/10 pr-3 text-center">
                   <p className="text-[24px] font-black leading-none text-[var(--sp-purple)]">{item.minutes || "–"}</p>
@@ -1026,11 +1052,6 @@ function TodayCard({
                       <Icon size={13} />
                       {item.chip}
                     </span>
-                    {item.planLabel && (
-                      <span className="sp-chip max-w-[200px] truncate bg-[var(--sp-lav)] text-[var(--sp-purple)]" title={item.planLabel}>
-                        {item.planLabel}
-                      </span>
-                    )}
                   </span>
                   <p className="mt-1 line-clamp-2 text-[15px] font-bold leading-snug text-[var(--sp-ink)] sm:text-[16px]">{item.title}</p>
                   <p className={`mt-0.5 text-[13px] font-semibold ${style.note}`}>{item.note}</p>
@@ -1060,39 +1081,42 @@ function TodayCard({
         </ul>
       )}
 
-      {/* Sắp tới */}
-      {!loading && upcoming && (
-        <div className="mt-3 grid grid-cols-[52px_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-[20px] border-2 border-[var(--sp-lav-line)] bg-[var(--sp-lav)] px-4 py-3 text-[14px] text-[var(--sp-text-2)] sm:grid-cols-[64px_minmax(0,1fr)_132px] sm:px-5">
-          <p className="text-center text-[13px] font-extrabold leading-tight text-[var(--sp-pink-dark)]">
-            {daysBetween(todayKey, upcoming.dateKey) === 1 ? "Mai" : WEEKDAY[new Date(`${upcoming.dateKey}T00:00:00Z`).getUTCDay()]}
-            <br />
-            {dayMonth(upcoming.dateKey)}
-          </p>
-          <p className="min-w-0">
-            <b className="text-[var(--sp-ink)]">{tx("Sắp tới:")}</b>{" "}
-            {upcoming.reviews.length > 0 && (
-              <>
-
-                {tx("ôn")} <b className="text-[var(--sp-ink)]">{upcoming.reviews.slice(0, 2).join(tx(" và "))}</b>
-                {upcoming.reviews.length > 2 && tx(" và {0} bài khác", [upcoming.reviews.length - 2])}
-              </>
+      {/* Sắp tới: cùng lưới cột với hàng việc (ngày | nội dung | nút 168px), mỗi bài một dòng */}
+      {!loading && upcoming && (() => {
+        const items = [
+          ...upcoming.reviews.map((title) => ({ verb: tx("Ôn"), title })),
+          ...upcoming.lessons.map((title) => ({ verb: tx("Học"), title })),
+        ];
+        return (
+          <div className="mt-3 grid grid-cols-[52px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 rounded-[20px] border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-lav)] px-4 py-4 sm:grid-cols-[64px_minmax(0,1fr)_168px] sm:px-5">
+            <div className="border-r-2 border-dashed border-black/10 pr-3 text-center">
+              <p className="text-[13px] font-extrabold leading-none text-[var(--sp-pink-dark)]">
+                {daysBetween(todayKey, upcoming.dateKey) === 1 ? tx("Mai") : WEEKDAY[new Date(`${upcoming.dateKey}T00:00:00Z`).getUTCDay()]}
+              </p>
+              <p className="mt-1 text-[12px] font-semibold text-[var(--sp-muted)]">{dayMonth(upcoming.dateKey)}</p>
+            </div>
+            <div className="min-w-0">
+              <span className="sp-chip w-fit bg-white text-[var(--sp-peri-dark)]">{tx("Sắp tới")}</span>
+              <ul className="mt-1 space-y-0.5">
+                {items.slice(0, 2).map((item) => (
+                  <li key={`${item.verb}${item.title}`} className="truncate text-[14px] text-[var(--sp-text-2)]" title={item.title}>
+                    {item.verb} · <b className="text-[var(--sp-ink)]">{item.title}</b>
+                  </li>
+                ))}
+              </ul>
+              {items.length > 2 && (
+                <p className="text-[12.5px] font-semibold text-[var(--sp-muted)]">{tx("và {0} bài khác", [items.length - 2])}</p>
+              )}
+            </div>
+            {view.plan && (
+              <Link href={`/study-plans/${view.plan.id}`} className="sp-btn sp-btn-secondary col-span-2 h-[42px] w-full text-sm sm:col-span-1">
+                {tx("Xem lịch")}
+                <IconArrowRight size={14} />
+              </Link>
             )}
-            {upcoming.reviews.length > 0 && upcoming.lessons.length > 0 && "; "}
-            {upcoming.lessons.length > 0 && (
-              <>
-
-                {tx("học")} <b className="text-[var(--sp-ink)]">{upcoming.lessons.slice(0, 2).join(tx(" và "))}</b>
-              </>
-            )}
-          </p>
-          {view.plan && (
-            <Link href={`/study-plans/${view.plan.id}`} className="col-span-2 text-sm font-bold text-[var(--sp-peri-dark)] hover:underline sm:col-span-1 sm:text-right">
-
-              {tx("Xem lịch ôn →")}
-            </Link>
-          )}
-        </div>
-      )}
+          </div>
+        );
+      })()}
 
       {/* Tuần này */}
       {view.plan && (
@@ -1190,6 +1214,7 @@ const TONE_TEXT: Record<Review["tone"], string> = {
   muted: "text-[var(--sp-muted)]",
 };
 
+
 function WeakCard({ view, loading }: { view: View; loading: boolean }) {
   return (
     <section className="rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-white p-5 shadow-[5px_5px_0_var(--sp-pink)] sm:p-6">
@@ -1216,42 +1241,51 @@ function WeakCard({ view, loading }: { view: View; loading: boolean }) {
             {view.weak.map((item, index) => (
               <li
                 key={item.key}
-                className={`grid grid-cols-[56px_minmax(0,1fr)] items-center gap-3 rounded-[18px] border-2 px-4 py-3.5 ${
+                className={`grid grid-cols-[64px_minmax(0,1fr)] gap-x-3.5 rounded-[18px] border-2 px-4 py-3.5 ${
                   index === 0 ? "border-[var(--sp-pink-line)] bg-[var(--sp-pink-bg)]" : "border-[var(--sp-lav-line)] bg-white"
                 }`}
               >
-                <span className={`text-[23px] font-black ${item.percent < WEAK_BELOW ? "text-[var(--sp-red)]" : "text-[#c98a00]"}`}>{item.percent}%</span>
-                <div className="min-w-0">
-                  <p className="text-[11.5px] font-extrabold uppercase tracking-wide text-[var(--sp-purple)]">{item.kicker}</p>
-                  <p className="text-[14.5px] font-bold leading-snug text-[var(--sp-ink)]">{item.title}</p>
-                  <p className={`mt-1 flex items-start gap-1.5 text-[12.5px] font-bold leading-snug ${TONE_TEXT[item.tone]}`}>
-                    {item.tone === "red" ? (
-                      <IconClock size={14} className="mt-px shrink-0" />
-                    ) : (
-                      <IconCalendar size={14} className="mt-px shrink-0" />
-                    )}
-                    {item.text}
-                  </p>
-                  {item.locked ? (
-                    <span className="sp-btn mt-2.5 h-9 w-fit min-w-[140px] cursor-not-allowed justify-center whitespace-nowrap border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] px-4 text-[13px] text-[var(--sp-soft)]">
-                      <IconLock size={13} />
-                      {item.label}
-                    </span>
-                  ) : (
-                    <Link
-                      href={item.href}
-                      className={`sp-btn mt-2.5 h-9 w-fit min-w-[140px] justify-center whitespace-nowrap px-4 text-[13px] ${
-                        index === 0 ? "sp-btn-primary !bg-[var(--sp-pink)]" : "sp-btn-secondary !text-[var(--sp-peri-dark)]"
-                      }`}
-                    >
-                      {item.label}
-                    </Link>
-                  )}
+                {/* Cột trái cố định: số % + chú thích, kẻ đứt ngăn với nội dung */}
+                <div className="row-span-4 self-start border-r-2 border-dashed border-black/10 pr-3 pt-4 text-center">
+                  <span className={`block font-[family-name:var(--font-sp-display)] text-[26px] font-extrabold leading-none ${item.percent < WEAK_BELOW ? "text-[var(--sp-red)]" : "text-[#c98a00]"}`}>{item.percent}%</span>
+                  {item.unit && <span className="mt-1 block text-[11px] font-semibold leading-tight text-[var(--sp-muted)]">{item.unit}</span>}
                 </div>
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[var(--sp-peri-dark)]">{item.kicker}</p>
+                <p className="mt-0.5 line-clamp-2 text-[15px] font-extrabold leading-[1.35] text-[var(--sp-ink)]" title={item.title}>{item.title}</p>
+                <ul className={`mb-3 mt-2 grid gap-1 text-[12.5px] ${TONE_TEXT[item.tone]}`}>
+                  {item.facts.map((fact, factIndex) => (
+                    <li key={factIndex} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2" title={fact.label}>
+                      <span className="flex min-w-0 items-center gap-1.5 font-semibold">
+                        {factIndex === 0 ? (
+                          item.tone === "red" ? <IconClock size={13} className="shrink-0" /> : <IconCalendar size={13} className="shrink-0" />
+                        ) : (
+                          <IconAlert size={13} className="shrink-0" />
+                        )}
+                        <span className="truncate">{fact.label}</span>
+                      </span>
+                      {fact.value && <b className="font-extrabold text-[var(--sp-red)]">{fact.value}</b>}
+                    </li>
+                  ))}
+                </ul>
+                {item.locked ? (
+                  <span className="sp-btn h-10 w-full cursor-not-allowed justify-center whitespace-nowrap border-2 border-dashed border-[var(--sp-lav-line)] bg-[var(--sp-surface-2)] px-4 text-[13.5px] text-[var(--sp-soft)]">
+                    <IconLock size={13} />
+                    {item.label}
+                  </span>
+                ) : (
+                  <Link
+                    href={item.href}
+                    className={`sp-btn h-10 w-full justify-center whitespace-nowrap px-4 text-[13.5px] ${
+                      index === 0 ? "sp-btn-primary !bg-[var(--sp-pink)]" : "sp-btn-secondary !text-[var(--sp-peri-dark)]"
+                    }`}
+                  >
+                    {item.label}
+                  </Link>
+                )}
               </li>
             ))}
           </ul>
-          <Link href="/weak-areas" className="mt-3.5 block text-center text-[14px] font-bold text-[var(--sp-peri-dark)] hover:underline">
+          <Link href="/weak-areas" className="mt-3.5 block text-center text-[13.5px] font-extrabold text-[var(--sp-peri-dark)] hover:underline">
             {view.byChapter
               ? tx("Xem chi tiết từng chương ở Đánh giá năng lực →")
               : view.weakTotal > view.weak.length
@@ -1299,46 +1333,3 @@ function QuickLinks() {
   );
 }
 
-/* ================= Góc đọc của Starly ================= */
-
-const PILOT_TIPS = [
-  tx("Ôn lại trong vòng 24 giờ sau khi học giúp bạn nhớ lâu hơn nhiều so với học dồn trước ngày thi."),
-  tx("Tự trả lời câu hỏi trước khi xem đáp án giúp nhớ chắc hơn đọc lại nhiều lần."),
-  tx("Học 15–25 phút rồi nghỉ 5 phút, não sẽ đỡ mệt hơn."),
-  tx("Câu sai là món quà: xem lời giải thích ngay sau khi làm bài."),
-];
-
-function PilotNook() {
-  const [tip, setTip] = useState(0);
-  return (
-    <section className="relative hidden min-h-[300px] flex-1 rounded-[24px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-lav)] bg-[radial-gradient(#d5ddf8_1.2px,transparent_1.2px)] bg-[length:18px_18px] shadow-[6px_6px_0_var(--sp-yellow)] lg:block">
-      <div className="absolute left-5 top-4">
-        <p className="sp-accent text-[15px] text-[var(--sp-pink)]">{tx("Góc nhỏ")}</p>
-        <p className="font-bold text-[var(--sp-ink)]">{tx("Góc đọc của Starly")}</p>
-        <p className="text-[12.5px] text-[var(--sp-muted)]">{tx("Starly đang đọc bài cùng bạn")}</p>
-      </div>
-      <div className="absolute inset-x-5 top-[92px] rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-white px-3.5 py-3 shadow-[3px_3px_0_var(--sp-pink-line)]">
-        <p className="text-[13.5px] font-bold text-[var(--sp-ink)]">{tx("💡 Mẹo của Starly")}</p>
-        <p className="mt-1 text-[13px] leading-[1.45] text-[var(--sp-text-2)]">{PILOT_TIPS[tip]}</p>
-        <button
-          type="button"
-          onClick={() => setTip((value) => (value + 1) % PILOT_TIPS.length)}
-          className="mt-2 text-[12.5px] font-extrabold text-[var(--sp-peri-dark)] hover:underline"
-        >
-
-          {tx("Mẹo khác →")}
-        </button>
-      </div>
-      <svg className="absolute bottom-[18px] left-[22px]" width="96" height="70" viewBox="0 0 96 70" aria-hidden="true">
-        <rect x="2" y="48" width="84" height="18" rx="4" fill="#5b7fe3" stroke="#33094a" strokeWidth="2.5" />
-        <rect x="8" y="30" width="76" height="18" rx="4" fill="#e0457b" stroke="#33094a" strokeWidth="2.5" />
-        <rect x="14" y="12" width="64" height="18" rx="4" fill="#f6c343" stroke="#33094a" strokeWidth="2.5" />
-        <path d="M60 12 l6 -10 l6 10" fill="#fff" stroke="#33094a" strokeWidth="2" />
-      </svg>
-      <span className="absolute bottom-4 right-[42px] h-[26px] w-[130px] rounded-[50%] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink-line)]" />
-      <div className="absolute bottom-5 right-[44px]">
-        <PilotMascot size={120} pose="read" />
-      </div>
-    </section>
-  );
-}

@@ -10,8 +10,6 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import PilotHouse, { OPEN_PILOT_HOUSE_EVENT } from "@/components/pilot-house";
 import { StarlyHouseArt, StarlyPeek } from "@/components/starly-house";
 import { StarlyLoaderFinisher } from "@/components/starly-runner";
-import StudyBackdrop from "@/components/study-backdrop";
-import { useBgMotion } from "@/lib/bg-motion";
 import { useAuth } from "@/components/auth-provider";
 import LoginSplash from "@/components/login-splash";
 import BrandMark, { BrandLogo } from "@/components/brand-mark";
@@ -23,9 +21,13 @@ import SubjectDonePopup from "@/components/subject-done-popup";
 import NpsSurvey from "@/components/nps-survey";
 import { openNps, useNps } from "@/lib/nps";
 import { STUDY_PACKS_ENABLED, usePackStore } from "@/lib/study-packs";
+import { sidebarRow, sidebarIcon, sidebarBranch, sidebarLabel, sectionRow, sectionIcon, sectionIdle, sectionActive, sectionAccent } from "@/components/sidebar-styles";
+import { CommunityFilters, FeedMenu, type FeedTab } from "@/components/community-filters";
 import { COMMUNITY_ENABLED, useCommunity } from "@/lib/community";
 import { COMMUNITY_FIRST, beginSignOut, consumeSignOut, homeAfterLogin, isPersonalPath, openPlans, usePersonalLocked } from "@/lib/access";
 import { resetStars } from "@/lib/stars";
+import PurchaseGate from "@/components/purchase-gate";
+import { fetchWallet, type Wallet } from "@/lib/billing";
 import type { ComponentType, SVGProps } from "react";
 import {
   IconCalendar,
@@ -148,9 +150,34 @@ function AppShellContent({
   const pathname = usePathname();
   const router = useRouter();
   const { user, loading, configured } = useAuth();
+  const userId = user?.id;
   const userName = useCurrentUserName();
   const onAuthPage = isAuthPath(pathname);
   const hydrated = useHydrated();
+  const [wallet, setWallet] = useState<Wallet | null>(null);
+  const [walletUserId, setWalletUserId] = useState<string | null>(null);
+  const [walletLoading, setWalletLoading] = useState(false);
+  const [walletError, setWalletError] = useState("");
+
+  const loadWallet = useCallback(async () => {
+    if (!userId) return;
+    setWalletLoading(true);
+    setWalletError("");
+    try {
+      const current = await fetchWallet();
+      if (!current) {
+        throw new Error(tx("Máy chủ chưa có chức năng gói. Hãy cập nhật backend mới nhất và khởi động lại."));
+      }
+      setWallet(current);
+      setWalletUserId(userId);
+    } catch (error) {
+      setWallet(null);
+      setWalletUserId(userId);
+      setWalletError(error instanceof Error ? error.message : tx("Không tải được thông tin gói."));
+    } finally {
+      setWalletLoading(false);
+    }
+  }, [userId]);
 
   // Chưa đăng nhập thì đưa về trang đăng nhập; đã đăng nhập thì không ở lại trang đăng nhập
   useEffect(() => {
@@ -164,6 +191,39 @@ function AppShellContent({
       router.replace(homeAfterLogin(null));
     }
   }, [configured, loading, user, onAuthPage, pathname, router]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    fetchWallet()
+      .then((current) => {
+        if (!active) return;
+        if (!current) {
+          throw new Error(tx("Máy chủ chưa có chức năng gói. Hãy cập nhật backend mới nhất và khởi động lại."));
+        }
+        setWallet(current);
+        setWalletUserId(userId);
+        setWalletError("");
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setWallet(null);
+        setWalletUserId(userId);
+        setWalletError(error instanceof Error ? error.message : tx("Không tải được thông tin gói."));
+      })
+      .finally(() => {
+        if (active) setWalletLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [userId]);
+
+  useEffect(() => {
+    const onAccessRequired = () => void loadWallet();
+    window.addEventListener("sp:access-required", onAccessRequired);
+    return () => window.removeEventListener("sp:access-required", onAccessRequired);
+  }, [loadWallet]);
 
   // Ngôn ngữ đã chọn trong Cài đặt đi theo tài khoản: đăng nhập ở máy khác cũng tự đổi
   const savedLanguage = user?.user_metadata?.sp_language;
@@ -215,6 +275,37 @@ function AppShellContent({
     );
   }
 
+  if ((!COMMUNITY_FIRST || isPersonalPath(pathname)) && (walletLoading || walletUserId !== user.id)) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-[var(--sp-muted)]">
+        <Sparkle size={22} className="sp-twinkle mr-2 text-[var(--sp-pink)]" />
+        {tx("Đang kiểm tra gói của bạn...")}
+      </div>
+    );
+  }
+
+  if ((!COMMUNITY_FIRST || isPersonalPath(pathname)) && (walletError)) {
+    return (
+      <div className="flex min-h-screen items-center justify-center p-6">
+        <div className="max-w-lg rounded-[28px] border-2 border-[var(--sp-purple-deep)] bg-white p-8 shadow-[6px_6px_0_var(--sp-pink-line)]">
+          <h1 className="text-[30px] leading-tight text-[var(--sp-purple)]">{tx("Chưa kiểm tra được quyền truy cập")}</h1>
+          <p role="alert" className="mt-3 text-[15px] leading-7 text-[var(--sp-text-2)]">{walletError}</p>
+          <button
+            type="button"
+            onClick={() => void loadWallet()}
+            className="mt-5 h-11 rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] px-5 font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]"
+          >
+            {tx("Thử lại")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if ((!COMMUNITY_FIRST || isPersonalPath(pathname)) && (!wallet?.has_access)) {
+    return <PurchaseGate onAccessGranted={loadWallet} onSignOut={() => void signOut()} />;
+  }
+
   async function signOut() {
     beginSignOut();
     resetStars();
@@ -240,22 +331,14 @@ function SideLink({ href, active, icon: Icon, badge, children }: { href: string;
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
-      className={`group flex h-[46px] items-center gap-3 rounded-2xl border-2 px-2.5 text-[14.5px] font-semibold transition ${
-        active
-          ? "border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-white shadow-[3px_3px_0_var(--sp-purple-deep)]"
-          : "border-transparent text-[var(--sp-text-2)] hover:border-[var(--sp-line)] hover:bg-[var(--sp-surface)]"
-      }`}
+      className={sidebarRow(active)}
     >
       <span
-        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] transition ${
-          active
-            ? "bg-white/20 text-white"
-            : "border border-[var(--sp-line)] bg-[var(--sp-surface)] text-[var(--sp-muted)] group-hover:text-[var(--sp-peri-dark)]"
-        }`}
+        className={href === "/study-packs" ? `${sectionIcon} ${sectionAccent}` : sidebarIcon(active)}
       >
         <Icon size={17} />
       </span>
-      {children}
+      {href === "/study-packs" ? <span className="font-extrabold">{children}</span> : children}
       {badge && (
         <span className="ml-auto rounded-full bg-[var(--sp-pink)] px-2 py-0.5 text-[10.5px] font-extrabold text-white">{badge}</span>
       )}
@@ -324,7 +407,7 @@ function HouseCard({ onOpen, locked = false }: { onOpen: () => void; locked?: bo
           <b className="block text-[14.5px] text-[var(--sp-purple)]">{tx("Nhà của Starly")}</b>
           <span className="block text-[12px] text-[var(--sp-muted)]">{tx("Thay đồ, phụ kiện cho Starly")}</span>
         </span>
-        <span className="ml-auto flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[10px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] font-extrabold text-[#33094a]">
+        <span className="ml-auto flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[10px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] font-extrabold text-[#3d3f8f]">
           →
         </span>
       </span>
@@ -367,15 +450,15 @@ function PersonalSection({ pathname, seenByHref }: { pathname: string; seenByHre
         type="button"
         onClick={toggle}
         aria-expanded={open}
-        className={`flex h-[48px] w-full items-center gap-3 rounded-2xl border-2 px-2.5 text-left text-[15px] font-extrabold transition ${
+        className={`${sectionRow} ${
           locked
             ? "border-dashed border-[var(--sp-line)] text-[var(--sp-muted)] hover:border-[var(--sp-pink-line)] hover:bg-[var(--sp-pink-bg)]"
             : onPersonal && !open
-              ? "border-[var(--sp-purple-deep)] bg-[var(--sp-lav)] text-[var(--sp-purple-deep)]"
-              : "border-transparent text-[var(--sp-ink)] hover:border-[var(--sp-line)] hover:bg-[var(--sp-surface)]"
+              ? sectionActive
+              : sectionIdle
         }`}
       >
-        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border ${locked ? "border-[var(--sp-line)] bg-[var(--sp-surface-2)]" : "border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] text-[#33094a]"}`}>
+        <span className={`${sectionIcon} ${locked ? "border-[var(--sp-line)] bg-[var(--sp-surface-2)]" : sectionAccent}`}>
           <IconBook size={17} />
         </span>
         <span className="flex-1">{tx("Ôn tập cá nhân")}</span>
@@ -389,10 +472,10 @@ function PersonalSection({ pathname, seenByHref }: { pathname: string; seenByHre
         <p className="mt-1.5 px-3 text-[12px] leading-snug text-[var(--sp-muted)]">{tx("Mua gói hoặc dùng thử để mở kế hoạch, tài liệu, flashcard và bài kiểm tra.")}</p>
       )}
       {open && (
-        <div className="ml-3 mt-1 border-l-2 border-[var(--sp-line)] pl-1.5">
+        <div className={sidebarBranch}>
           {NAV_GROUPS.filter((g) => g.key !== "connect").map((group) => (
             <div key={group.key}>
-              <p className="mb-1 mt-2.5 px-2 text-[10px] font-extrabold uppercase tracking-[0.2em] text-[var(--sp-soft)]">{group.label}</p>
+              <p className={sidebarLabel}>{group.label}</p>
               <nav className="flex flex-col gap-1" aria-label={group.label}>
                 {items
                   .filter((item) => item.group === group.key)
@@ -552,12 +635,28 @@ function SignedInShell({
   children: React.ReactNode;
 }) {
   const [houseOpen, setHouseOpen] = useState(false);
-  const [strip, setStrip] = useState(false);
-  const bgMotion = useBgMotion();
   const closeHouse = useCallback(() => setHouseOpen(false), []);
   const packsSeen = usePackStore().seen;
   const personalLocked = usePersonalLocked();
-  const communitySeen = useCommunity().seen;
+  const { seen: communitySeen, posts } = useCommunity();
+  const [tab, setTab] = useState<FeedTab>("all");
+  const [subject, setSubject] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const communityPage = pathname === "/community";
+  const showFilters = COMMUNITY_ENABLED && communityPage && expanded;
+  const subjects = [...new Set(posts.map(p => p.subject).filter(s => s && s !== "Chung"))];
+  function communityTrigger(mobile: boolean) {
+    const style = mobile
+      ? `flex shrink-0 items-center gap-1.5 rounded-xl border-2 px-3 py-2 text-xs font-semibold ${communityPage ? "border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-white" : "border-[var(--sp-line)] bg-[var(--sp-surface)]"}`
+      : `${sectionRow} ${communityPage && !expanded ? sectionActive : sectionIdle}`;
+    const content = <>
+      <span className={mobile ? "" : `${sectionIcon} ${sectionAccent}`}><IconUsers size={mobile ? 15 : 17} /></span>
+      <span className="flex-1">{tx("Cộng đồng")}</span>
+      <IconChevronDown size={mobile ? 14 : 16} className={`transition ${mobile ? "" : "text-[var(--sp-muted)]"} ${showFilters ? "rotate-180" : ""}`} />
+    </>;
+    if (!communityPage) return <Link key="community" href="/community" className={style} onClick={() => setExpanded(true)}>{content}{!communitySeen && <small>{tx("Mới")}</small>}</Link>;
+    return <button key="community" type="button" className={style} aria-expanded={expanded} aria-controls={mobile ? "mobile-feed-menu" : "side-feed-menu"} onClick={() => setExpanded(!expanded)}>{content}</button>;
+  }
   const seenByHref: Record<string, boolean> = { "/study-packs": packsSeen, "/community": communitySeen };
   const openHouse = useCallback(() => setHouseOpen(true), []);
 
@@ -566,16 +665,11 @@ function SignedInShell({
     return () => window.removeEventListener(OPEN_PILOT_HOUSE_EVENT, openHouse);
   }, [openHouse]);
 
-  useEffect(() => {
-    document.documentElement.classList.toggle("sp-bg-live", bgMotion);
-    return () => document.documentElement.classList.remove("sp-bg-live");
-  }, [bgMotion]);
-
   const today = new Date().toLocaleDateString(currentLocale(), { weekday: "long", day: "numeric", month: "numeric" });
 
   return (
+    <CommunityFilters.Provider value={{ tab, subject, setTab, setSubject }}>
     <div className="min-h-screen text-[var(--sp-ink)]">
-      {bgMotion && <StudyBackdrop onStrip={setStrip} />}
       <NpsSurvey pathname={pathname} />
       <SubjectDonePopup />
       <StarlyLoaderFinisher />
@@ -589,7 +683,9 @@ function SignedInShell({
         {COMMUNITY_FIRST ? (
           <>
             <nav className="flex flex-col gap-1" aria-label={tx("Cộng đồng")}>
-              {topItems().map((item) => (
+              {topItems().map((item) => item.href === "/community" ? (
+                <div key={item.href} className="grid">{communityTrigger(false)}<div id="side-feed-menu">{showFilters && <FeedMenu subjects={subjects} />}</div></div>
+              ) : (
                   <SideLink
                     key={item.href}
                     href={item.href}
@@ -610,7 +706,9 @@ function SignedInShell({
             <nav className="flex flex-col gap-1" aria-label={group.label}>
               {navigation
                 .filter((item) => item.group === group.key)
-                .map((item) => (
+                .map((item) => item.href === "/community" ? (
+                <div key={item.href} className="grid">{communityTrigger(false)}<div id="side-feed-menu">{showFilters && <FeedMenu subjects={subjects} />}</div></div>
+              ) : (
                   <SideLink
                     key={item.href}
                     href={item.href}
@@ -663,7 +761,7 @@ function SignedInShell({
         >
           {COMMUNITY_FIRST && personalLocked && (
             <>
-              {topItems().map((item) => (
+              {topItems().map((item) => item.href === "/community" ? communityTrigger(true) : (
                   <Link
                     key={item.href}
                     href={item.href}
@@ -673,8 +771,8 @@ function SignedInShell({
                         : "border-[var(--sp-line)] bg-white text-[var(--sp-text-2)]"
                     }`}
                   >
-                    <item.icon size={15} />
-                    {item.name}
+                    <span className={item.href === "/study-packs" ? "rounded-md bg-[var(--sp-yellow)] p-1 text-[#3d3f8f]" : undefined}><item.icon size={15} /></span>
+                    <span className={item.href === "/study-packs" ? "font-extrabold" : undefined}>{item.name}</span>
                   </Link>
                 ))}
               <button
@@ -690,6 +788,7 @@ function SignedInShell({
             ...(COMMUNITY_FIRST ? topItems() : []),
             ...navigation.filter((item) => !(COMMUNITY_FIRST && isTopItem(item))),
           ].map((item) => {
+            if (item.href === "/community") return communityTrigger(true);
             const isActive = isActivePath(pathname, item);
             const Icon = item.icon;
 
@@ -704,8 +803,8 @@ function SignedInShell({
                     : "border-[var(--sp-line)] bg-white text-[var(--sp-text-2)]"
                 }`}
               >
-                <Icon size={15} />
-                {item.name}
+                <span className={item.href === "/study-packs" ? "rounded-md bg-[var(--sp-yellow)] p-1 text-[#3d3f8f]" : undefined}><Icon size={15} /></span>
+                <span className={item.href === "/study-packs" ? "font-extrabold" : undefined}>{item.name}</span>
               </Link>
             );
           })}
@@ -719,14 +818,17 @@ function SignedInShell({
           </button>
         </nav>
 
+        <div id="mobile-feed-menu" className="px-4 lg:hidden">{showFilters && <FeedMenu subjects={subjects} />}</div>
+
         {/* Chừa chỗ cho dải đường bay ở chân màn hình */}
-        <main className={`mx-auto max-w-[1480px] p-4 sm:p-6 lg:p-8 ${bgMotion && strip ? "lg:pb-28" : ""}`}>
+        <main className={`mx-auto ${communityPage ? "w-full" : "max-w-[1480px]"} p-4 sm:p-6 lg:p-8`}>
           {children}
         </main>
       </div>
 
       <PilotHouse open={houseOpen} onClose={closeHouse} />
     </div>
+    </CommunityFilters.Provider>
   );
 }
 

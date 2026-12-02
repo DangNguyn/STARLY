@@ -56,7 +56,8 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 - `app/study-plans/[planId]`: trang kế hoạch (mục Hôm nay, Sắp tới, lịch tháng `components/study-calendar.tsx` + `lib/study-calendar.ts`, mức ưu tiên ôn `lib/review-urgency.ts`).
 - `app/study-materials` (alias `app/materials`): trang tóm tắt có câu hỏi lồng; môn từ 2 chương có hàng Chương ("Tất cả" = thanh ngày học, một chương = các bài/phần của chương ghi tên bài + ngày, bấm mở đúng ngày và phần; mặc định chương của ngày đang xem); mọi nút Vào học / Vào ôn / Xem lại dẫn tới `/materials?subject=&session=&mode=learn|review|revisit` (`components/session-mode.tsx`). `app/study-sessions/[id]` chỉ còn chuyển hướng.
 - `app/quiz-results/[attemptId]`: kết quả, câu sai (`components/wrong-answer-review.tsx`), hộp chọn ngày ôn bắt buộc.
-- Thiết kế: token màu `--sp-*` trong `app/globals.css` (tím `--sp-purple`, hồng `--sp-pink`, đỏ `--sp-red*` cho mức khẩn/hôm nay), viền 2px + bóng lệch (`sp-card-pop`, `sp-btn-primary`), font Anton (tiêu đề), Be Vietnam Pro (chữ), Playfair italic (`sp-accent`).
+- Thiết kế (concept "Kẹo bông" theo Starly, 2/12/2026): token màu `--sp-*` trong `app/globals.css` (tên cũ giữ nguyên: `--sp-purple` nay là chàm #4a4fb8, `--sp-peri` xanh dừa nhạt, hồng `--sp-pink`, vàng chuối `--sp-yellow`, đỏ `--sp-red*` cho mức khẩn/hôm nay; không viết mã tím cứng), viền 2px + bóng lệch (`sp-card-pop`, `sp-btn-primary`), font Baloo 2 (tiêu đề, biến `--font-sp-display`), Be Vietnam Pro (chữ), Playfair italic (`sp-accent`). Không còn nền động (2/12/2026: đã xoá `study-backdrop.tsx`, `lib/bg-motion.ts` và công tắc "Hiệu ứng nền" ở Cài đặt); nền chỉ là màu giấy chấm của body.
+- Tổng quan (`app/page.tsx`): hàng chọn môn `SubjectTabs` điều khiển MỌI thẻ (kế hoạch, Hôm nay học gì, Cần ôn lại thêm, Sắp tới); chỉ lời chào tóm tắt việc của mọi môn. Hàng việc theo lưới cố định 64px | nội dung | nút 168px.
 
 ## Phần gộp từ bản StudyPilot của Đăng Nguyên (21/11/2026)
 
@@ -246,3 +247,43 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 - Hết hạn (`study_pack_purchases.expires_at`): `start_study_session` chặn buổi chưa bắt đầu (403), buổi đã học vẫn xem lại. Có gói còn hạn → `/api/billing/me` không khoá trang chủ. Tải file gốc của tài liệu gói → 404 thân thiện.
 - Cần chạy `backend/supabase_study_packs.sql` (cột `exam_plans.source` + bảng `study_pack_purchases`).
 - Frontend `lib/study-packs.ts`: `activatePack` (nút "Giả lập đã thanh toán" trong CheckoutDialog), `syncOwnedPacks` (trang Gói ôn sẵn + chi tiết), `packLearnHref` → `/study-plans/{exam_plan_id}` cho nút "Vào học".
+
+## Starly dịch chuyển ninja + Góc đọc cây chuối (2/12/2026)
+- `components/starly-teleport.tsx`: `useStarlyTeleport(enabled)` điều phối Starly giữa khung chào (`StarlyStage`, prop `teleport`) và Góc đọc (`StarlyNook`). Cứ 60–90 giây (`STAY_TOP_MS`) Starly nhún, kết ấn, bật xoay (clip `NinjaOut`) rồi biến trong khói, khói hiện ở chỗ kia và Starly xoay đáp xuống (`NinjaIn`), vẫy tay; ở Góc đọc 40 giây (`STAY_NOOK_MS`) rồi về. Khung chào khi vắng hiện "Starly đang ở Góc đọc ↓" + nút "Gọi Starly về"; nút "Chào Starly" lúc vắng cũng gọi về.
+- Chỉ chạy khi: không bật "cho Starly nghỉ", không giảm chuyển động, màn ≥ 1024px (Góc đọc ẩn ở màn hẹp), tab đang mở, không rê chuột lên Starly. Tắt giữa chừng (màn hẹp lại…) thì huỷ lượt dở và Starly về khung chào ngay (biến đếm `run`). Starly không có mặt ở chỗ nào thì `StarlyModel active={false}` (dừng diễn).
+- Khói: `smoke(el)` vẽ canvas `.sp-smoke` (22 làn khói từ đốm nhiễu fBm, vẽ dọc vết đi nên thành dải mảnh cong theo dòng xoáy, toả ngang là là, tan sau ~2,5 giây).
+- Góc đọc: cây chuối SVG đung đưa, mặt trời, nền cỏ, chiếu; Starly 3D (đồ của người dùng) diễn vòng cảnh `SCENES`: đọc → ngó quanh → chuối rụng → giật mình → ăn → ngủ gật (z z) → "A! Nhớ ra rồi!". Vắng Starly thì còn quyển sách trên chiếu. CSS `.sp-nook-*`, `.sp-tp-actor`, `.sp-stage-away` trong `globals.css`.
+- Hai clip `NinjaOut`/`NinjaIn` thêm vào `public/mascot/starly-wardrobe.glb` bằng `tools/add_ninja.py vào.glb ra.glb` (ghi thẳng khung xoay/dịch của các node "Mascot master", "Landing squash", "Shoulder L/R", "Head motion"; kênh khác chép từ Idle; chạy lại được, tự xoá bản cũ). Không xuất lại glb qua Blender (mất `extras.wearMesh` của tủ đồ).
+- Thẻ "Cần ôn lại thêm": lưới cố định 64px (số % + "trung bình"/mức điểm, kẻ đứt) | nội dung; `WeakItem.facts` mỗi ý một dòng, nhãn trái số phải ("Bài dưới 80%" 2/3, "Yếu nhất: …" 20%); nút rộng hết cột.
+- Thẻ kế hoạch: 4 ô số liệu dùng container query (`@[30rem]:grid-cols-4`), khung hẹp thì 2 × 2.
+
+
+## Màn chào sau đăng nhập: Starly nhảy vào logo (2/12/2026)
+- `components/login-splash.tsx`: Starly 3D (`starly-wardrobe.glb`, khung `model-viewer` phủ cả màn hình, đặt chỗ/cỡ bằng camera `place()`) vẫy tay, bấm vào thì cười; lời chào + việc hôm nay; rồi clip `LeapAway` (quay lưng, ngoái lại, nhún, bật lên, bay) và bay parabol (`parabola()`: đỉnh cao hơn đích, đầu không ra khỏi mép trên, nghiêng người theo hướng vận tốc bằng cách xoay cả khung 3D quanh Starly) tới đầu chú khỉ trong logo (`[data-sp-logo]`, ảnh logo: 37% ngang, 27,5% dọc; biểu tượng tròn: giữa hình). Tiến độ bay đọc theo thời gian của clip (0,8 → 1,58 s) nên đường bay và dáng người luôn khớp. Chạm logo: `.sp-logo-catch` nảy một lần + lấp lánh.
+- 3D chưa tải trong 3,5 giây / lỗi WebGL / giảm chuyển động: ảnh `mascot/starly/wave.png`, mờ đi rồi logo nảy.
+- Logo không cử động khi rê chuột (`BrandLogo`).
+- Clip `LeapAway` thêm bằng `tools/add_ninja.py` (khoá được làm mượt kiểu "Auto Clamped" của Blender, 60 khung/giây, chỉ áp cho clip này). Chạy lại tool từ bản glb gốc để khỏi dồn dữ liệu thừa.
+
+
+## CP-17: ghi lỗi khi gọi AI (2/12/2026)
+- `claude_client._create`: SDK `max_retries=0`, tự thử lại tối đa 4 lần khi 429/529/5xx/mất kết nối/hết giờ (chờ theo retry-after hoặc 0,5→8 giây); MỖI lần lỗi ghi `ai_usage` (`status=error`, `error_type`, `attempt`, 0 đồng). 4xx khác không thử lại.
+- `_finish`: kiểm tra kết quả rồi mới ghi chi phí: `ok` | `truncated` (bị cắt, bên gọi gọi lại) | `invalid` (rỗng/JSON hỏng) | `refusal`.
+- `backend/supabase_ai_errors.sql`: thêm cột + view `admin_ai_retry_rate` (theo ngày), `admin_ai_retry_total` (cộng dồn), `admin_ai_errors` (theo loại lỗi). CP-17 = tiền gọi lại do lỗi ÷ tiền lần gọi cần thiết. Chưa chạy SQL thì backend tự bỏ cột thiếu khi ghi. Test `test_ai_retry_log.py`.
+
+
+## Tủ đồ: mục "Đồ bộ" (2/12/2026)
+- Ngăn thứ 8 `outfit` trong `pilot-wear.tsx`: `none` | `pajama` (đồ ngủ chuối cyan: áo, quần, nón ngủ, dép, gối ở tay trái) | `grad` (áo choàng navy, 2 dải băng, dải phải của Starly in chữ STARLY, mũ tốt nghiệp, giày đen, cuộn bằng 1 tay) | `aodai` (áo dài đỏ 2 vạt, quần trắng, nón lá có quai).
+- Trong `starly-wardrobe.glb` mỗi bộ có 4 nút: `Wear.outfit.<id>` (thân, con của Landing squash), `Wear.outfitHead.<id>` (Head motion), `Wear.outfitL.<id>` (Shoulder L, gồm đồ cầm), `Wear.outfitR.<id>`. `starly-model.tsx`: đang mặc đồ bộ thì bỏ mũ / khăn / đồ cầm / giày, ẩn ngôi sao trên đầu và balo; kính, găng tay vẫn theo lựa chọn riêng.
+- `OUTFIT_TAKES`: chọn món ở ngăn mũ / khăn / cầm tay / balo / giày thì tự cởi đồ bộ. Trang phục đã lưu trước đây (không có `outfit`) đọc thành `none`.
+- Tạo lại bằng `tools/outfits/build.py` (numpy + Pillow) từ bản glb chưa có đồ bộ; ảnh tủ đồ `public/mascot/wardrobe/outfit.<id>.png` (192×192, nền trong).
+- Đồ bộ mở bằng sao (100 sao mỗi bộ): bảng giá `SHOP` trong `backend/stars.py`, `POST /api/stars/unlock {item: "outfit.pajama"}` ghi dòng âm khoá `unlock:<món>` vào `star_ledger` (mỗi món một lần, thiếu sao báo 400). `GET /api/stars` trả thêm `owned`, `shop`. Tủ đồ: món chưa mở hiện khoá "100 sao", bấm vào mở popup xác nhận; lịch sử sao hiện số âm. Test: `test_stars.py` mục 11.
+
+## Chuỗi 24 giờ + Khu đổi sao (2/12/2026)
+- Chuỗi tính theo MỐC THỜI GIAN học thật (`stars.streak_state`): lúc ngày đủ 30 giây (`study_days.reached_at`), lần học cuối ngày (`updated_at`), buổi xong, bài nộp. Hai mốc cách nhau > 24 giờ là đứt. Độ dài = số ngày (giờ VN) có học trong chuỗi; ngày được thẻ che không tính nên không sinh sao mốc.
+- Khu đổi sao: `SHOP` trong `stars.py`, `POST /api/stars/unlock {item}`. Món mở khoá (`outfit.*`, `house.*`) khoá `unlock:<món>`; thẻ khoá `buy:<món>:...`: `streak.freeze` (50, giữ ≤ 2, tự dùng khi quá hạn, thẻ phải có trước hạn), `streak.leave` (80, +24 giờ cho hạn hiện tại, 1 lần mỗi khoảng chờ), `streak.restore` (100, trong 48 giờ sau khi đứt, 1 lần / 30 ngày), `boost.double` (80, nhiệm vụ ngày ×2), `voucher.10k` (500, 1 lần/tháng). Phụ kiện nhà: thảm 40, dây đèn 45, đèn sao 50, cây chuối 50, ghế lười 60, bể cá 70.
+- `GET /api/stars` thêm `streak_clock` (last_at, deadline, freezes, leave_used, broken), `double_today`, `vouchers`, `calendar.frozen`.
+- Phiếu giảm: `billing.create_order(use_voucher=true)` chỉ cho gói môn, trừ 10.000đ, ghi `billing_orders.voucher`; phiếu quay lại nếu đơn hết hạn chưa trả (`stars.vouchers`). Ô chọn ở `purchase-gate.tsx` và `plan-wallet.tsx` (`voucher-toggle.tsx`).
+- Mail "sắp mất chuỗi": `email_notifications._run_for_user`, còn ≤ 3 giờ tới hạn, mỗi hạn chót 1 lần (`last_sent.streak`), tính lại mỗi 10 phút/người, tắt bằng `streak_enabled` (Cài đặt › Thông báo).
+- Giao diện: `star-shop.tsx` (đồng hồ chuỗi, 2 trang đổi sao, popup), `stars-wallet.tsx` lật trang lịch qua gáy (CSS 3D); màn hẹp thì thay chỗ. Nhà của Starly: nút "Bày đồ", ảnh `public/mascot/house/*.svg`, bày/cất lưu `user_metadata.sp_house`.
+- SQL: `backend/supabase_star_shop.sql` (cột `study_days.reached_at`, `billing_orders.voucher`). Test: `test_stars.py` mục 12–13, `test_billing.py` mục 16, `test_streak_mail.py`.
+- Thẻ trong túi (2/12/2026): Khôi phục chuỗi (100 sao) và Ngày nghỉ phép (80 sao) đổi lúc nào cũng được, cất vào túi (`buy:streak.*`). Dùng ở trang Nhật ký: 2 nút "Thẻ khôi phục ×N", "Ngày nghỉ phép ×N" → `POST /api/stars/use` (`use:streak.restore:<mốc>` khi chuỗi vừa đứt ≤ 48 giờ; `use:streak.leave:<YYYY-MM-DD>` chọn trên lịch, từ hôm nay tới 60 ngày). Ngày nghỉ phép bắt đầu trước hạn chót thì hạn +24 giờ; lịch đóng mộc đỏ "Nghỉ phép". `streak_clock` có `restores`, `leaves`, `leave_days`.

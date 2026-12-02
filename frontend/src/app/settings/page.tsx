@@ -1,6 +1,5 @@
 "use client";
 
-import { setBgMotion, useBgMotion } from "@/lib/bg-motion";
 import { applyLanguage, currentLang, tx } from "@/lib/i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePilotRest } from "@/components/home-pilot";
@@ -10,6 +9,7 @@ import { useAuth } from "@/components/auth-provider";
 import AvatarCropper from "@/components/avatar-cropper";
 import UserAvatar from "@/components/user-avatar";
 import PaymentPanel, { type PaymentOrder } from "@/components/payment-panel";
+import ContributedMaterials from "@/components/contributed-materials";
 import {
   IconBell,
   IconCheck,
@@ -66,7 +66,6 @@ export default function SettingsPage() {
   const hasPassword = Boolean(user?.identities?.some((identity) => identity.provider === "email") || meta.sp_has_password);
 
   const [name, setName] = useState(savedName);
-  const bgMotion = useBgMotion();
   const [pilotRest, setPilotRest] = usePilotRest();
   const [theme, setThemeState] = useState<Theme>(() => (typeof document === "undefined" ? "light" : currentTheme()));
   const [savingName, setSavingName] = useState(false);
@@ -228,12 +227,6 @@ export default function SettingsPage() {
               onChange={(dark) => setTheme(dark ? "dark" : "light")}
             />
             <ToggleRow
-              title={tx("Hiệu ứng nền")}
-              description={tx("Đồ dùng học tập trôi nhẹ trên nền và đường bay tới ngày thi ở chân màn hình.")}
-              checked={bgMotion}
-              onChange={setBgMotion}
-            />
-            <ToggleRow
               title={tx("Starly chuyển động ở Tổng quan")}
               description={tx("Tắt thì Starly ngủ yên, không có chuối rơi.")}
               checked={!pilotRest}
@@ -279,6 +272,9 @@ export default function SettingsPage() {
       </div>
 
       <BillingCard onToast={showToast} />
+
+      {/* Môn đã đồng ý đóng góp cho cộng đồng STARLY (ẩn khi chưa có) */}
+      <ContributedMaterials />
 
       {toast && (
         <div
@@ -571,7 +567,7 @@ function Toggle({
       }`}
     >
       <span
-        className={`absolute top-1/2 h-6 w-6 -translate-y-1/2 rounded-full bg-white shadow-[0_1px_3px_rgba(36,18,58,0.25)] transition-all ${
+        className={`absolute top-1/2 h-6 w-6 -translate-y-1/2 rounded-full bg-white shadow-[0_1px_3px_rgba(47,42,74,0.25)] transition-all ${
           checked ? "left-[calc(100%-1.75rem)]" : "left-1"
         }`}
       />

@@ -53,6 +53,14 @@ function withToken(input: RequestInfo | URL, init: RequestInit | undefined, toke
   return { ...init, headers };
 }
 
+async function notifyAccessRequired(response: Response) {
+  if (response.status !== 403) return;
+  const body = await response.clone().json().catch(() => null);
+  if (body?.code === "ACCESS_REQUIRED") {
+    window.dispatchEvent(new Event("sp:access-required"));
+  }
+}
+
 let installed = false;
 
 export function installApiAuth() {
@@ -70,11 +78,16 @@ export function installApiAuth() {
 
     const token = await accessToken();
     const response = await originalFetch(input, token ? withToken(input, init, token) : init);
-    if (response.status !== 401) return response;
+    if (response.status !== 401) {
+      await notifyAccessRequired(response);
+      return response;
+    }
 
     // Token vừa hết hạn: làm mới rồi thử lại đúng 1 lần
     const fresh = await accessToken(true);
     if (!fresh || fresh === token) return response;
-    return originalFetch(retryInput, withToken(retryInput, init, fresh));
+    const retried = await originalFetch(retryInput, withToken(retryInput, init, fresh));
+    await notifyAccessRequired(retried);
+    return retried;
   };
 }

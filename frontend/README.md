@@ -36,10 +36,11 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 
 
-frontend: npm run dev
-backend: cd D:\StudyPilot\backend
+frontend: cd D:\STARLY\frontend
+npm run dev
+backend: cd D:\STARLY\backend
 .\.venv\Scripts\Activate.ps1
-uvicorn main:app --reload --port 8000
+python -m uvicorn main:app --reload --port 8000
 
 Lệnh gửi mail
 python send_trial_codes.py form.csv

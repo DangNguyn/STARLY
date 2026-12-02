@@ -67,7 +67,7 @@ export function SnapshotCard({ item, onPreview, onSave }: { item: Snapshot; onPr
       {item.cards && item.cards.length > 0 && (
         <div className="flex gap-2 overflow-x-auto px-3.5 pb-3">
           {item.cards.slice(0, 4).map((c, i) => (
-            <div key={i} className="flex h-[86px] min-w-[150px] max-w-[170px] items-center justify-center rounded-xl border border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] p-2.5 text-center text-[12.5px] font-semibold text-[#24123a]">
+            <div key={i} className="flex h-[86px] min-w-[150px] max-w-[170px] items-center justify-center rounded-xl border border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] p-2.5 text-center text-[12.5px] font-semibold text-[#2f2a4a]">
               <span className="line-clamp-3">{c.front}</span>
             </div>
           ))}
@@ -120,7 +120,7 @@ export function PostBody({ post, onPreview, onSaveItem }: { post: Post; onPrevie
       )}
       {post.type === "review" && post.review && (
         <div className="mt-3 flex items-center gap-3 rounded-2xl border-2 border-[var(--sp-line)] p-3.5">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-[var(--sp-purple-deep)] bg-[#fdecec] text-[12px] font-extrabold text-[#33094a]">LSĐ</span>
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-[var(--sp-purple-deep)] bg-[#fdecec] text-[12px] font-extrabold text-[#3d3f8f]">LSĐ</span>
           <div className="min-w-0 flex-1">
             <h4 className="text-[14.5px] font-bold text-[var(--sp-ink)]">{post.review.pack}</h4>
             <p className="text-[12.5px] text-[var(--sp-muted)]">

@@ -76,7 +76,7 @@ function ContentSectionView({
 }) {
   return (
     <div className={level > 0 ? "mt-4 border-l-2 border-[#ECE6EF] pl-4" : "mt-4"}>
-      <h4 className="font-bold text-[#24123A]">
+      <h4 className="font-bold text-[#2f2a4a]">
         {stripOutlineNumbers(section.heading)}
       </h4>
 
@@ -314,7 +314,7 @@ export default function ReviewPlanPage() {
 
           <button
             onClick={() => router.back()}
-            className="mt-6 rounded-xl bg-[#4A1068] px-5 py-3 font-semibold text-white"
+            className="mt-6 rounded-xl bg-[#4a4fb8] px-5 py-3 font-semibold text-white"
           >
 
             {tx("Quay lại")}
@@ -345,7 +345,7 @@ export default function ReviewPlanPage() {
             {requiresRetake ? tx("Khu vực ôn tập") : tx("Lộ trình học bổ trợ")}
           </p>
 
-          <h1 className="mt-2 text-2xl font-bold text-[#24123A] md:text-3xl">
+          <h1 className="mt-2 text-2xl font-bold text-[#2f2a4a] md:text-3xl">
             {requiresRetake
               ? tx("Ôn tập kiến thức chưa vững")
               : tx("Củng cố kiến thức")}
@@ -356,12 +356,12 @@ export default function ReviewPlanPage() {
           </p>
 
           <div className="mt-5 rounded-2xl bg-[#EEF1FD] p-4">
-            <p className="text-sm font-semibold text-[#24123A]">
+            <p className="text-sm font-semibold text-[#2f2a4a]">
 
               {tx("Nội dung cần củng cố")}
             </p>
 
-            <p className="mt-1 text-lg font-bold text-[#24123A]">
+            <p className="mt-1 text-lg font-bold text-[#2f2a4a]">
               {getMainTopicTitle(
                 material.topic_name || tx("Kiến thức của bài học")
               )}
@@ -379,7 +379,7 @@ export default function ReviewPlanPage() {
         {reviewItems.length > 0 && (
           <section className="space-y-5">
             <div>
-              <h2 className="text-xl font-bold text-[#24123A]">
+              <h2 className="text-xl font-bold text-[#2f2a4a]">
 
                 {tx("Nội dung học bổ trợ do AI đề xuất")}
               </h2>
@@ -400,7 +400,7 @@ export default function ReviewPlanPage() {
                   className="rounded-3xl bg-[#FFFFFF] p-6 shadow-sm md:p-8"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h3 className="text-lg font-bold text-[#24123A]">
+                    <h3 className="text-lg font-bold text-[#2f2a4a]">
                       {index + 1}.{" "}
                       {getMainTopicTitle(
                         item.topic_name || tx("Kiến thức cần củng cố")
@@ -408,7 +408,7 @@ export default function ReviewPlanPage() {
                     </h3>
 
                     {item.source_page != null && (
-                      <span className="rounded-full bg-[#EEF1FD] px-3 py-1 text-xs font-medium text-[#24123A]">
+                      <span className="rounded-full bg-[#EEF1FD] px-3 py-1 text-xs font-medium text-[#2f2a4a]">
                         Trang {item.source_page}
                       </span>
                     )}
@@ -436,7 +436,7 @@ export default function ReviewPlanPage() {
 
                   {supplemental?.learning_objective && (
                     <div className="mt-4 rounded-2xl bg-[#EEF1FD] p-4">
-                      <p className="text-sm font-bold text-[#24123A]">
+                      <p className="text-sm font-bold text-[#2f2a4a]">
 
                         {tx("Mục tiêu học tập")}
                       </p>
@@ -466,7 +466,7 @@ export default function ReviewPlanPage() {
 
                       {item.source_content && (
                         <div className="mt-4 rounded-2xl bg-[#EEF1FD] p-4">
-                          <p className="text-sm font-bold text-[#24123A]">
+                          <p className="text-sm font-bold text-[#2f2a4a]">
 
                             {tx("Nội dung tham khảo")}
                           </p>
@@ -480,7 +480,7 @@ export default function ReviewPlanPage() {
 
                   {item.recommendation && (
                     <div className="mt-5 border-t border-[#ECE6EF] pt-4">
-                      <p className="text-sm font-bold text-[#24123A]">
+                      <p className="text-sm font-bold text-[#2f2a4a]">
 
                         {tx("Gợi ý cải thiện")}
                       </p>
@@ -492,7 +492,7 @@ export default function ReviewPlanPage() {
 
                   {item.scheduled_date && (
                     <div className="mt-4 rounded-2xl bg-[#EEF1FD] p-4">
-                      <p className="text-sm font-bold text-[#24123A]">
+                      <p className="text-sm font-bold text-[#2f2a4a]">
 
                         {tx("Lịch ôn tập đề xuất")}
                       </p>
@@ -513,7 +513,7 @@ export default function ReviewPlanPage() {
         {material.chunks && material.chunks.length > 0 && (
           <section className="space-y-5">
             <div>
-              <h2 className="text-xl font-bold text-[#24123A]">
+              <h2 className="text-xl font-bold text-[#2f2a4a]">
 
                 {tx("Tài liệu gốc tham khảo")}
               </h2>
@@ -530,13 +530,13 @@ export default function ReviewPlanPage() {
                 className="rounded-3xl bg-[#FFFFFF] p-6 shadow-sm md:p-8"
               >
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-bold text-[#24123A]">
+                  <h3 className="font-bold text-[#2f2a4a]">
                     {tx("Phần {0}", [index + 1])}
                   </h3>
 
                   <div className="flex gap-2 text-xs">
                     {chunk.page_number != null && (
-                      <span className="rounded-full bg-[#EEF1FD] px-3 py-1 font-medium text-[#24123A]">
+                      <span className="rounded-full bg-[#EEF1FD] px-3 py-1 font-medium text-[#2f2a4a]">
                         Trang {chunk.page_number}
                       </span>
                     )}
@@ -560,7 +560,7 @@ export default function ReviewPlanPage() {
           <section className="rounded-3xl bg-[#FFFFFF] p-6 shadow-sm md:p-8">
             <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
               <div>
-                <h2 className="text-lg font-bold text-[#24123A]">
+                <h2 className="text-lg font-bold text-[#2f2a4a]">
 
                   {tx("Thời gian ôn tập")}
                 </h2>
@@ -572,7 +572,7 @@ export default function ReviewPlanPage() {
               </div>
 
               <div className="text-left md:text-right">
-                <p className="text-4xl font-bold tabular-nums text-[#24123A]">
+                <p className="text-4xl font-bold tabular-nums text-[#2f2a4a]">
                   {formatTime(studySeconds)}
                 </p>
 
@@ -618,7 +618,7 @@ export default function ReviewPlanPage() {
           {requiresRetake ? (
             isEligible ? (
               <>
-                <h2 className="text-xl font-bold text-[#24123A]">
+                <h2 className="text-xl font-bold text-[#2f2a4a]">
 
                   {tx("Bạn đã xem nội dung ôn tập!")}
                 </h2>
@@ -631,7 +631,7 @@ export default function ReviewPlanPage() {
                 <button
                   onClick={handleStartRetake}
                   disabled={!material.retake_quiz_id}
-                  className="mt-6 rounded-2xl bg-[#4A1068] px-8 py-4 font-bold text-white transition hover:bg-[#4566D1] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="mt-6 rounded-2xl bg-[#4a4fb8] px-8 py-4 font-bold text-white transition hover:bg-[#4566D1] disabled:cursor-not-allowed disabled:opacity-50"
                 >
 
                   {tx("Bắt đầu Quiz ôn tập lại →")}
@@ -639,7 +639,7 @@ export default function ReviewPlanPage() {
               </>
             ) : (
               <>
-                <h2 className="text-xl font-bold text-[#24123A]">
+                <h2 className="text-xl font-bold text-[#2f2a4a]">
 
                   {tx("Hãy tiếp tục ôn tập nhé!")}
                 </h2>
@@ -660,7 +660,7 @@ export default function ReviewPlanPage() {
             )
           ) : completed ? (
             <>
-              <h2 className="text-xl font-bold text-[#24123A]">
+              <h2 className="text-xl font-bold text-[#2f2a4a]">
 
                 {tx("Bạn đã hoàn thành lộ trình học bổ trợ!")}
               </h2>
@@ -672,7 +672,7 @@ export default function ReviewPlanPage() {
 
               <button
                 onClick={() => router.push("/quizzes")}
-                className="mt-6 rounded-2xl bg-[#4A1068] px-8 py-4 font-bold text-white transition hover:bg-[#4566D1]"
+                className="mt-6 rounded-2xl bg-[#4a4fb8] px-8 py-4 font-bold text-white transition hover:bg-[#4566D1]"
               >
 
                 {tx("Quay lại danh sách bài kiểm tra →")}
@@ -680,7 +680,7 @@ export default function ReviewPlanPage() {
             </>
           ) : (
             <>
-              <h2 className="text-xl font-bold text-[#24123A]">
+              <h2 className="text-xl font-bold text-[#2f2a4a]">
 
                 {tx("Hoàn thành nội dung học bổ trợ")}
               </h2>
@@ -693,7 +693,7 @@ export default function ReviewPlanPage() {
               <button
                 onClick={handleCompleteSupplemental}
                 disabled={completing}
-                className="mt-6 rounded-2xl bg-[#4A1068] px-8 py-4 font-bold text-white transition hover:bg-[#4566D1] disabled:cursor-not-allowed disabled:opacity-50"
+                className="mt-6 rounded-2xl bg-[#4a4fb8] px-8 py-4 font-bold text-white transition hover:bg-[#4566D1] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {completing
                   ? tx("Đang cập nhật...")

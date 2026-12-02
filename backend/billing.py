@@ -81,21 +81,17 @@ def trial_offer_active() -> bool:
 
 
 def simulate_allowed() -> bool:
-    """Giả lập nhận tiền (bấm Mua là xong, không hiện QR): chỉ dùng khi chạy trên máy.
+    """Chạy thử nhận tiền không cần chuyển khoản (hiện thêm nút "Chạy thử: ngân hàng báo đã nhận tiền" dưới QR).
 
-    - BILLING_ALLOW_SIMULATE=true / false: bật / tắt hẳn.
-    - Để trống: tự bật khi web chạy ở máy (APP_URL là localhost/127.0.0.1, hoặc không đặt APP_URL),
-      và luôn tắt khi chạy trên Render (có biến RENDER) hoặc APP_URL là tên miền thật.
+    Mặc định TẮT: bấm gói luôn hiện QR thật, chỉ khi SePay báo nhận đủ tiền mới gửi mã / cộng lượt / mở gói ôn.
+    Chỉ bật khi đặt BILLING_ALLOW_SIMULATE=true (thử trên máy) và không bao giờ bật trên Render.
     """
     flag = os.getenv("BILLING_ALLOW_SIMULATE", "").strip().lower()
-    if flag in {"1", "true", "yes"}:
-        return True
-    if flag in {"0", "false", "no"}:
-        return False
     if os.getenv("RENDER") or os.getenv("RENDER_EXTERNAL_URL"):
         return False
-    app_url = (os.getenv("APP_URL") or "http://localhost:3000").lower()
-    return "://localhost" in app_url or "://127.0.0.1" in app_url
+    return flag in {"1", "true", "yes"}
+
+
 CODE_PREFIX = "SP"
 
 
@@ -274,7 +270,14 @@ def _public_order(order: dict) -> dict:
         "account_number": os.getenv("SEPAY_BANK_ACCOUNT", ""),
         "account_holder": os.getenv("SEPAY_ACCOUNT_HOLDER", ""),
         "simulate": simulate_allowed() and order["status"] == "pending",
+        "discount": _voucher_value() if order.get("voucher") else 0,
     }
+
+
+def _voucher_value() -> int:
+    from stars import VOUCHER_VALUE
+
+    return VOUCHER_VALUE
 
 
 @router.get("/api/billing/products")
@@ -304,15 +307,18 @@ def my_wallet():
     except Exception as error:
         log.warning("Không đọc được activation_codes: %s", error)
         raise HTTPException(status_code=500, detail=SETUP_HINT)
+    locked = locked_from(info) and not _owns_pack(user_id)
     return {
         "data": {
             "credits": info["credits"],
             "expires_at": info["expires_at"],
             "purchases": info["purchases"],
+            # Giao diện dựa vào has_access để mở trang chủ (đã kích hoạt gói / đang dùng thử / có gói ôn)
+            "has_access": not locked,
             "trial": info["trial"],
             "trial_limits": TRIAL_LIMITS if info["trial"] else None,
             "subjects": subjects,
-            "locked": locked_from(info) and not _owns_pack(user_id),
+            "locked": locked,
             "trial_offer": {
                 "active": trial_offer_active() and not info["trial_used"] and info["purchases"] == 0,
                 "ends_at": end.date().isoformat() if end else None,
@@ -323,9 +329,11 @@ def my_wallet():
 
 
 class OrderRequest(BaseModel):
-    product: str = Field(max_length=20)
+    product: str = Field(max_length=64)  # course_1/3/5, addon_100, hoặc pack:<mã gói ôn>
     exam_plan_id: str | None = Field(default=None, max_length=64)
     quantity: int = Field(default=1, ge=1, le=ADDON_MAX_PER_SUBJECT)
+    # Phiếu giảm 10.000đ đổi bằng sao (stars.py): chỉ dùng cho gói môn
+    use_voucher: bool = False
 
 
 def _new_code() -> str:
@@ -355,8 +363,19 @@ def create_order(request: OrderRequest):
         plan_id = request.exam_plan_id
         quantity = request.quantity
         amount = ADDON_PRICE * quantity
+    elif request.product.startswith("pack:"):
+        import study_packs
+
+        pack_id = request.product[len("pack:"):]
+        pack = study_packs.load_pack(pack_id)
+        if not pack:
+            raise HTTPException(status_code=404, detail="Không tìm thấy gói ôn.")
+        if study_packs.owns_pack(user_id, pack_id):
+            raise HTTPException(status_code=400, detail="Bạn đã có gói ôn này rồi.")
+        amount = study_packs.pack_price(pack)
     else:
         raise HTTPException(status_code=400, detail="Gói không hợp lệ.")
+    use_voucher = bool(request.use_voucher) and request.product in PRODUCTS
 
     try:
         # Dùng lại đơn đang chờ giống hệt để bấm nhiều lần không sinh nhiều mã
@@ -366,8 +385,22 @@ def create_order(request: OrderRequest):
         )
         for order in pending:
             fresh = (_parse_time(order.get("expires_at")) or _now()) > _now() + timedelta(minutes=5)
-            if fresh and order.get("exam_plan_id") == plan_id and int(order.get("quantity") or 1) == quantity:
+            if (fresh and order.get("exam_plan_id") == plan_id and int(order.get("quantity") or 1) == quantity
+                    and bool(order.get("voucher")) == use_voucher):
                 return {"data": _public_order(order)}
+    except Exception as error:
+        log.warning("Lỗi tạo đơn gói: %s", error)
+        raise HTTPException(status_code=500, detail=SETUP_HINT)
+    voucher = None
+    if use_voucher:
+        from stars import VOUCHER_VALUE, vouchers
+
+        available = vouchers(user_id)
+        if not available:
+            raise HTTPException(status_code=400, detail="Bạn chưa có phiếu giảm giá nào còn dùng được.")
+        voucher = available[0]
+        amount = max(1000, amount - VOUCHER_VALUE)
+    try:
         row = {
             "user_id": user_id,
             "email": current_user_email() or None,
@@ -379,9 +412,13 @@ def create_order(request: OrderRequest):
             "status": "pending",
             "expires_at": (_now() + timedelta(minutes=ORDER_MINUTES)).isoformat(),
         }
+        if voucher:
+            row["voucher"] = voucher
         created = supabase.table(ORDERS).insert(row).execute().data
     except Exception as error:
         log.warning("Lỗi tạo đơn gói: %s", error)
+        if voucher and "voucher" in str(error):
+            raise HTTPException(status_code=500, detail="Chưa dùng được phiếu giảm giá: chạy backend/supabase_star_shop.sql rồi thử lại.")
         raise HTTPException(status_code=500, detail=SETUP_HINT)
     return {"data": _public_order(created[0] if created else row)}
 
@@ -451,11 +488,46 @@ def _grant(order: dict) -> dict:
     }
 
 
+def _is_pack(order: dict) -> bool:
+    return str(order.get("product") or "").startswith("pack:")
+
+
+def _grant_pack(order: dict) -> dict:
+    """Mở gói ôn soạn sẵn sau khi nhận đủ tiền (gọi lại nhiều lần không tạo trùng)."""
+    import study_packs
+
+    pack_id = str(order["product"])[len("pack:"):]
+    result = study_packs.grant_pack(str(order["user_id"]), pack_id)
+    pack = study_packs.load_pack(pack_id) or {}
+    return {
+        "kind": "pack",
+        "pack_id": pack_id,
+        "subject": pack.get("subject") or "Gói ôn",
+        "description": pack.get("description") or "",
+        "sessions": len(pack.get("sessions") or []),
+        "exam_plan_id": (result.get("data") or {}).get("exam_plan_id"),
+        "expires_at": (result.get("data") or {}).get("expires_at"),
+        "created": bool(result.get("created")),
+    }
+
+
+def _again(order: dict) -> str:
+    """SePay gửi lại webhook cho đơn đã paid: bù phần lần trước làm hỏng (mã kích hoạt / mở gói ôn)."""
+    if order["product"] in PRODUCTS:
+        return _deliver_code(order)
+    if _is_pack(order):
+        try:
+            _grant_pack(order)
+        except Exception as error:
+            log.warning("Chưa mở được gói ôn cho đơn %s: %s", order["code"], error)
+            return f"đơn {order['code']} đã nhận tiền nhưng chưa mở được gói ôn: {error}"
+    return f"đơn {order['code']} đã ghi nhận trước đó"
+
+
 def apply_billing_payment(order: dict, payload: dict) -> str:
     code = order["code"]
     if order["status"] == "paid":
-        # SePay gửi lại webhook: nếu lần trước đã ghi paid nhưng tạo mã lỗi thì bù mã lúc này
-        return _deliver_code(order) if order["product"] in PRODUCTS else f"đơn {code} đã ghi nhận trước đó"
+        return _again(order)
     amount = int(payload.get("transferAmount") or 0)
     transaction_id = payload.get("id")
     expires = _parse_time(order.get("expires_at"))
@@ -484,13 +556,22 @@ def apply_billing_payment(order: dict, payload: dict) -> str:
         .data
     )
     if not updated:
-        return _deliver_code(order) if order["product"] in PRODUCTS else f"đơn {code} đã ghi nhận trước đó"
+        return _again(order)
 
     if order["product"] in PRODUCTS:
         # Gói môn: không cộng lượt ngay, gửi mã kích hoạt 6 ký tự; người mua nhập mã lúc muốn bắt đầu học
         return _deliver_code(order)
 
-    change = _grant(order)
+    if _is_pack(order):
+        try:
+            change = _grant_pack(order)
+        except Exception as error:
+            # Tiền đã nhận: ghi chú để nhóm xử lý; giao diện gọi /activate (đã có đơn paid) sẽ thử mở lại
+            log.warning("Chưa mở được gói ôn cho đơn %s: %s", code, error)
+            supabase.table(ORDERS).update({"note": f"chưa mở được gói ôn: {str(error)[:200]}"}).eq("code", code).execute()
+            return f"đơn {code} đã thanh toán, chưa mở được gói ôn: {error}"
+    else:
+        change = _grant(order)
     try:
         from billing_mail import send_receipt
 

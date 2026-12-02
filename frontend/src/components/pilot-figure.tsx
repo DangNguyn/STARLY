@@ -106,7 +106,7 @@ export function PilotFigure({
 
   return (
     <g className="spf spf-starly" data-pose={pose} data-face={mood}>
-      <ellipse className="spf-shadow" cx="112" cy="201" rx="48" ry="6.5" fill="#33094a" opacity=".13" />
+      <ellipse className="spf-shadow" cx="112" cy="201" rx="48" ry="6.5" fill="#3d3f8f" opacity=".13" />
       <g className="spf-whole">
         {pose === "run" && (
           <g className="spf-fx-speed" stroke="#a98be0" strokeWidth="4" strokeLinecap="round">
@@ -228,7 +228,7 @@ function Hat({ id }: { id: PilotOutfit["hat"] }) {
     case "grad":
       return (
         <g>
-          <rect x="84" y="36" width="56" height="18" rx="4" fill="#24123a" strokeWidth="3" {...stroke} />
+          <rect x="84" y="36" width="56" height="18" rx="4" fill="#2f2a4a" strokeWidth="3" {...stroke} />
           <polygon points="112,14 170,30 112,46 54,30" fill="#3a2350" strokeWidth="3.5" {...stroke} />
           <path d="M112 30 L158 36 L158 60" fill="none" stroke="#f6c343" strokeWidth="3" />
           <circle cx="158" cy="62" r="5" fill="#f6c343" stroke={D} strokeWidth="2" />

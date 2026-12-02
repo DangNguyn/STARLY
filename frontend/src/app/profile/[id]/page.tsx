@@ -169,7 +169,7 @@ export default function ProfilePage() {
                   type="button"
                   disabled={busy !== ""}
                   onClick={() => void removeBanner(meta.userId).then(() => toast(tx("Đã gỡ ảnh bìa"))).catch((e) => toast(storageError(e)))}
-                  className="h-9 rounded-xl border-2 border-[var(--sp-purple-deep)] bg-white/90 px-3 text-[13px] font-bold text-[#33094a]"
+                  className="h-9 rounded-xl border-2 border-[var(--sp-purple-deep)] bg-white/90 px-3 text-[13px] font-bold text-[#3d3f8f]"
                 >
                   {tx("Gỡ ảnh")}
                 </button>
@@ -178,7 +178,7 @@ export default function ProfilePage() {
                 type="button"
                 disabled={busy !== ""}
                 onClick={() => bannerRef.current?.click()}
-                className="h-9 rounded-xl border-2 border-[var(--sp-purple-deep)] bg-white px-3 text-[13px] font-bold text-[#33094a] shadow-[2px_2px_0_var(--sp-purple-deep)] disabled:opacity-60"
+                className="h-9 rounded-xl border-2 border-[var(--sp-purple-deep)] bg-white px-3 text-[13px] font-bold text-[#3d3f8f] shadow-[2px_2px_0_var(--sp-purple-deep)] disabled:opacity-60"
               >
                 {busy === "banner" ? tx("Đang tải ảnh…") : meta.banner ? tx("📷 Đổi ảnh bìa") : tx("📷 Thêm ảnh bìa")}
               </button>

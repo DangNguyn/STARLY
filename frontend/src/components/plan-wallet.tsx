@@ -1,10 +1,14 @@
 "use client";
 
+import StarlyModel from "@/components/starly-model";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { COMMUNITY_FIRST, OPEN_PLANS_EVENT, beginSignOut, isPersonalPath, setPersonalLocked } from "@/lib/access";
 import { IconCheck, IconChevronLeft, IconX } from "@/components/icons";
+import PaymentThanks from "@/components/payment-thanks";
+import { VoucherToggle, useVouchers } from "@/components/voucher-toggle";
 import { getAuthClient } from "@/lib/auth";
 import { tx } from "@/lib/i18n";
 import {
@@ -384,10 +388,18 @@ function PlanModal({
   const room = subject ? ADDON_MAX_PER_SUBJECT - subject.addons : 0;
   const qty = Math.max(1, Math.min(quantity, Math.max(room, 1)));
   const pack = choice.kind === "pack" ? PRODUCTS.find((item) => item.code === choice.code)! : null;
+  const vouchers = useVouchers();
+  const [voucherWanted, setVoucherWanted] = useState(false);
+  const voucherOn = Boolean(pack) && voucherWanted && vouchers.count > 0;
   const request: OrderRequest | null =
-    choice.kind === "pack" ? { product: choice.code } : subject && room > 0 ? { product: "addon_100", exam_plan_id: subject.exam_plan_id, quantity: qty } : null;
-  const amount = pack ? pack.price : ADDON_PRICE * qty;
-  const locking = Boolean(order) || Boolean(paidCourse) || Boolean(addonRows);
+    choice.kind === "pack" ? { product: choice.code, use_voucher: voucherOn || undefined } : subject && room > 0 ? { product: "addon_100", exam_plan_id: subject.exam_plan_id, quantity: qty } : null;
+  const amount = pack ? pack.price - (voucherOn ? vouchers.value : 0) : ADDON_PRICE * qty;
+  // Đã trả xong thì khoá lựa chọn
+  const locking = Boolean(paidCourse) || Boolean(addonRows);
+  // Chọn gói → bấm "Thanh toán" mới tạo đơn và hiện QR (demo duyệt 03/12/2026). Đổi gói/môn/số gói/phiếu giảm thì bỏ QR cũ.
+  const requestKey = request ? JSON.stringify(request) : "";
+  // Popup "Starly cảm ơn bạn đã thanh toán!"
+  const [thanks, setThanks] = useState<{ detail: string; cta: string } | null>(null);
 
   useEffect(() => {
     if (!closable) return;
@@ -401,6 +413,12 @@ function PlanModal({
       if (choice.kind === "pack") {
         setOrder(null);
         setPaidCourse({ code: activationCode });
+        setThanks({
+          detail: activationCode
+            ? tx("Mã kích hoạt {0} đã sẵn sàng, Starly cũng gửi kèm hoá đơn vào Gmail của bạn.", [pack ? tx(pack.name) : ""])
+            : tx("Mã kích hoạt {0} đã được gửi vào Gmail của bạn, kèm hoá đơn.", [pack ? tx(pack.name) : ""]),
+          cta: tx("Nhập mã để bắt đầu học"),
+        });
         const next = await fetchWallet();
         if (next) onWallet(next, null);
         return;
@@ -419,8 +437,12 @@ function PlanModal({
         { label: tx("Buổi học"), before: String(b.sessions), after: String(a.sessions) },
       ]);
       onWallet(next, { subjectId: target });
+      setThanks({
+        detail: tx("Môn {0} đã được cộng thêm {1} trang, {2} file và {3} buổi học.", [now?.name ?? subject?.name ?? "", a.pages - b.pages, a.files - b.files, a.sessions - b.sessions]),
+        cta: tx("Về môn học"),
+      });
     },
-    [choice.kind, onWallet, target],
+    [choice.kind, onWallet, target, pack, subject?.name],
   );
 
   // Đang chờ chuyển khoản thật (QR): hỏi trạng thái đơn vài giây một lần
@@ -440,24 +462,32 @@ function PlanModal({
     return () => window.clearInterval(timer);
   }, [order, afterPaid]);
 
+  useEffect(() => {
+    setOrder((current) => (current && current.status === "pending" ? null : current));
+  }, [requestKey]);
+
   const pay = async () => {
-    if (!request) return;
+    if (!request || locking) return;
     setBusy(true);
     setError("");
     snapshot.current = wallet;
     try {
-      const created = await createOrder(request);
-      if (created.simulate) {
-        // Chạy ở máy (localhost): coi như đã nhận tiền, không hiện QR. Trên hosting thì hiện QR.
-        const activationCode = await simulatePaid(created.code);
-        await afterPaid(activationCode);
-      } else {
-        setOrder(created);
-      }
+      setOrder(await createOrder(request));
     } catch (err) {
       setError(err instanceof Error ? err.message : tx("Có lỗi xảy ra, vui lòng thử lại."));
     } finally {
       setBusy(false);
+    }
+  };
+
+  // Chỉ khi BILLING_ALLOW_SIMULATE=true (chạy thử trên máy): nút thay cho tin báo của ngân hàng
+  const simulate = async () => {
+    if (!order) return;
+    try {
+      const activationCode = await simulatePaid(order.code);
+      await afterPaid(activationCode);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tx("Có lỗi xảy ra, vui lòng thử lại."));
     }
   };
 
@@ -512,7 +542,7 @@ function PlanModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(36,18,58,0.45)] p-3 backdrop-blur-[6px]"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(47,42,74,0.45)] p-3 backdrop-blur-[6px]"
       onMouseDown={(event) => closable && event.target === event.currentTarget && onClose()}
     >
       <div
@@ -718,13 +748,15 @@ function PlanModal({
                 )
               )}
 
+              {thanks && <PaymentThanks detail={thanks.detail} cta={thanks.cta} onClose={() => setThanks(null)} />}
+
               {error && (
                 <p role="alert" className="text-[13px] font-semibold text-[var(--sp-red-dark)]">
                   {error}
                 </p>
               )}
 
-              {!order && !paidCourse && !addonRows && (
+              {!paidCourse && !addonRows && (
                 <>
                   {choice.kind === "pack" && (
                     <div className="flex items-center gap-3 rounded-2xl bg-[var(--sp-lav)] px-3.5 py-3">
@@ -737,18 +769,25 @@ function PlanModal({
                       </p>
                     </div>
                   )}
-                  <button
-                    type="button"
-                    disabled={!request || busy}
-                    onClick={pay}
-                    className="flex h-12 w-full items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] text-[15px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
-                  >
-                    {busy
-                      ? tx("Đang xử lý...")
-                      : pack
-                        ? tx("Mua {0} · {1}", [tx(pack.name).toLowerCase(), formatVnd(amount)])
-                        : tx("Thanh toán {0}", [formatVnd(amount)])}
-                  </button>
+                  {pack && <VoucherToggle checked={voucherOn} onChange={setVoucherWanted} count={vouchers.count} value={vouchers.value} disabled={busy || Boolean(order)} />}
+                  {!order && (
+                    <div className="flex flex-wrap items-center gap-3 rounded-[20px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-paper)] px-4 py-3.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13px] text-[var(--sp-muted)]">{tx("Bạn đang chọn")}</p>
+                        <p className="text-[18px] font-extrabold text-[var(--sp-purple-deep)]">
+                          {pack ? tx(pack.name) : tx("Nạp thêm cho môn {0}", [subject?.name ?? ""])} · {formatVnd(amount)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || !request}
+                        onClick={pay}
+                        className="h-[52px] rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] px-7 text-[16px] font-extrabold text-white shadow-[3px_3px_0_var(--sp-purple-deep)] transition hover:-translate-y-0.5 disabled:opacity-50"
+                      >
+                        {busy ? tx("Đang tạo mã QR...") : tx("Thanh toán {0}", [formatVnd(amount)])}
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
 
@@ -764,6 +803,9 @@ function PlanModal({
                     <div className="min-w-0 text-[14.5px] leading-relaxed">
                       <p className="text-[17px] font-bold">{tx("Quét mã để chuyển khoản")}</p>
                       <p>
+                        {tx("Gói:")} <b>{pack ? tx(pack.name) : tx("Nạp thêm cho môn {0}", [subject?.name ?? ""])}</b>
+                      </p>
+                      <p>
                         {tx("Số tiền:")} <b>{formatVnd(order.amount)}</b>
                       </p>
                       <p>
@@ -776,6 +818,15 @@ function PlanModal({
                     <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-[var(--sp-pink)]" />
                     {tx("Đang chờ ngân hàng xác nhận...")}
                   </p>
+                  {order.simulate && (
+                    <button
+                      type="button"
+                      onClick={simulate}
+                      className="flex h-11 w-full items-center justify-center rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-white text-[14px] font-bold text-[var(--sp-purple-deep)] shadow-[3px_3px_0_var(--sp-purple-deep)]"
+                    >
+                      {tx("Chạy thử: ngân hàng báo đã nhận tiền")}
+                    </button>
+                  )}
                   <button type="button" onClick={() => setOrder(null)} className="self-center py-1 text-[13.5px] font-bold text-[var(--sp-peri-dark)]">
                     {tx("Chọn gói khác")}
                   </button>
@@ -789,7 +840,11 @@ function PlanModal({
                       ? tx("Đơn đã hết hạn. Nếu bạn đã chuyển khoản, hãy liên hệ hỗ trợ kèm mã đơn {0}.", [order.code])
                       : tx("Giao dịch cần kiểm tra thủ công (sai số tiền hoặc nội dung). Liên hệ hỗ trợ kèm mã đơn {0}.", [order.code])}
                   </p>
-                  <button type="button" onClick={() => setOrder(null)} className="self-start py-1 text-[13.5px] font-bold text-[var(--sp-peri-dark)]">
+                  <button
+                    type="button"
+                    onClick={() => setOrder(null)}
+                    className="self-start py-1 text-[13.5px] font-bold text-[var(--sp-peri-dark)]"
+                  >
                     {tx("Chọn gói khác")}
                   </button>
                 </div>
@@ -863,8 +918,7 @@ function PlanModal({
                 </div>
                 <div className="rounded-[20px] border border-[var(--sp-line)] bg-[var(--sp-paper)] p-4">
                   <div className="mb-1.5 flex items-center gap-2.5">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src="/brand/pilot-wave.png" alt="" width={44} height={46} className="h-auto w-11" />
+                    <div className="h-[46px] w-[44px] shrink-0"><StarlyModel clip="Wave" /></div>
                     <div>
                       <p className="text-[13px] font-bold text-emerald-700">{tx("Bản dùng thử")}</p>
                       <p className="font-[family-name:var(--font-sp-display)] text-[22px] leading-tight text-[var(--sp-purple)]">{tx("Miễn phí {0} ngày", [TRIAL_DAYS])}</p>
@@ -929,8 +983,7 @@ function PlanModal({
               ) : (
                 <>
                   <div className="flex items-center gap-4 rounded-[20px] border-2 border-emerald-700 bg-emerald-50 p-5">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src="/brand/pilot-wave.png" alt="" width={88} height={90} className="h-auto w-[88px] shrink-0" />
+                    <div className="h-[90px] w-[88px] shrink-0"><StarlyModel clip="Proud" /></div>
                     <div>
                       <p className="font-[family-name:var(--font-sp-display)] text-[24px] text-emerald-900">
                         {redeemed.kind === "trial" ? tx("Đã kích hoạt dùng thử {0} ngày", [TRIAL_DAYS]) : tx("Đã kích hoạt {0}", [tx(redeemed.name ?? "")])}
