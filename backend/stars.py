@@ -87,12 +87,23 @@ def _today() -> date:
     return datetime.now(VN).date()
 
 
-def _rows(table: str, columns: str, user_id: str, **eq) -> list[dict]:
-    try:
+def _user_rows(table: str, columns: str, user_id: str, **eq) -> list[dict]:
+    order = {"study_days": "day", "nps_feedback": "user_id"}.get(table, "id")
+    page_size = 500
+    rows = []
+    while True:
         query = supabase.table(table).select(columns).eq("user_id", user_id)
         for key, value in eq.items():
             query = query.eq(key, value)
-        return query.execute().data or []
+        page = query.order(order).range(len(rows), len(rows) + page_size - 1).execute().data or []
+        rows.extend(page)
+        if len(page) < page_size:
+            return rows
+
+
+def _rows(table: str, columns: str, user_id: str, **eq) -> list[dict]:
+    try:
+        return _user_rows(table, columns, user_id, **eq)
     except Exception as error:  # bảng chưa có thì bỏ qua phần đó
         log.warning("Không đọc được %s khi tính sao: %s", table, error)
         return []
@@ -101,13 +112,24 @@ def _rows(table: str, columns: str, user_id: str, **eq) -> list[dict]:
 def _ledger(user_id: str) -> list[dict] | None:
     """Sổ sao; None nếu chưa chạy supabase_stars.sql."""
     try:
-        return (
-            supabase.table(LEDGER).select("claim_key, stars, label, kind, created_at").eq("user_id", user_id).execute().data
-            or []
-        )
+        return _user_rows(LEDGER, "claim_key, stars, label, kind, created_at", user_id)
     except Exception as error:
         log.warning("Chưa đọc được sổ sao: %s", error)
         return None
+
+
+def _flashcards_reviewed(user_id: str, today: date) -> int:
+    start = datetime.combine(today, datetime.min.time(), tzinfo=VN)
+    try:
+        reviews = (
+            supabase.table("flashcard_reviews").select("reviewed_at").eq("user_id", user_id)
+            .gte("reviewed_at", start.isoformat()).lt("reviewed_at", (start + timedelta(days=1)).isoformat())
+            .limit(FLASH_GOAL).execute().data or []
+        )
+        return len(reviews)
+    except Exception as error:
+        log.warning("Không đọc được flashcard_reviews khi tính sao: %s", error)
+        return 0
 
 
 def _percent(attempt: dict) -> float:
@@ -146,20 +168,34 @@ def next_milestone(length: int) -> tuple[int, int]:
     return n, milestone_reward(n)
 
 
-def record_study_seconds(user_id: str, seconds: int, now: datetime | None = None) -> None:
+def record_study_seconds(user_id: str, seconds: int, now: datetime | None = None) -> int | None:
     """Cộng giây học vào ngày hôm nay (giờ VN). Gọi từ nhịp "đang học"; lỗi thì bỏ qua, không chặn việc học."""
-    if seconds <= 0:
-        return
-    day = (now or datetime.now(timezone.utc)).astimezone(VN).date().isoformat()
+    now = now or datetime.now(timezone.utc)
+    day = now.astimezone(VN).date().isoformat()
     try:
-        rows = supabase.table("study_days").select("seconds").eq("user_id", user_id).eq("day", day).limit(1).execute().data or []
-        total = int(rows[0].get("seconds") or 0) + int(seconds) if rows else int(seconds)
-        supabase.table("study_days").upsert(
-            {"user_id": user_id, "day": day, "seconds": total, "updated_at": datetime.now(timezone.utc).isoformat()},
-            on_conflict="user_id,day",
-        ).execute()
+        # Hai buổi học có thể gửi nhịp cùng lúc. Chỉ cập nhật khi tổng đọc được còn đúng.
+        for _ in range(4):
+            rows = supabase.table("study_days").select("seconds").eq("user_id", user_id).eq("day", day).limit(1).execute().data or []
+            previous = int(rows[0]["seconds"]) if rows else 0
+            if seconds <= 0:
+                return previous
+            total = previous + seconds
+            values = {"seconds": total, "updated_at": now.isoformat()}
+            if rows:
+                updated = supabase.table("study_days").update(values).eq("user_id", user_id).eq("day", day).eq("seconds", previous).execute()
+                if updated.data:
+                    return total
+            else:
+                try:
+                    supabase.table("study_days").insert({"user_id": user_id, "day": day, **values}).execute()
+                    return total
+                except Exception as error:
+                    if "23505" not in str(error):
+                        raise
+        log.warning("Không ghi được giây học do các nhịp cập nhật cùng lúc")
     except Exception as error:  # chưa chạy supabase_study_days.sql
         log.warning("Không ghi được giây học cho chuỗi: %s", error)
+    return None
 
 
 # ---------- học xong môn ----------
@@ -238,7 +274,7 @@ def _facts(user_id: str, today: date) -> dict:
             if is_pass(_percent(row)):
                 good_days.append(day)
 
-    flash_today = sum(1 for r in _rows("flashcard_reviews", "reviewed_at", user_id) if _day(r.get("reviewed_at")) == today)
+    flash_today = _flashcards_reviewed(user_id, today)
 
     seconds_by_day: dict[date, int] = defaultdict(int)
     for row in _rows("study_days", "day, seconds", user_id):

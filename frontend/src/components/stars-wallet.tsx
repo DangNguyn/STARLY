@@ -27,13 +27,15 @@ const TASK_ICON: Record<string, string> = {
   day: "🔥",
 };
 
-const TASK_LINK: Record<string, string> = {
-  streak_day: "/study-plans",
-  session: "/study-plans",
-  quiz: "/quizzes",
-  quiz_good: "/quizzes",
-  flash: "/flashcards",
-  first_plan: "/study-plans",
+const STUDY_ACTION = { href: "/study-materials", label: "Vào học" };
+const QUIZ_ACTION = { href: "/quizzes", label: "Chọn bài kiểm tra" };
+const TASK_ACTION: Record<string, { href: string; label: string }> = {
+  streak_day: STUDY_ACTION,
+  session: STUDY_ACTION,
+  quiz: QUIZ_ACTION,
+  quiz_good: QUIZ_ACTION,
+  flash: { href: "/flashcards", label: "Ôn flashcard" },
+  first_plan: { href: "/study-plans", label: "Tạo kế hoạch ôn thi" },
 };
 
 type Notice = { id: number; icon: string; title: string; text: string } | null;
@@ -188,28 +190,26 @@ function StarBook({
     };
   }, []);
 
-  // overscroll-contain: cuộn hết trang sách cũng không kéo trang phía sau
-  const page = "relative min-h-0 overscroll-contain bg-[var(--sp-surface)] md:h-full md:overflow-y-auto sp-no-scrollbar";
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center overscroll-none bg-[#2f2a4a]/45 p-3 sm:p-5" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={tx("Sao Starly của bạn")}
-        className="sp-no-scrollbar relative grid max-h-[92vh] overscroll-contain w-full max-w-[1020px] overflow-y-auto rounded-[26px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] p-[6px] shadow-[6px_6px_0_var(--sp-purple-deep)] md:h-[min(680px,90vh)] md:grid-cols-2 md:overflow-hidden"
+        className="sp-no-scrollbar relative max-h-[92vh] w-full max-w-[1020px] overflow-y-auto overscroll-none rounded-[26px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] p-[6px] shadow-[6px_6px_0_var(--sp-purple-deep)] md:grid md:h-[min(680px,90vh)] md:grid-cols-2 md:overflow-hidden"
       >
         <button
           type="button"
           onClick={onClose}
           aria-label={tx("Đóng")}
-          className="absolute right-4 top-4 z-10 flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 text-white hover:bg-white/25"
+          className="absolute right-4 top-4 z-10 flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 text-white hover:bg-white/25 md:bg-[var(--sp-lav)] md:text-[var(--sp-purple-deep)] md:hover:bg-[var(--sp-lav-line)]"
         >
           <IconX size={17} />
         </button>
 
         {/* Trang trái */}
-        <section className={`${page} rounded-[20px] md:rounded-r-[6px]`}>
-          <div className="bg-[var(--sp-purple-deep)] px-6 pb-5 pt-6 text-white">
+        <section className="relative flex flex-col overflow-hidden rounded-[20px] bg-[var(--sp-purple-deep)] md:min-h-0 md:rounded-r-[6px]">
+          <div className="shrink-0 px-6 pb-5 pt-6 text-white">
             <p className="text-[13px] font-semibold opacity-80">{tx("Sao Starly của bạn")}</p>
             <p className="mt-1 flex items-end gap-2">
               <span className="font-[family-name:var(--font-sp-display)] text-[48px] leading-none">⭐ {data.balance.toLocaleString(currentLocale())}</span>
@@ -228,7 +228,12 @@ function StarBook({
               ))}
             </div>
           </div>
-          <div className="px-5 pb-6 pt-4">
+          <div
+            role="region"
+            aria-label={tx(tab === "earn" ? "Kiếm sao" : "Lịch sử")}
+            tabIndex={0}
+            className="sp-no-scrollbar min-h-0 flex-1 bg-[var(--sp-surface)] px-5 pb-6 pt-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--sp-purple-deep)] md:overflow-y-auto md:overscroll-none"
+          >
             <div className="flex gap-1.5">
               {([["earn", tx("Kiếm sao")], ["history", tx("Lịch sử")]] as const).map(([k, l]) => (
                 <button
@@ -291,8 +296,8 @@ function StarBook({
         <div aria-hidden="true" className="pointer-events-none absolute inset-y-[6px] left-1/2 z-[5] hidden w-10 -translate-x-1/2 bg-gradient-to-r from-transparent via-black/15 to-transparent md:block" />
 
         {/* Trang phải: lịch chuỗi */}
-        <section className={`${page} mt-[6px] rounded-[20px] md:mt-0 md:rounded-l-[6px]`}>
-          <StreakCalendar data={data} />
+        <section className="sp-no-scrollbar relative mt-[6px] rounded-[20px] bg-[var(--sp-surface)] md:mt-0 md:min-h-0 md:overflow-y-auto md:overscroll-none md:rounded-l-[6px]">
+          <StreakCalendar data={data} onGo={onClose} />
         </section>
       </div>
     </div>,
@@ -303,7 +308,7 @@ function StarBook({
 const pad = (n: number) => String(n).padStart(2, "0");
 const keyOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-function StreakCalendar({ data }: { data: NonNullable<ReturnType<typeof useStars>["data"]> }) {
+function StreakCalendar({ data, onGo }: { data: NonNullable<ReturnType<typeof useStars>["data"]>; onGo: () => void }) {
   const [today] = useState(() => new Date());
   const [month, setMonth] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const cal = data.calendar;
@@ -371,8 +376,8 @@ function StreakCalendar({ data }: { data: NonNullable<ReturnType<typeof useStars
                 {secs}/{need}s
               </small>
             </div>
-            <Link href="/study-plans" className="mt-2 inline-block text-[12.5px] font-bold text-[var(--sp-peri-dark)] hover:underline">
-              {tx("Vào học ngay →")}
+            <Link href={STUDY_ACTION.href} onClick={onGo} className="mt-2 inline-block text-[12.5px] font-bold text-[var(--sp-peri-dark)] hover:underline">
+              {tx(STUDY_ACTION.label)} →
             </Link>
           </>
         )}
@@ -498,7 +503,7 @@ function ResetIn() {
 function TaskRow({ task, onGo, onClaimed }: { task: StarTask; onGo: () => void; onClaimed: (stars: number, title: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const link = TASK_LINK[task.key];
+  const action = TASK_ACTION[task.key];
   const { value, goal } = task.progress;
   const pct = Math.min(100, Math.round((value / Math.max(goal, 1)) * 100));
   const showBar = goal > 1 && task.state === "todo";
@@ -543,7 +548,7 @@ function TaskRow({ task, onGo, onClaimed }: { task: StarTask; onGo: () => void; 
             </div>
           )}
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-1">
+        <div className="flex max-w-[35%] shrink-0 flex-col items-end gap-1">
           <b className="text-[13.5px] text-[var(--sp-amber-dark)]">+{task.reward} ⭐</b>
           {task.state === "ready" && task.key === "subject_done" && task.subject ? (
             <button
@@ -578,9 +583,9 @@ function TaskRow({ task, onGo, onClaimed }: { task: StarTask; onGo: () => void; 
             >
               {tx("Góp ý ngay →")}
             </button>
-          ) : link ? (
-            <Link href={link} onClick={onGo} className="text-[12px] font-bold text-[var(--sp-peri-dark)] hover:underline">
-              {tx("Làm ngay →")}
+          ) : action ? (
+            <Link href={action.href} onClick={onGo} className="text-right text-[12px] font-bold text-[var(--sp-peri-dark)] hover:underline">
+              {tx(action.label)} →
             </Link>
           ) : null}
         </div>
@@ -600,7 +605,7 @@ function History() {
     groups.set(event.date, [...(groups.get(event.date) || []), event]);
   }
   return (
-    <div className="mt-3 max-h-[46vh] space-y-3 overflow-y-auto pr-1">
+    <div className="mt-3 space-y-3 pr-1">
       {[...groups.entries()].map(([day, events]) => (
         <div key={day}>
           <p className="mb-1 flex justify-between text-[12px] font-bold text-[var(--sp-muted)]">

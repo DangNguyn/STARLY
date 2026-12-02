@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import Link from "next/link";
 import { LoadingMascot } from "@/components/loading-play";
 import { getMainTopicTitle } from "@/lib/content-titles";
+import { refreshStarsAfterActivity } from "@/lib/stars";
 import {
   IconBook,
   IconCheck,
@@ -319,6 +320,7 @@ export default function FlashcardsPage() {
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.detail || tx("Không thể lưu kết quả ôn tập."));
+        void refreshStarsAfterActivity();
         setReviewed((current) => ({ ...current, [currentCard.id]: rating }));
         if (showDueOnly) setRefreshKey((value) => value + 1);
         else setCurrentIndex((index) => index + 1);

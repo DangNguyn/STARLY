@@ -12,6 +12,7 @@ U = "user-1"
 class Q:
     def __init__(self, db, name):
         self.db, self.name, self.filters = db, name, []
+        self.start, self.end, self.order_key = 0, None, None
         if name not in db.tables:
             raise RuntimeError("relation does not exist")
         self.rows = db.tables[name]
@@ -20,31 +21,47 @@ class Q:
         return self
 
     def eq(self, key, value):
-        self.filters.append((key, value))
+        self.filters.append(lambda row: str(row.get(key)) == str(value))
         return self
 
-    def limit(self, _):
+    def gte(self, key, value):
+        self.filters.append(lambda row: datetime.fromisoformat(row[key]) >= datetime.fromisoformat(value))
+        return self
+
+    def lt(self, key, value):
+        self.filters.append(lambda row: datetime.fromisoformat(row[key]) < datetime.fromisoformat(value))
+        return self
+
+    def order(self, key):
+        self.order_key = key
+        return self
+
+    def range(self, start, end):
+        self.start, self.end = start, end + 1
+        return self
+
+    def limit(self, count):
+        self.end = count
         return self
 
     def insert(self, row):
-        keys = ("user_id", "claim_key")
+        keys = ("user_id", "day") if self.name == "study_days" else ("user_id", "claim_key")
         if any(all(str(r.get(k)) == str(row.get(k)) for k in keys) for r in self.rows):
             raise RuntimeError("duplicate key value violates unique constraint (23505)")
         self.rows.append({**row, "created_at": self.db.now})
         return self
 
-    def upsert(self, row, on_conflict=""):
-        keys = on_conflict.split(",")
-        for old in self.rows:
-            if all(str(old.get(k)) == str(row.get(k)) for k in keys):
-                old.update(row)
-                break
-        else:
-            self.rows.append(dict(row))
+    def update(self, values):
+        self.values = values
         return self
 
     def execute(self):
-        data = [r for r in self.rows if all(str(r.get(k)) == str(v) for k, v in self.filters)]
+        data = [row for row in self.rows if all(matches(row) for matches in self.filters)]
+        if self.order_key:
+            data.sort(key=lambda row: row.get(self.order_key, ""))
+        data = data[self.start:self.end]
+        for row in data:
+            row.update(getattr(self, "values", {}))
         return type("R", (), {"data": data})()
 
 
@@ -127,13 +144,15 @@ assert r["calendar"]["next"] == {"date": "2026-12-04", "length": 7, "stars": 25}
 # 5. Giữ chuỗi bằng 30 giây học (study_days); 20 giây thì chưa
 T = use({"star_ledger": [], "study_days": []})
 now = datetime(2026, 11, 30, 18, 0, tzinfo=timezone.utc)  # 1:00 sáng 1/12 giờ VN
-stars.record_study_seconds(U, 20, now)
+assert stars.record_study_seconds(U, 20, now) == 20
 r = stars.compute(U, D1)
 assert T["study_days"][0]["day"] == "2026-12-01" and task(r, "streak_day")["progress"] == {"value": 20, "goal": 30}
 assert task(r, "streak_day")["state"] == "todo" and not r["studied_today"]
-stars.record_study_seconds(U, 15, now)
+assert stars.record_study_seconds(U, 0, now) == 20
+assert stars.record_study_seconds(U, 15, now) == 35
 r = stars.compute(U, D1)
 assert task(r, "streak_day")["state"] == "ready" and r["studied_today"] and r["streak"] == 1
+assert stars.claim(U, task(r, "streak_day")["claim_key"], D1)["summary"]["balance"] == 3
 
 # 6. Chưa chạy SQL sổ sao: vẫn xem được tiến độ, bấm Nhận báo cần chạy SQL
 use({"study_sessions": [{"user_id": U, "status": "completed", "completed_at": "2026-12-01T03:00:00Z"}]})
@@ -193,5 +212,22 @@ assert not [t for t in stars.compute(U, D1)["tasks"] if t["key"] == "subject_don
 stars.RETAKE_REQUIRED = False
 subject_db(finished="2026-11-20T03:00:00Z")  # xong 11 ngày trước: hết hạn 7 ngày
 assert not [t for t in stars.compute(U, D1)["tasks"] if t["key"] == "subject_done"]
+
+# 10. Sổ dài vẫn cộng đủ sao, lịch sử flashcard cũ không lấn lượt ôn hôm nay.
+T = use({
+    "star_ledger": [
+        {"id": n, "user_id": U, "claim_key": f"old:{n}", "stars": 3, "created_at": "2026-11-01T00:00:00Z"}
+        for n in range(1001)
+    ],
+    "flashcard_reviews": (
+        [{"user_id": U, "reviewed_at": "2026-11-30T16:59:59Z"}] * 1001
+        + [{"user_id": U, "reviewed_at": "2026-11-30T17:00:00Z"}] * 9
+        + [{"user_id": U, "reviewed_at": "2026-12-01T17:00:00Z"}]
+    ),
+})
+r = stars.compute(U, D1)
+assert r["balance"] == 3003 and task(r, "flash")["progress"]["value"] == 9
+T["flashcard_reviews"].append({"user_id": U, "reviewed_at": "2026-12-01T16:59:59Z"})
+assert task(stars.compute(U, D1), "flash")["state"] == "ready"
 
 print("OK: tất cả kiểm thử Sao Pilot đều qua")

@@ -10,7 +10,7 @@ os.environ.setdefault("GROQ_API_KEY", "test-key")
 
 import copy
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -477,5 +477,22 @@ take_quiz(db, Q2, correct=3)
 pack_attempt = next(a for a in db["quiz_attempts"] if a["quiz_id"] == Q2)["id"]
 assert main.ensure_retake_for_attempt(UUID(pack_attempt))["retake"] is None
 print("J. môn tự tạo kiểm tra lại 1 lần, gói ôn có sẵn chỉ 1 lần: OK")
+
+# ---- K. Đọc bài đang mở đủ thời gian để giữ chuỗi, bài kiểm tra vẫn khoá ----
+db = fresh_db()
+main.record_study_seconds = lambda _user, seconds, _now: seconds
+first_session = next(s for s in db["study_sessions"] if s["id"] == S1)
+first_session.update(status="scheduled", last_activity_at=None, actual_study_seconds=0)
+raises(403, main.record_study_activity, UUID(S2), "resume", True)
+raises(409, main.record_study_activity, UUID(S1), "heartbeat", True)
+resumed = main.record_study_activity(UUID(S1), "resume", True)
+assert resumed["credited_seconds"] == 0 and not resumed["streak_reached"]
+first_session["last_activity_at"] = (datetime.now(timezone.utc) - timedelta(seconds=31)).isoformat()
+heartbeat = main.record_study_activity(UUID(S1), "heartbeat", True)
+assert heartbeat["streak_reached"] and heartbeat["actual_study_seconds"] == 0
+assert first_session["status"] == "scheduled"
+paused = main.record_study_activity(UUID(S1), "pause", True)
+assert paused["is_paused"] and first_session["last_activity_at"] is None
+print("K. đọc bài giữ chuỗi, không mở bài kiểm tra: OK")
 
 print("OK: flow L4")

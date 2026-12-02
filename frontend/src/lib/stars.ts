@@ -69,6 +69,7 @@ type Snapshot = { data: StarSummary | null; error: boolean };
 let snapshot: Snapshot = { data: null, error: false };
 const listeners = new Set<() => void>();
 let inflight: Promise<void> | null = null;
+let snapshotVersion = 0;
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -84,20 +85,26 @@ export function useStars(): Snapshot {
 /* Tải lại số sao; lỗi (vd backend cũ chưa có API) thì ẩn nút, không làm phiền */
 export function refreshStars(): Promise<void> {
   if (inflight) return inflight;
+  const version = snapshotVersion;
   inflight = fetch(API(), { cache: "no-store" })
     .then(async (response) => {
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result?.data) throw new Error("stars");
-      snapshot = { data: result.data as StarSummary, error: false };
+      if (version === snapshotVersion) snapshot = { data: result.data as StarSummary, error: false };
     })
     .catch(() => {
-      snapshot = { ...snapshot, error: true };
+      if (version === snapshotVersion) snapshot = { ...snapshot, error: true };
     })
     .finally(() => {
       inflight = null;
       listeners.forEach((listener) => listener());
     });
   return inflight;
+}
+
+export async function refreshStarsAfterActivity(): Promise<void> {
+  await inflight;
+  return refreshStars();
 }
 
 const API = () => `${API_URL}/api/stars`;
@@ -111,11 +118,13 @@ export async function claimStar(claimKey: string): Promise<{ stars: number; titl
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (response.status === 409) void refreshStars();
+    if (response.status === 409) void refreshStarsAfterActivity();
     throw new Error(result?.detail || "Không nhận được sao, thử lại nhé.");
   }
+  snapshotVersion += 1;
   snapshot = { data: result.data.summary as StarSummary, error: false };
   listeners.forEach((listener) => listener());
+  void refreshStarsAfterActivity();
   return { stars: result.data.stars, title: result.data.title };
 }
 
@@ -146,6 +155,7 @@ export function takeNewlyReady(tasks: StarTask[]): StarTask[] {
 
 /* Đăng xuất: bỏ số sao của tài khoản cũ */
 export function resetStars() {
+  snapshotVersion += 1;
   snapshot = { data: null, error: false };
   listeners.forEach((listener) => listener());
 }

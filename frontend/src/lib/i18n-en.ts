@@ -786,6 +786,8 @@ export const EN: Record<string, string> = {
   "Chưa có bài kiểm tra nào cho môn này.": "No quizzes for this subject yet.",
   "Không có bài nào dưới 80%. Tuyệt vời!": "Nothing below 80%. Awesome!",
   "Chọn môn học": "Choose a subject",
+  "Chọn bài kiểm tra": "Choose a quiz",
+  "Ôn flashcard": "Review flashcards",
   "Tạo ngày {0}": "Created {0}",
   "Tuần": "Week",
   "· tăng từ {0}% sau kiểm tra lại": "· up from {0}% after the retake",

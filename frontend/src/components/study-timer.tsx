@@ -3,30 +3,28 @@
 import { tx } from "@/lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { IconClock } from "@/components/icons";
+import { API_URL } from "@/lib/api";
+import { refreshStarsAfterActivity } from "@/lib/stars";
+
+// Giữ thứ tự tạm dừng / tiếp tục khi người học chuyển buổi hoặc đổi ngày.
+let activityQueue = Promise.resolve();
 
 /*
  * Đồng hồ đếm thời gian học của một ngày học.
  * - Tự chạy khi đang mở trang, tự dừng khi chuyển tab/thu nhỏ cửa sổ.
  * - Lưu vào trình duyệt theo từng ngày học nên tải lại trang vẫn cộng dồn.
  */
-export default function StudyTimer({ storageKey }: { storageKey: string }) {
-  const [seconds, setSeconds] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const [visible, setVisible] = useState(true);
-  const secondsRef = useRef(0);
-
-  /* Đọc thời gian đã lưu khi đổi ngày học */
-  useEffect(() => {
-    let saved = 0;
+export default function StudyTimer({ storageKey, sessionId, active }: { storageKey: string; sessionId?: string; active: boolean }) {
+  const [seconds, setSeconds] = useState(() => {
     try {
-      saved = Number(window.localStorage.getItem(storageKey) || 0) || 0;
+      return Number(window.localStorage.getItem(storageKey)) || 0;
     } catch {
-      saved = 0;
+      return 0;
     }
-    secondsRef.current = saved;
-    setSeconds(saved);
-    setPaused(false);
-  }, [storageKey]);
+  });
+  const [paused, setPaused] = useState(false);
+  const [visible, setVisible] = useState(() => typeof document !== "undefined" && document.visibilityState === "visible");
+  const secondsRef = useRef(seconds);
 
   useEffect(() => {
     const onVisibility = () => setVisible(document.visibilityState === "visible");
@@ -35,7 +33,59 @@ export default function StudyTimer({ storageKey }: { storageKey: string }) {
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
-  const running = visible && !paused;
+  const running = active && visible && !paused;
+
+  useEffect(() => {
+    if (!running || !sessionId) return;
+    let pending = false;
+    let resumed = false;
+    let closed = false;
+    let countedDay = "";
+    const dayInVietnam = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" });
+
+    function send(action: "resume" | "heartbeat" | "pause") {
+      activityQueue = activityQueue.then(async () => {
+        try {
+          if (action === "pause" ? !resumed : closed || document.visibilityState !== "visible") return;
+          const response = await fetch(`${API_URL}/api/study-sessions/${sessionId}/activity?reading=true&action=${action}`, {
+            method: "POST",
+            keepalive: action === "pause",
+          });
+          if (!response.ok) {
+            if (response.status === 409 && action === "heartbeat") resumed = false;
+            return;
+          }
+          resumed = action !== "pause";
+          const result = await response.json();
+          if (result.streak_reached && !countedDay) {
+            countedDay = dayInVietnam.format();
+            void refreshStarsAfterActivity();
+          }
+        } catch {
+          // Lần gửi tiếp theo thử lại khi trang học vẫn đang mở.
+        } finally {
+          pending = false;
+        }
+      });
+    }
+
+    pending = true;
+    send("resume");
+    const heartbeat = window.setInterval(() => {
+      if (pending || countedDay === dayInVietnam.format()) return;
+      if (countedDay) {
+        countedDay = "";
+        resumed = false;
+      }
+      pending = true;
+      send(resumed ? "heartbeat" : "resume");
+    }, 11_000);
+    return () => {
+      closed = true;
+      window.clearInterval(heartbeat);
+      if (!countedDay) send("pause");
+    };
+  }, [running, sessionId]);
 
   useEffect(() => {
     const save = () => {

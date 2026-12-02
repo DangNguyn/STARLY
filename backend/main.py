@@ -20,7 +20,7 @@ from billing import router as billing_router
 import study_packs
 from study_packs import router as study_packs_router
 from feedback import router as feedback_router
-from stars import record_study_seconds, router as stars_router
+from stars import STREAK_SECONDS, record_study_seconds, router as stars_router
 from groq_client import generate_text
 from ai_text import generate_light_text
 from claude_client import generate_claude_text
@@ -3027,7 +3027,8 @@ def start_study_session(session_id: UUID):
 @app.post("/api/study-sessions/{session_id}/activity")
 def record_study_activity(
     session_id: UUID,
-    action: str = "heartbeat"
+    action: str = "heartbeat",
+    reading: bool = False,
 ):
     try:
         if action not in ("heartbeat", "pause", "resume"):
@@ -3041,7 +3042,7 @@ def record_study_activity(
             supabase
             .table("study_sessions")
             .select(
-                "id, status, last_activity_at, actual_study_seconds"
+                "id, topic_id, scheduled_start, status, last_activity_at, actual_study_seconds"
             )
             .eq("id", str(session_id))
             .eq("user_id", current_user_id())
@@ -3057,13 +3058,21 @@ def record_study_activity(
 
         study_session = existing_response.data[0]
 
-        if study_session["status"] != "in_progress":
+        status = study_session["status"]
+        allowed_statuses = ("scheduled", "in_progress", "completed") if reading else ("in_progress",)
+        if status not in allowed_statuses:
             raise HTTPException(
                 status_code=400,
                 detail="Buổi học hiện không ở trạng thái đang học."
             )
 
+        if reading and action == "resume" and status == "scheduled":
+            if not _is_study_session_unlocked(study_session, _load_plan_sessions(study_session)):
+                raise HTTPException(status_code=403, detail=SESSION_LOCK_REASON)
+
         last_activity = study_session.get("last_activity_at")
+        if reading and action == "heartbeat" and not last_activity:
+            raise HTTPException(status_code=409, detail="Hãy tiếp tục đọc bài để ghi nhận thời gian học.")
         current_seconds = int(
             study_session.get("actual_study_seconds") or 0
         )
@@ -3082,7 +3091,7 @@ def record_study_activity(
         # 3. Tính thời gian từ mốc hoạt động gần nhất
         credited_seconds = 0
 
-        if last_activity:
+        if last_activity and (not reading or action != "resume"):
             last_activity_time = datetime.fromisoformat(
                 last_activity.replace("Z", "+00:00")
             )
@@ -3100,7 +3109,7 @@ def record_study_activity(
             if 0 <= elapsed_seconds <= 60:
                 credited_seconds = elapsed_seconds
 
-        total_seconds = current_seconds + credited_seconds
+        total_seconds = current_seconds + (0 if reading else credited_seconds)
 
         # 4. Xác định mốc hoạt động tiếp theo
         if action == "pause":
@@ -3108,11 +3117,10 @@ def record_study_activity(
         else:
             next_activity_at = now.isoformat()
 
-        update_data = {
-            "actual_study_seconds": total_seconds,
-            "last_activity_at": next_activity_at,
-            "updated_at": now.isoformat()
-        }
+        # Đọc bài chỉ ghi nhận chuỗi, không làm thay đổi trạng thái hay điều kiện mở bài kiểm tra.
+        update_data = {"last_activity_at": next_activity_at}
+        if not reading:
+            update_data.update(actual_study_seconds=total_seconds, updated_at=now.isoformat())
 
         # 5. Cập nhật có đối chiếu mốc cũ để tránh cộng trùng
         update_query = (
@@ -3121,7 +3129,7 @@ def record_study_activity(
             .update(update_data)
             .eq("id", str(session_id))
             .eq("user_id", current_user_id())
-            .eq("status", "in_progress")
+            .eq("status", status)
         )
 
         if last_activity is None:
@@ -3147,7 +3155,7 @@ def record_study_activity(
             )
 
         # Sao Starly: cộng giây học vào ngày hôm nay để tính chuỗi (học từ 30 giây là giữ chuỗi)
-        record_study_seconds(current_user_id(), credited_seconds, now)
+        today_seconds = record_study_seconds(current_user_id(), credited_seconds, now)
 
         return {
             "message": (
@@ -3157,6 +3165,7 @@ def record_study_activity(
             ),
             "actual_study_seconds": total_seconds,
             "credited_seconds": credited_seconds,
+            "streak_reached": (today_seconds or 0) >= STREAK_SECONDS,
             "minimum_required_seconds": 300,
             "is_eligible_for_quiz": total_seconds >= 300,
             "is_paused": action == "pause"

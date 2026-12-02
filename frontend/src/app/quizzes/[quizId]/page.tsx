@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { SmartLoading } from "@/components/loading-play";
 import Link from "next/link";
 import { getMainTopicTitle } from "@/lib/content-titles";
+import { refreshStarsAfterActivity } from "@/lib/stars";
 import {
   IconBook,
   IconCheck,
@@ -258,6 +259,7 @@ export default function QuizTakingPage() {
           const data = await response.json();
           if (!response.ok) throw new Error(data.detail || tx("Không thể nộp bài."));
           submitCompletedRef.current = true;
+          void refreshStarsAfterActivity();
         }
         setFinished(true);
       } catch (err) {
@@ -266,6 +268,7 @@ export default function QuizTakingPage() {
           const recovery = await fetch(`${API_URL}/api/quiz-attempts/${attemptId}/result`);
           const recoveryData = await recovery.json();
           if (recovery.ok && recoveryData.status === "submitted") {
+            void refreshStarsAfterActivity();
             setFinished(true);
             return;
           }

@@ -468,6 +468,7 @@ function StudyMaterialsPageContent() {
               focusAttemptId={searchParams.get("attempt")}
               onBack={() => openSubject(null)}
               onLoaded={setReaderReady}
+              visible={!waiting}
             />
           </div>
         )}
@@ -685,6 +686,7 @@ function MaterialReader({
   focusAttemptId = null,
   onBack,
   onLoaded,
+  visible = true,
 }: {
   subject: Subject;
   plan: ExamPlan | undefined;
@@ -696,6 +698,7 @@ function MaterialReader({
   onBack: () => void;
   /* Trang cha giữ màn chờ chung: báo khi nội dung tải xong (không vẽ màn chờ riêng) */
   onLoaded?: (loaded: boolean) => void;
+  visible?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -1217,6 +1220,7 @@ function MaterialReader({
      Buổi chỉ "completed" khi đã nộp bài kiểm tra. */
   // Mỗi buổi một trạng thái mở bài kiểm tra: chuyển sang buổi khác rồi quay lại không mất
   const unlockKey = `${day.dateKey}:${day.parts.map((part) => part.session.id).join(",")}`;
+  const timerKey = `sp-study-time:${plan?.id || subject.id}:${day.dateKey}`;
   const unlock: UnlockState = unlockByDay[unlockKey] ||
     // Đã trả lời câu hỏi lồng (buổi đang học) → hiện ngay nút bài kiểm tra của buổi, không bắt trả lời lại.
     // Mở từ lịch (Vào ôn / Xem lại): nút tính theo chế độ khi trả lời xong, không dùng nút mặc định
@@ -1666,7 +1670,7 @@ function MaterialReader({
             </div>
 
             <div className="justify-self-start sm:justify-self-center">
-              {dayGate === "open" && !(openedFromPlan && focusMode === "revisit") && <StudyTimer storageKey={`sp-study-time:${plan?.id || subject.id}:${day.dateKey}`} />}
+              {dayGate === "open" && <StudyTimer key={timerKey} active={visible} sessionId={activePart?.session.id} storageKey={timerKey} />}
             </div>
 
             <div className="flex w-fit rounded-xl bg-[var(--sp-surface-2)] p-1 sm:justify-self-end" role="tablist">
