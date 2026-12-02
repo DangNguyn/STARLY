@@ -74,7 +74,7 @@ const navigation: NavItem[] = [
     match: ["/study-sessions", "/review-plans"],
     group: "learn",
   },
-  // Gói ôn sẵn: bật trên máy, trên hosting chỉ hiện khi NEXT_PUBLIC_STUDY_PACKS=1
+  // Gói ôn sẵn: bật mặc định, ẩn khi NEXT_PUBLIC_STUDY_PACKS=0
   ...(STUDY_PACKS_ENABLED
     ? [{ name: tx("Gói ôn sẵn"), href: "/study-packs", icon: IconPackage, group: "learn" as const, isNew: true }]
     : []),
@@ -94,7 +94,7 @@ const navigation: NavItem[] = [
     group: "practice",
   },
   { name: tx("Đánh giá năng lực"), href: "/weak-areas", icon: IconChart, group: "practice" },
-  // Cộng đồng: bật trên máy, trên hosting chỉ hiện khi NEXT_PUBLIC_COMMUNITY=1
+  // Cộng đồng: bật mặc định, ẩn khi NEXT_PUBLIC_COMMUNITY=0
   ...(COMMUNITY_ENABLED
     ? [{ name: tx("Cộng đồng"), href: "/community", icon: IconUsers, group: "connect" as const, isNew: true }]
     : []),

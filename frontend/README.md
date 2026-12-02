@@ -48,4 +48,5 @@ python send_trial_codes.py form.csv
 
 
 WEB DEPLOY 
-https://starly-8eso.onrender.com
+https://starly-8eso.onrender.com (backend)
+https://starlyweb.onrender.com (frontend - gửi user)

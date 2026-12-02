@@ -12,8 +12,8 @@
 import { useSyncExternalStore } from "react";
 import { API_URL } from "@/lib/api";
 
-export const COMMUNITY_ENABLED =
-  process.env.NEXT_PUBLIC_COMMUNITY === "1" || process.env.NODE_ENV !== "production";
+/* Bật mặc định (cả trên hosting, 03/12/2026). Muốn tạm ẩn thì đặt NEXT_PUBLIC_COMMUNITY=0 */
+export const COMMUNITY_ENABLED = process.env.NEXT_PUBLIC_COMMUNITY !== "0";
 
 export type Person = {
   id?: string;

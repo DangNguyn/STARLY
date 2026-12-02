@@ -17,9 +17,8 @@ import { useSyncExternalStore } from "react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
-/* Bật trên máy (npm run dev). Trên hosting chỉ bật khi đặt NEXT_PUBLIC_STUDY_PACKS=1 */
-export const STUDY_PACKS_ENABLED =
-  process.env.NEXT_PUBLIC_STUDY_PACKS === "1" || process.env.NODE_ENV !== "production";
+/* Bật mặc định (cả trên hosting, 03/12/2026). Muốn tạm ẩn thì đặt NEXT_PUBLIC_STUDY_PACKS=0 */
+export const STUDY_PACKS_ENABLED = process.env.NEXT_PUBLIC_STUDY_PACKS !== "0";
 
 export const WARN_DAYS = 2;
 export const RENEW_PRICE = 15000;
