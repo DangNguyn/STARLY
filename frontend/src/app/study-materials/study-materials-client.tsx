@@ -1,5 +1,6 @@
 "use client";
 
+import { useStudyPing } from "@/lib/stars";
 import { currentLocale, tx } from "@/lib/i18n";
 import { Fragment, useEffect, useMemo, useRef, useState, Suspense } from "react";
 import Link from "next/link";
@@ -848,6 +849,8 @@ function MaterialReader({
       : day.status === "done"
         ? "done"
         : "open";
+  /* Đang mở bài đọc được (không bị khoá) → tính giờ đọc cho nhiệm vụ giữ chuỗi */
+  useStudyPing(Boolean(day) && dayGate !== "locked");
   const revisitHref = (target: StudyDay) =>
     `${pathname}?subject=${encodeURIComponent(subject.id)}&session=${encodeURIComponent(target.parts[0]?.session.id || "")}&mode=revisit`;
   /* Buổi Tổng ôn (mindmap cả chương): không có trong lịch, mở khi học xong mọi ngày */

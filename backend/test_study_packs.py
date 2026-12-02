@@ -92,6 +92,7 @@ assert [p["source"] for p in db["exam_plans"]] == ["study_pack"]
 assert len(db["topics"]) == 4 and len(db["study_sessions"]) == 4 and len(db["quizzes"]) == 4
 assert len(db["quiz_questions"]) == 60 and len(db["material_chunks"]) == 4
 assert db["study_materials"][0]["processing_status"] == "processed"
+assert db["study_materials"][0]["storage_path"].startswith("study-packs/lich-su-dang/")
 assert db["plan_credits"][0]["exam_plan_id"] == plan_id  # không trừ lượt tạo môn
 assert out["data"]["first_session_id"] == db["study_sessions"][0]["id"]
 
@@ -134,6 +135,12 @@ with acting_as("u"):
     except HTTPException as error:
         assert error.status_code == 403 and "hết hạn" in error.detail
 assert study_packs.owns_any_pack("u") is False
+
+# Tài khoản khác kích hoạt cùng gói: đường dẫn tài liệu không trùng
+with acting_as("w"):
+    study_packs.activate_pack("lich-su-dang")
+paths = [m["storage_path"] for m in db["study_materials"]]
+assert len(paths) == 2 and len(set(paths)) == 2
 
 # ---------- 4. Lỗi giữa chừng: dọn sạch ----------
 db2 = {}

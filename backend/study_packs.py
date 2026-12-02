@@ -25,6 +25,7 @@ import json
 import logging
 import threading
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -254,7 +255,8 @@ def create_pack_plan(user_id: str, pack: dict, now: datetime | None = None) -> d
             "exam_plan_id": plan_id,
             # Bảng chỉ nhận loại file như khi tải lên (PDF/DOC/PPT) và dung lượng > 0: ghi như một file PPTX ảo
             "file_name": f"Gói ôn Starly – {pack['subject']}.pptx",
-            "storage_path": f"study-packs/{pack['id']}/v{pack.get('version', 1)}.pptx",
+            # storage_path là duy nhất trên toàn bảng: mỗi lần kích hoạt một đường dẫn riêng
+            "storage_path": f"study-packs/{pack['id']}/v{pack.get('version', 1)}/{uuid.uuid4().hex}.pptx",
             "mime_type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             "file_size_bytes": max(1, sum(len(section_text(sec).encode("utf-8")) for item in sessions for sec in item["sections"])),
             "material_type": "textbook",
