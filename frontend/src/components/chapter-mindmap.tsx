@@ -3,10 +3,10 @@
 import { tx } from "@/lib/i18n";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { IconLock, Sparkle } from "@/components/icons";
-import PaymentPanel, { type PaymentOrder } from "@/components/payment-panel";
+import { OPEN_PLANS_EVENT } from "@/lib/access";
 
 /*
- * Mindmap kiến thức (gói Pro), bản 28/11/2026 theo demo đã duyệt:
+ * Mindmap kiến thức (có trong gói môn; bản dùng thử chưa có), bản 28/11/2026 theo demo đã duyệt:
  * - Cây nhiều tầng theo cấu trúc tài liệu: 1 chương (chương → đề mục → mục → ý) hoặc cả môn (môn → chương → …).
  * - Không hiện số đề mục (backend đã bỏ), ★ ý trọng tâm, nét đứt hồng = ý liên quan (đi vòng ngoài, không che thẻ).
  * - Zoom: chụm 2 ngón / Ctrl+cuộn, kéo để di chuyển, nút ＋ − ⤢, toàn màn hình; thu nhỏ thì ẩn ý chính.
@@ -892,10 +892,6 @@ export default function ChapterMindmap({
             <Sparkle size={16} className="sp-twinkle shrink-0 text-[var(--sp-yellow)]" />
           </h3>
         </div>
-        <span className="sp-chip flex shrink-0 items-center gap-1 border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] text-[var(--sp-purple-deep)]">
-          <Sparkle size={11} />
-          Pro
-        </span>
       </div>
 
       {state.status === "loading" && (
@@ -994,76 +990,33 @@ function UnfinishedMindmap({ chapters, progress, done, total }: { chapters: stri
   );
 }
 
-/* ================= Bản bị khóa (gói miễn phí) ================= */
+/* ================= Bản bị khóa (bản dùng thử: mindmap có trong gói môn) ================= */
 
-function LockedMindmap({
-  skeleton,
-  lessonCount,
-  canSwitch,
-  onUnlocked,
-}: {
-  skeleton: MapData;
-  lessonCount: number;
-  canSwitch: boolean;
-  onUnlocked: () => void;
-}) {
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const [order, setOrder] = useState<PaymentOrder | null>(null);
-
-  async function upgrade() {
-    setBusy(true);
-    setMessage("");
-    try {
-      const response = canSwitch
-        ? await fetch(`${API_URL}/api/account/plan`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ plan: "pro" }),
-          })
-        : await fetch(`${API_URL}/api/payments/checkout`, { method: "POST" });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result?.detail || tx("Chưa nâng cấp được."));
-      if (canSwitch) onUnlocked();
-      else setOrder(result as PaymentOrder);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : tx("Chưa nâng cấp được."));
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function LockedMindmap({ skeleton, lessonCount }: { skeleton: MapData; lessonCount: number; canSwitch?: boolean; onUnlocked?: () => void }) {
   return (
-    <div className={`relative overflow-hidden rounded-2xl ${order ? "min-h-[600px]" : ""}`}>
+    <div className="relative overflow-hidden rounded-2xl">
       {/* Khung cây thật (dựng từ đề mục tài liệu, không gọi AI) được làm mờ */}
       <div aria-hidden="true" className="pointer-events-none select-none opacity-70 blur-[6px]">
         <MindmapCanvas data={skeleton} placeholder />
       </div>
       <div className="absolute inset-0 flex items-center justify-center bg-white/35 p-4">
-        {order ? (
-          <PaymentPanel order={order} onCancel={() => setOrder(null)} onPaid={onUnlocked} />
-        ) : (
         <div className="w-full max-w-[360px] rounded-[22px] border-2 border-[var(--sp-purple-deep)] bg-white px-6 py-6 text-center shadow-[5px_5px_0_var(--sp-pink)]">
           <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--sp-pink-bg)] text-[var(--sp-pink-dark)]">
             <IconLock size={22} />
           </span>
-          <p className="mt-3 text-[18px] font-extrabold text-[var(--sp-ink)]">{tx("Mindmap có trong gói Pro")}</p>
+          <p className="mt-3 text-[18px] font-extrabold text-[var(--sp-ink)]">{tx("Mindmap có trong gói môn")}</p>
           <p className="mt-1.5 text-[14px] leading-6 text-[var(--sp-text-2)]">
-            {tx("Có {0} bài trong sơ đồ này. Nâng cấp để xem cây kiến thức theo đề mục, ý trọng tâm và các ý liên quan, ôn lại cả chương chỉ trong vài phút.", [lessonCount])}
+            {tx("Bản dùng thử chưa có mindmap. Mua gói môn để xem cây kiến thức {0} bài của môn này, ôn lại cả môn chỉ trong vài phút.", [lessonCount])}
           </p>
           <button
             type="button"
-            disabled={busy}
-            onClick={() => void upgrade()}
-            className="sp-btn sp-btn-primary mt-4 w-full justify-center py-2.5 text-sm disabled:opacity-60"
+            onClick={() => window.dispatchEvent(new CustomEvent(OPEN_PLANS_EVENT))}
+            className="sp-btn sp-btn-primary mt-4 w-full justify-center py-2.5 text-sm"
           >
             <Sparkle size={14} />
-            {busy ? tx("Đang nâng cấp…") : canSwitch ? tx("Nâng cấp lên Pro (chế độ thử)") : tx("Nâng cấp lên Pro")}
+            {tx("Xem gói học")}
           </button>
-          {message && <p className="mt-2 text-[12px] font-semibold text-[var(--sp-pink-dark)]">{message}</p>}
         </div>
-        )}
       </div>
     </div>
   );

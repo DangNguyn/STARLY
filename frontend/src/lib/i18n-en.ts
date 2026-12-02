@@ -2417,4 +2417,8 @@ export const EN: Record<string, string> = {
   "{0} đã được kích hoạt. Hoá đơn đã gửi vào Gmail của bạn.": "{0} is activated. The receipt was sent to your Gmail.",
   "Bắt đầu học": "Start studying",
   "Gói ôn {0} đã mở: {1} buổi đã vào lịch. Hoá đơn đã gửi vào Gmail của bạn.": "The {0} pack is open: {1} sessions are on your schedule. The receipt was sent to your Gmail.",
+  // Bỏ gói Pro cũ (03/12/2026)
+  "Mindmap có trong gói môn": "Mind maps come with course plans",
+  "Bản dùng thử chưa có mindmap. Mua gói môn để xem cây kiến thức {0} bài của môn này, ôn lại cả môn chỉ trong vài phút.": "The trial doesn't include mind maps. Buy a course plan to see the knowledge tree of this course's {0} lessons and review it all in minutes.",
+  "Xem gói học": "See plans",
 };

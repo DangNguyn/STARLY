@@ -26,68 +26,32 @@ from claude_client import generate_structured, is_claude_configured
 from supabase_client import supabase
 from content_language import language_rule, plan_language
 from auth import current_user_id
-from payments import has_paid_pro, router as payments_router
+from payments import router as payments_router
 
 router = APIRouter()
 # Thanh toán Pro đi chung router gói tài khoản
 router.include_router(payments_router)
 
 BASE_DIR = Path(__file__).resolve().parent
-ACCOUNT_FILE = BASE_DIR / "account_settings.json"
 CACHE_DIR = BASE_DIR / ".mindmap_cache"
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
 
 
 # ==============================
-# GÓI TÀI KHOẢN (free / pro)
+# QUYỀN XEM MINDMAP (03/12/2026: bỏ gói Pro cũ)
+# Mindmap có trong mọi gói môn đã mua; bản dùng thử chưa có. "pro"/"free" giữ làm tên nội bộ cho giao diện.
 # ==============================
 
-def _read_account() -> dict:
-    try:
-        return json.loads(ACCOUNT_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
 def get_user_plan() -> str:
-    # Mỗi tài khoản một gói riêng: {"users": {"<user_id>": "pro"}}
-    user_id = current_user_id()
-    plan = (_read_account().get("users") or {}).get(user_id) or os.getenv("DEFAULT_PLAN", "free")
-    if str(plan).lower() == "pro" or has_paid_pro(user_id):
-        return "pro"
-    from billing import full_access  # đã mua gói môn (không phải dùng thử) thì mở mindmap
+    from billing import full_access
 
-    if full_access(user_id):
-        return "pro"
-    return "free"
-
-
-def _can_switch_plan() -> bool:
-    # Chỉ dùng khi phát triển/thử nghiệm. Khi có thanh toán thật thì tắt đi.
-    return os.getenv("ALLOW_PLAN_SWITCH", "false").lower() in ("1", "true", "yes")
-
-
-class PlanUpdate(BaseModel):
-    plan: str = Field(pattern="^(free|pro)$")
+    return "pro" if full_access(current_user_id()) else "free"
 
 
 @router.get("/api/account/plan")
 def read_plan():
-    return {"plan": get_user_plan(), "can_switch": _can_switch_plan()}
-
-
-@router.put("/api/account/plan")
-def update_plan(payload: PlanUpdate):
-    if not _can_switch_plan():
-        raise HTTPException(
-            status_code=403,
-            detail="Chưa mở thanh toán. Bật ALLOW_PLAN_SWITCH=true trong .env để thử gói Pro khi phát triển.",
-        )
-    data = _read_account()
-    data.setdefault("users", {})[current_user_id()] = payload.plan
-    ACCOUNT_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"plan": payload.plan, "can_switch": True}
+    return {"plan": get_user_plan(), "can_switch": False}
 
 
 # ==============================
@@ -574,7 +538,7 @@ def chapter_mindmap(exam_plan_id: str, payload: MindmapRequest):
             for chapter, topics in loaded
         ] if payload.scope == "subject" else _fallback_tree(loaded[0][1])
         central = _subject_name(exam_plan_id) if payload.scope == "subject" else _chapter_label(payload.chapter)[1]
-        return {**base, "locked": True, "can_switch": _can_switch_plan(), "skeleton": {"central": central, "tree": skeleton}}
+        return {**base, "locked": True, "can_switch": False, "skeleton": {"central": central, "tree": skeleton}}
 
     if payload.scope == "chapter":
         return {**base, "locked": False, "data": _chapter_data(exam_plan_id, payload.chapter, loaded[0][1])}
