@@ -22,6 +22,7 @@ def upload():
 ai_calls = []
 main._require_claude = lambda: ai_calls.append("health")
 main.build_outline = lambda chunks: ai_calls.append("outline") or []
+main.billing.require_credit = lambda *args, **kwargs: None  # test này chỉ kiểm tra AI, không kiểm tra lượt
 
 with acting_as("u1"):
     free = main.preview_material_outline(file=upload(), detect_chapters=False)

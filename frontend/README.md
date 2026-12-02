@@ -44,3 +44,8 @@ python -m uvicorn main:app --reload --port 8000
 
 Lệnh gửi mail
 python send_trial_codes.py form.csv
+
+
+
+WEB DEPLOY 
+https://starly-8eso.onrender.com

@@ -280,9 +280,9 @@ export async function loadShareables(): Promise<Shareable[]> {
     list("/api/flashcard-decks").catch(() => []),
     list("/api/quizzes").catch(() => []),
   ]);
-  const subjectName = new Map(subjects.map((s) => [str(s.id), str(s.name)]));
-  const planSubject = new Map(plans.map((p) => [str(p.id), subjectName.get(str(p.subject_id)) || str(p.title) || "Môn học"]));
-  const topicPlan = new Map(topics.map((t) => [str(t.id), str(t.exam_plan_id)]));
+  const subjectName = new Map<string, string>(subjects.map((s): [string, string] => [str(s.id), str(s.name)]));
+  const planSubject = new Map<string, string>(plans.map((p): [string, string] => [str(p.id), subjectName.get(str(p.subject_id)) || str(p.title) || "Môn học"]));
+  const topicPlan = new Map<string, string>((topics as Row[]).map((t): [string, string] => [str(t.id), str(t.exam_plan_id)]));
   const out: Shareable[] = [];
 
   // Flashcard: gom theo kế hoạch ôn thi (qua chủ đề) và theo bộ thẻ tự tải lên

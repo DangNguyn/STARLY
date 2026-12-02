@@ -1,4 +1,6 @@
 """Thư "sắp mất chuỗi": gửi khi còn ≤ 3 giờ tới hạn 24 giờ, mỗi hạn chót một lần. Chạy: python test_streak_mail.py"""
+import os
+import tempfile
 from datetime import datetime, timedelta
 
 import email_notifications as en
@@ -42,5 +44,5 @@ store["streak_enabled"] = True
 status.update(alive=False)
 run(datetime(2026, 12, 5, 20, 0, tzinfo=VN))  # chuỗi đã đứt: không nhắc
 assert len(sent) == 2
-open("/tmp/streak_mail.html", "w").write(sent[0][2])
+open(os.path.join(tempfile.gettempdir(), "streak_mail.html"), "w", encoding="utf-8").write(sent[0][2])
 print("OK: thư nhắc giữ chuỗi")

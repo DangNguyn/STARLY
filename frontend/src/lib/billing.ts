@@ -178,8 +178,9 @@ function demoPay(): string | null {
     }
     return null;
   }
+  if (order.product.startsWith("pack:")) return null; // gói ôn soạn sẵn: không có mã kích hoạt
   const code = demoCode();
-  demo.issued.push({ code, product: order.product, used: false });
+  demo.issued.push({ code, product: order.product as CourseCode, used: false });
   return code;
 }
 
