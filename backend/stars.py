@@ -447,3 +447,26 @@ def claim_stars(body: ClaimBody):
     except Exception as error:
         log.exception("Không nhận được sao")
         raise HTTPException(status_code=500, detail=f"Không nhận được sao: {error}")
+
+
+# ---------- giờ đọc bài (giữ chuỗi) ----------
+# Trang Tài liệu gửi nhịp "đang đọc" mỗi PING_EVERY giây khi tab đang mở và người dùng có thao tác.
+# Máy chủ tự đo khoảng cách giữa 2 nhịp (tối đa PING_MAX giây) nên không tự cộng giờ được.
+PING_EVERY = 15
+PING_MAX = 30
+_last_ping: dict[str, datetime] = {}
+
+
+@router.post("/study-ping")
+def study_ping():
+    user_id = current_user_id()
+    now = datetime.now(timezone.utc)
+    last = _last_ping.get(user_id)
+    _last_ping[user_id] = now
+    credited = 0
+    if last is not None:
+        gap = (now - last).total_seconds()
+        if 0 < gap <= PING_MAX * 2:
+            credited = int(min(gap, PING_MAX))
+    record_study_seconds(user_id, credited, now)
+    return {"credited_seconds": credited, "every": PING_EVERY}

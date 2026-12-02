@@ -2,7 +2,7 @@
  * Sao Starly (backend/stars.py): sao được tính lại từ dữ liệu học thật mỗi lần tải,
  * người dùng không tự cộng được. Dùng chung giữa nút ⭐ ở thanh trên và bảng Sao Starly.
  */
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { API_URL } from "@/lib/api";
 
 export type StarTask = {
@@ -158,4 +158,28 @@ export function resetStars() {
   snapshotVersion += 1;
   snapshot = { data: null, error: false };
   listeners.forEach((listener) => listener());
+}
+
+/* Giữ chuỗi: đang đọc bài thì 15 giây gửi một nhịp (chỉ khi tab đang mở và có thao tác trong 1 phút qua).
+   Máy chủ đo khoảng cách giữa các nhịp nên đọc khoảng 30 giây là đủ giữ chuỗi hôm nay. */
+export function useStudyPing(active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    let lastInput = Date.now();
+    const mark = () => {
+      lastInput = Date.now();
+    };
+    const events = ["pointermove", "pointerdown", "keydown", "scroll", "touchstart", "wheel"] as const;
+    events.forEach((name) => window.addEventListener(name, mark, { passive: true, capture: true }));
+    const ping = () => {
+      if (document.visibilityState !== "visible" || Date.now() - lastInput > 60_000) return;
+      void fetch(`${API_URL}/api/stars/study-ping`, { method: "POST" }).catch(() => undefined);
+    };
+    ping();
+    const timer = window.setInterval(ping, 15_000);
+    return () => {
+      window.clearInterval(timer);
+      events.forEach((name) => window.removeEventListener(name, mark, { capture: true }));
+    };
+  }, [active]);
 }
