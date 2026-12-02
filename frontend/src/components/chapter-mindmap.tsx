@@ -2,7 +2,7 @@
 
 import { tx } from "@/lib/i18n";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { IconChevronLeft, IconChevronRight, IconLock, Sparkle } from "@/components/icons";
+import { IconLock, Sparkle } from "@/components/icons";
 import PaymentPanel, { type PaymentOrder } from "@/components/payment-panel";
 
 /*
@@ -19,6 +19,9 @@ type TreeNode = { title: string; tag?: string | null; star?: boolean; topic_ids?
 type MapData = { central: string; tag?: string | null; tree: TreeNode[]; links: { from: number[]; to: number[]; label: string }[] };
 type Response = {
   locked: boolean;
+  /* "unfinished": chưa học xong cả môn nên chưa có mindmap */
+  reason?: string;
+  progress?: { done: number; total: number };
   can_switch?: boolean;
   chapters?: string[];
   lessons: { id: string; name: string; pages: number[] }[];
@@ -814,8 +817,8 @@ const PROGRESS_DOT: Record<ChapterProgress, string> = {
 };
 
 /*
- * Một khung duy nhất cho cả môn (demo duyệt 28/11/2026): thanh chọn "Cả môn" + từng chương theo thứ tự học,
- * chỉ tải mindmap của lựa chọn hiện tại (không gọi AI cho mọi chương cùng lúc). Môn 1 chương thì ẩn thanh chọn.
+ * Chỉ còn MỘT mindmap tổng hợp cả môn (demo duyệt 02/12/2026): bỏ mindmap riêng từng chương.
+ * Mindmap mở khi học xong mọi buổi của môn; trước đó hiện tiến độ từng chương và số buổi còn lại.
  */
 export default function ChapterMindmap({
   planId,
@@ -835,12 +838,10 @@ export default function ChapterMindmap({
 }) {
   const [state, setState] = useState<State>({ status: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
-  const multi = chapters.length > 1;
-  const [selected, setSelected] = useState(() => Math.max(multi ? -1 : 0, Math.min(initial, chapters.length - 1)));
-  const scope: Scope = selected < 0 ? "subject" : "chapter";
-  const chapter = chapters[Math.max(0, selected)] || "";
-  const { label, title } = chapterParts(chapter, Math.max(0, selected));
-  const chipsRef = useRef<HTMLDivElement>(null);
+  void initial;
+  const scope = "subject" as Scope;
+  const chapter = chapters[0] || "";
+  const { label, title } = chapterParts(chapter, 0);
 
   useEffect(() => {
     if (!chapter) return;
@@ -863,19 +864,6 @@ export default function ChapterMindmap({
     };
   }, [planId, chapter, scope, reloadKey]);
 
-  // Đưa nút đang chọn vào giữa thanh (chỉ cuộn thanh, không cuộn cả trang)
-  useEffect(() => {
-    const box = chipsRef.current;
-    const chip = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (!box || !chip) return;
-    box.scrollTo({ left: chip.offsetLeft - box.offsetLeft - (box.clientWidth - chip.offsetWidth) / 2, behavior: "smooth" });
-  }, [selected]);
-
-  const choose = (index: number) => {
-    if (index === selected || index < -1 || index >= chapters.length) return;
-    setState({ status: "loading" });
-    setSelected(index);
-  };
   const reload = () => {
     setState({ status: "loading" });
     setReloadKey((value) => value + 1);
@@ -884,10 +872,7 @@ export default function ChapterMindmap({
   const mapData: MapData | null = response?.data
     ? { central: response.data.central, tag: scope === "chapter" ? label : null, tree: response.data.tree || [], links: response.data.links || [] }
     : null;
-  const shortName = (name: string) => {
-    const text = chapterParts(name).title;
-    return text.length > 22 ? `${text.slice(0, 21)}…` : text;
-  };
+  const unfinished = response?.reason === "unfinished";
 
   return (
     <section
@@ -913,73 +898,6 @@ export default function ChapterMindmap({
         </span>
       </div>
 
-      {multi && (
-        <div className="mb-4 flex min-w-0 items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => choose(selected - 1)}
-            disabled={selected < 0}
-            aria-label={tx("Chương trước")}
-            className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-[var(--sp-line)] bg-white text-[var(--sp-purple-deep)] disabled:opacity-35 sm:flex"
-          >
-            <IconChevronLeft size={16} />
-          </button>
-          <div
-            ref={chipsRef}
-            role="group"
-            aria-label={tx("Phạm vi mindmap")}
-            className="flex min-w-0 flex-1 gap-2 overflow-x-auto px-0.5 pb-1.5 pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            <button
-              type="button"
-              aria-pressed={selected < 0}
-              onClick={() => choose(-1)}
-              className={`flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border-2 px-3.5 text-[13.5px] font-bold ${
-                selected < 0
-                  ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white shadow-[2px_2px_0_var(--sp-peri)]"
-                  : "border-dashed border-[var(--sp-peri)] bg-white text-[var(--sp-peri)] hover:bg-[var(--sp-lav)]"
-              }`}
-            >
-              <Sparkle size={12} />
-              {tx("Cả môn")}
-            </button>
-            {chapters.map((name, index) => {
-              const active = index === selected;
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  aria-pressed={active}
-                  title={name}
-                  onClick={() => choose(index)}
-                  className={`flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border-2 px-3.5 text-[13.5px] ${
-                    active
-                      ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white shadow-[2px_2px_0_var(--sp-peri)]"
-                      : "border-[var(--sp-line)] bg-white text-[var(--sp-text-2)] hover:border-[var(--sp-lav-line)] hover:bg-[var(--sp-lav)]"
-                  }`}
-                >
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${PROGRESS_DOT[progress[index] || "todo"]}`} />
-                  <b className={active ? "text-white" : "text-[var(--sp-ink)]"}>{chapterParts(name, index).label}</b>
-                  <span>· {shortName(name)}</span>
-                </button>
-              );
-            })}
-          </div>
-          <button
-            type="button"
-            onClick={() => choose(selected + 1)}
-            disabled={selected >= chapters.length - 1}
-            aria-label={tx("Chương sau")}
-            className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-[var(--sp-line)] bg-white text-[var(--sp-purple-deep)] disabled:opacity-35 sm:flex"
-          >
-            <IconChevronRight size={16} />
-          </button>
-          <span className="hidden w-[64px] shrink-0 text-right text-[13px] text-[var(--sp-muted)] sm:block">
-            {selected < 0 ? tx("Cả môn") : `${selected + 1} / ${chapters.length}`}
-          </span>
-        </div>
-      )}
-
       {state.status === "loading" && (
         <div className="rounded-2xl bg-[var(--sp-surface-2)] px-5 py-10 text-center text-sm text-[var(--sp-muted)]">
           <Sparkle size={20} className="sp-twinkle mx-auto mb-2 text-[var(--sp-pink)]" />
@@ -996,7 +914,11 @@ export default function ChapterMindmap({
         </div>
       )}
 
-      {response &&
+      {response && unfinished && (
+        <UnfinishedMindmap chapters={chapters} progress={progress} done={response.progress?.done ?? 0} total={response.progress?.total ?? 0} />
+      )}
+
+      {response && !unfinished &&
         (response.locked || !mapData ? (
           <LockedMindmap
             skeleton={{
@@ -1013,6 +935,62 @@ export default function ChapterMindmap({
           <MindmapCanvas key={`${scope}-${chapter}`} data={mapData} onOpenTopic={onOpenTopic} />
         ))}
     </section>
+  );
+}
+
+/* ================= Chưa học xong môn: chưa có mindmap ================= */
+
+function UnfinishedMindmap({ chapters, progress, done, total }: { chapters: string[]; progress: ChapterProgress[]; done: number; total: number }) {
+  const left = Math.max(0, total - done);
+  const percent = total ? Math.round((done / total) * 100) : 0;
+  return (
+    <div className="grid gap-5 rounded-2xl border-2 border-dashed border-[#c9bfe0] bg-[#f7f5fb] p-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] sm:p-7">
+      <div className="flex flex-col items-center justify-center text-center">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/mascot/starly/read.png" alt="" width={150} height={141} className="h-auto w-[150px]" />
+        <span className="mt-2 flex h-11 w-11 items-center justify-center rounded-2xl bg-white text-[var(--sp-purple-deep)]">
+          <IconLock size={20} />
+        </span>
+        <p className="mt-2 text-[19px] font-extrabold text-[var(--sp-purple-deep)]">{tx("Học xong cả môn để mở mindmap")}</p>
+        <p className="mt-1.5 max-w-[380px] text-[14px] leading-6 text-[var(--sp-text-2)]">
+          {tx("Starly gom toàn bộ {0} chương thành một mindmap tổng hợp để bạn ôn lại trước khi thi.", [chapters.length])}{" "}
+          {left > 0 ? <b>{tx("Còn {0} buổi nữa thôi!", [left])}</b> : null}
+        </p>
+      </div>
+      <div className="flex flex-col gap-2.5">
+        <div className="flex items-center justify-between text-[13px] font-semibold text-[var(--sp-text-2)]">
+          <span>{tx("Đã học {0}/{1} buổi", [done, total])}</span>
+          <span>{percent}%</span>
+        </div>
+        <div className="h-2.5 overflow-hidden rounded-full bg-[var(--sp-line)]">
+          <div className="h-full rounded-full bg-[var(--sp-peri)]" style={{ width: `${percent}%` }} />
+        </div>
+        <ol className="mt-1 flex flex-col gap-2">
+          {chapters.map((name, index) => {
+            const state = progress[index] || "todo";
+            const { label, title } = chapterParts(name, index);
+            return (
+              <li key={name} className="flex items-center gap-2.5 rounded-[14px] border-[1.5px] border-[var(--sp-line)] bg-white px-3 py-2">
+                <span
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-[1.5px] text-[12.5px] font-extrabold ${
+                    state === "done"
+                      ? "border-emerald-700 bg-emerald-50 text-emerald-700"
+                      : state === "now"
+                        ? "border-[var(--sp-pink)] bg-[var(--sp-pink-bg)] text-[var(--sp-pink-dark)]"
+                        : "border-[#c9bfe0] bg-white text-[var(--sp-muted)]"
+                  }`}
+                >
+                  {state === "done" ? "✓" : index + 1}
+                </span>
+                <span className="min-w-0 text-[13.5px] leading-snug">
+                  <b className="text-[var(--sp-purple-deep)]">{label}</b> <span className="text-[var(--sp-text-2)]">· {title}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </div>
   );
 }
 

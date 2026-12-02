@@ -60,7 +60,10 @@ export type Product = {
   badge?: string;
 };
 
-export type OrderRequest = { product: CourseCode } | { product: "addon_100"; exam_plan_id: string; quantity: number };
+export type OrderRequest =
+  | { product: CourseCode; use_voucher?: boolean }
+  | { product: "addon_100"; exam_plan_id: string; quantity: number }
+  | { product: `pack:${string}` }; // gói ôn soạn sẵn (backend/study_packs.py)
 
 export type Order = {
   code: string;
@@ -68,8 +71,10 @@ export type Order = {
   status: "pending" | "paid" | "expired" | "review";
   qr_url: string | null;
   expires_at: string | null;
-  /* Máy chủ chạy ở máy (localhost): bấm thanh toán là xong, không hiện QR */
+  /* BILLING_ALLOW_SIMULATE=true (chạy thử trên máy): dưới QR có thêm nút "Chạy thử: ngân hàng báo đã nhận tiền" */
   simulate?: boolean;
+  /* Số tiền đã giảm nhờ phiếu đổi bằng sao */
+  discount?: number;
 };
 
 export type RedeemResult = {
@@ -220,7 +225,10 @@ export async function fetchWallet(): Promise<Wallet | null> {
   if (BILLING_DEMO) return demoCopy();
   try {
     const result = await call<{ data: Wallet }>("/me");
-    return result.data;
+    const wallet = result.data;
+    // Backend cũ chỉ trả "locked": suy ra has_access để không khoá nhầm tài khoản đã kích hoạt gói
+    if (typeof wallet.has_access !== "boolean") wallet.has_access = wallet.locked !== true;
+    return wallet;
   } catch (error) {
     const status = (error as { status?: number }).status;
     if (status === 404) return null;

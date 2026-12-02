@@ -19,6 +19,7 @@ Cấu hình trong .env:
 
 from __future__ import annotations
 
+import base64
 import email
 import hashlib
 import html
@@ -74,6 +75,7 @@ DEFAULT_SETTINGS = {
     "daily_enabled": True,
     "daily_hour": 7,
     "weak_enabled": True,
+    "streak_enabled": True,
     "disabled_reason": None,
     "pending": None,
     "last_sent": {},
@@ -273,6 +275,7 @@ def public_settings(settings: dict) -> dict:
         "daily_enabled": bool(settings.get("daily_enabled")),
         "daily_hour": int(settings.get("daily_hour") or 7),
         "weak_enabled": bool(settings.get("weak_enabled", True)),
+        "streak_enabled": bool(settings.get("streak_enabled", True)),
         "disabled_reason": settings.get("disabled_reason"),
         "pending_email": pending.get("email"),
         "gmail_configured": gmail_configured(),
@@ -302,6 +305,94 @@ def _hash_code(code: str) -> str:
 # Gửi thư
 # ============================================================
 
+SENDER_NAME = "STARLY"
+
+# ---------- Ảnh trong thư: logo STARLY và Starly (chú khỉ) ----------
+# Mẫu thư ghi src="starly-img:<tên>". Lúc gửi lấy ảnh theo thứ tự: MAIL_ASSET_BASE → APP_URL (nếu không phải
+# localhost) → Supabase Storage (tự tải lên kho công khai "mail-assets") → cuối cùng mới gắn ảnh vào thư (cid).
+MAIL_ASSETS = {
+    "logo": ("logo.png", "/brand/starly-icon.png"),
+    "starly": ("starly.png", "/brand/pilot-wave.png"),
+}
+_IMG_TOKEN = re.compile(r"starly-img:([a-z]+)")
+_IMG_TAG = re.compile(r"<img[^>]*starly-img:[^>]*>")
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "[::1]")
+
+
+def mail_img(name: str) -> str:
+    return f"starly-img:{name}"
+
+
+MAIL_BUCKET = "mail-assets"
+_storage_base: str | None = None
+_storage_failed_at = 0.0
+
+
+def _storage_asset_base() -> str | None:
+    """Đưa logo + Starly lên Supabase Storage (kho công khai "mail-assets") một lần, trả về địa chỉ gốc.
+    Nhờ vậy chạy ở máy (localhost) thư vẫn có ảnh mà không phải gắn tệp đính kèm."""
+    global _storage_base, _storage_failed_at
+    if _storage_base:
+        return _storage_base
+    if time.time() - _storage_failed_at < 600:
+        return None
+    url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+    if not url:
+        return None
+    try:
+        storage = supabase.storage
+        try:
+            storage.get_bucket(MAIL_BUCKET)
+        except Exception:
+            storage.create_bucket(MAIL_BUCKET, options={"public": True})
+        bucket = storage.from_(MAIL_BUCKET)
+        for name, (filename, web_path) in MAIL_ASSETS.items():
+            data = _asset_bytes(name)
+            options = {"content-type": "image/png", "cache-control": "86400", "upsert": "true"}
+            try:
+                bucket.upload(web_path.lstrip("/"), data, options)
+            except Exception:
+                bucket.update(web_path.lstrip("/"), data, {"content-type": "image/png", "cache-control": "86400"})
+        _storage_base = f"{url}/storage/v1/object/public/{MAIL_BUCKET}"
+        return _storage_base
+    except Exception as error:
+        _storage_failed_at = time.time()
+        print(f"Không đưa được ảnh thư lên Supabase Storage, dùng ảnh gắn trong thư: {error}")
+        return None
+
+
+def _asset_base() -> str | None:
+    custom = (os.getenv("MAIL_ASSET_BASE") or "").strip().rstrip("/")
+    if custom:
+        return custom
+    base = _app_url()
+    if not any(host in base for host in _LOCAL_HOSTS):
+        return base
+    return _storage_asset_base()
+
+
+def _asset_bytes(name: str) -> bytes:
+    return (Path(__file__).with_name("mail_assets") / MAIL_ASSETS[name][0]).read_bytes()
+
+
+def _resolve_images(html_body: str, inline_ok: bool) -> tuple[str, dict[str, bytes]]:
+    """Thay starly-img:<tên> bằng địa chỉ ảnh công khai, hoặc cid:<tên> kèm ảnh gắn trong thư."""
+    names = set(_IMG_TOKEN.findall(html_body))
+    if not names:
+        return html_body, {}
+    base = _asset_base()
+    if base:
+        custom = (os.getenv("MAIL_IMAGE_URL") or "").strip()
+        def url(match: re.Match) -> str:
+            name = match.group(1)
+            return custom if name == "starly" and custom else base + MAIL_ASSETS[name][1]
+        return _IMG_TOKEN.sub(url, html_body), {}
+    if not inline_ok:  # Brevo không gắn ảnh cid được: bỏ ảnh, chữ STARLY vẫn còn
+        return _IMG_TAG.sub("", html_body), {}
+    inline = {name: _asset_bytes(name) for name in names if name in MAIL_ASSETS}
+    return _IMG_TOKEN.sub(lambda m: f"cid:{m.group(1)}", html_body), inline
+
+
 def send_email(to: str, subject: str, html_body: str, text_body: str) -> None:
     if not gmail_configured():
         raise RuntimeError(
@@ -310,22 +401,28 @@ def send_email(to: str, subject: str, html_body: str, text_body: str) -> None:
 
     script_url, script_secret = _apps_script_settings()
     if script_url and script_secret:
-        _send_apps_script(script_url, script_secret, to, subject, html_body, text_body)
+        body, inline = _resolve_images(html_body, inline_ok=True)
+        _send_apps_script(script_url, script_secret, to, subject, body, text_body, inline)
         return
 
     brevo_key, brevo_sender = _brevo_settings()
     if brevo_key and brevo_sender:
-        _send_brevo(brevo_key, brevo_sender, to, subject, html_body, text_body)
+        body, _ = _resolve_images(html_body, inline_ok=False)
+        _send_brevo(brevo_key, brevo_sender, to, subject, body, text_body)
         return
 
     sender, password = _gmail_credentials()
 
+    body, inline = _resolve_images(html_body, inline_ok=True)
     message = EmailMessage()
     message["Subject"] = subject
-    message["From"] = formataddr(("Starly", sender))
+    message["From"] = formataddr((SENDER_NAME, sender))
     message["To"] = to
     message.set_content(text_body)
-    message.add_alternative(html_body, subtype="html")
+    message.add_alternative(body, subtype="html")
+    html_part = message.get_payload()[-1]
+    for name, data in inline.items():
+        html_part.add_related(data, "image", "png", cid=f"<{name}>", filename=MAIL_ASSETS[name][0])
 
     # Thử cổng 465 (SSL) trước; nếu mạng / phần mềm diệt virus cắt kết nối thì thử cổng 587 (STARTTLS).
     # Mỗi cách thử tối đa 2 lần vì Gmail đôi khi đóng kết nối giữa chừng.
@@ -352,9 +449,12 @@ def send_email(to: str, subject: str, html_body: str, text_body: str) -> None:
     )
 
 
-def _send_apps_script(url: str, secret: str, to: str, subject: str, html_body: str, text_body: str) -> None:
+def _send_apps_script(url: str, secret: str, to: str, subject: str, html_body: str, text_body: str,
+                      inline: dict[str, bytes] | None = None) -> None:
+    # inline: ảnh gắn trong thư (cid). Cần bản apps_script_mailer.gs mới (có inlineImages).
     payload = json.dumps({
-        "secret": secret, "to": to, "subject": subject, "html": html_body, "text": text_body,
+        "secret": secret, "to": to, "subject": subject, "html": html_body, "text": text_body, "name": SENDER_NAME,
+        "inline": {name: base64.b64encode(data).decode("ascii") for name, data in (inline or {}).items()},
     }).encode("utf-8")
     request = urllib.request.Request(
         url, data=payload, method="POST", headers={"Content-Type": "application/json"}
@@ -388,7 +488,7 @@ def _send_apps_script(url: str, secret: str, to: str, subject: str, html_body: s
 
 def _send_brevo(api_key: str, sender: str, to: str, subject: str, html_body: str, text_body: str) -> None:
     payload = json.dumps({
-        "sender": {"name": "Starly", "email": sender},
+        "sender": {"name": SENDER_NAME, "email": sender},
         "to": [{"email": to}],
         "subject": subject,
         "htmlContent": html_body,
@@ -472,16 +572,27 @@ def _layout(title: str, intro: str, blocks: list[str], button: tuple[str, str] |
 <tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
   style="max-width:560px;background:#fff;border:2px solid {PURPLE};border-radius:20px;overflow:hidden">
-  <tr><td style="background:{PURPLE};padding:22px 32px">
-    <div style="color:#ffd3e2;font-size:12px;font-weight:700;letter-spacing:1px">STUDYPILOT &#10022;</div>
-    <div style="color:#fff;font-size:22px;font-weight:800;margin-top:6px">{html.escape(title)}</div>
+  <tr><td style="background:{PURPLE};padding:18px 24px 18px 28px">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td valign="middle">
+        <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+          <td valign="middle"><img src="{mail_img('logo')}" width="34" height="34" alt="" style="display:block;border:0;border-radius:50%"></td>
+          <td valign="middle" style="padding-left:9px;color:#ffd3e2;font-size:15px;font-weight:800;letter-spacing:2px">STARLY</td>
+        </tr></table>
+        <div style="color:#fff;font-size:22px;font-weight:800;margin-top:12px;line-height:1.3">{html.escape(title)}</div>
+      </td>
+      <td valign="bottom" align="right" width="96" style="width:96px;padding-left:8px">
+        <img src="{mail_img('starly')}" width="92" alt="Starly" style="display:block;border:0;width:92px;height:auto">
+      </td>
+    </tr></table>
   </td></tr>
   <tr><td style="padding:24px 32px 8px;font-size:15px;line-height:1.6;color:#4d4366">{intro}</td></tr>
   {''.join(blocks)}
   {button_html}
   <tr><td style="padding:16px 32px;border-top:1px solid {LINE};font-size:12px;color:{MUTED}">
     Bạn nhận thư này vì đã bật thông báo học tập trong Starly.
-    Muốn tắt, mở app &rarr; biểu tượng chuông &rarr; Thông báo qua Gmail.
+    Muốn tắt, mở app &rarr; biểu tượng chuông &rarr; Thông báo qua Gmail.<br>
+    <span style="color:#a39db3">STARLY · Học đúng cách hơn mỗi ngày</span>
   </td></tr>
 </table>
 </td></tr></table></body></html>"""
@@ -658,7 +769,7 @@ def build_daily_digest(user_id: str, force: bool = False) -> tuple[str, str, str
         else "📚 Starly nhắc lịch học hôm nay"
     )
     html_body = _layout("Lịch học hôm nay", intro, blocks, ("Mở Starly", f"{app}/"))
-    text_body = "Starly - Hôm nay học gì?\n\n" + "\n".join(text_lines or ["Hôm nay không có bài theo lịch."]) + f"\n\n{app}/"
+    text_body = "STARLY - Hôm nay học gì?\n\n" + "\n".join(text_lines or ["Hôm nay không có bài theo lịch."]) + f"\n\n{app}/"
     return subject, html_body, text_body
 
 
@@ -817,7 +928,7 @@ def build_weak_review(user_id: str, force: bool = False) -> tuple[str, str, str]
     )
     html_body = _layout("Ôn lại phần còn yếu", intro, blocks, ("Xem đánh giá năng lực", f"{app}/weak-areas"))
     text_body = (
-        "Starly - Ôn lại phần còn yếu trước ngày thi\n\n"
+        "STARLY - Ôn lại phần còn yếu trước ngày thi\n\n"
         + "\n".join(text_lines or ["Chưa có bài nào dưới 80%."])
         + f"\n\n{app}/weak-areas"
     )
@@ -933,8 +1044,60 @@ def _run_for_user(user_id: str, now: datetime, check_bounce: bool) -> None:
             last_sent["weak"] = today
             save_settings(settings, user_id)
 
+    # Sắp mất chuỗi: còn ≤ 3 giờ tới hạn 24 giờ kể từ lần học gần nhất. Mỗi hạn chót gửi 1 lần.
+    if settings.get("streak_enabled", True) and time.time() >= _streak_checked.get(user_id, 0):
+        _streak_checked[user_id] = time.time() + STREAK_CHECK_SECONDS
+        from stars import streak_status
+
+        status = streak_status(user_id, now)
+        deadline = status.get("deadline")
+        if status.get("alive") and status.get("current", 0) >= 1 and deadline:
+            left = deadline - now
+            tag = deadline.isoformat()
+            if timedelta(0) < left <= STREAK_WARN_BEFORE and last_sent.get("streak") != tag:
+                if _send_scheduled(user_id, settings, "streak", lambda uid: build_streak_warning(status, now)):
+                    last_sent["streak"] = tag
+                    save_settings(settings, user_id)
+
     if check_bounce:
         check_bounces(user_id)
+
+
+STREAK_WARN_BEFORE = timedelta(hours=3)
+STREAK_CHECK_SECONDS = 10 * 60  # tính lại chuỗi mỗi 10 phút cho mỗi người (đỡ gọi Supabase)
+_streak_checked: dict[str, float] = {}
+
+
+def build_streak_warning(status: dict, now: datetime) -> tuple[str, str, str]:
+    """Thư "sắp mất chuỗi": hạn chót, đồng hồ còn lại, nút học 30 giây, nhắc thẻ đóng băng nếu có."""
+    deadline = status["deadline"].astimezone(VIETNAM_TZ)
+    left = max(timedelta(0), status["deadline"] - now)
+    hours, minutes = int(left.total_seconds() // 3600), int(left.total_seconds() % 3600 // 60)
+    days = int(status.get("current") or 0)
+    when = deadline.strftime("%H:%M") + (" tối nay" if deadline.date() == now.astimezone(VIETNAM_TZ).date() else " ngày mai")
+    last = ""
+    if status.get("last_at"):
+        moment = status["last_at"].astimezone(VIETNAM_TZ)
+        last = moment.strftime("%H:%M") + ("" if moment.date() == now.astimezone(VIETNAM_TZ).date() else " hôm qua")
+    subject = f"🔥 Chuỗi {days} ngày của bạn sắp mất, còn {hours} giờ {minutes:02d} phút"
+    intro = (
+        f"Lần cuối bạn học là <b>{html.escape(last)}</b>. Nếu tới <b>{html.escape(when)}</b> vẫn chưa vào học, "
+        f"chuỗi <b>{days} ngày</b> sẽ về 0.<br>Chỉ cần mở một bài học từ 30 giây là chuỗi được giữ thêm 24 giờ."
+    )
+    rows = [f"<b style=\"font-size:22px;color:{PINK}\">Còn {hours} giờ {minutes:02d} phút</b>"]
+    if status.get("freezes"):
+        rows.append(
+            f"Bạn đang có <b>{status['freezes']} thẻ Đóng băng chuỗi</b>. Nếu lỡ hẹn, thẻ sẽ tự dùng và chuỗi vẫn giữ nguyên."
+        )
+    else:
+        rows.append("Bận quá hôm nay? Đổi thẻ Đóng băng chuỗi (50 ⭐) ở Khu đổi sao, lỡ hẹn thẻ sẽ tự dùng.")
+    html_body = _layout(f"Chuỗi {days} ngày sắp tắt rồi!", intro, [_block("Giữ chuỗi", rows, PINK)],
+                        ("Học 30 giây để giữ chuỗi", _app_url() + "/study-materials"))
+    text_body = (
+        f"Chuỗi {days} ngày của bạn sắp mất. Lần học gần nhất: {last}. Học trước {when} để giữ chuỗi "
+        f"(còn {hours} giờ {minutes:02d} phút). Mở {_app_url()}/study-materials và học từ 30 giây."
+    )
+    return subject, html_body, text_body
 
 
 def _scheduler_loop() -> None:
@@ -984,6 +1147,7 @@ class SettingsUpdateRequest(BaseModel):
     daily_enabled: bool | None = None
     daily_hour: int | None = Field(default=None, ge=5, le=21)
     weak_enabled: bool | None = None
+    streak_enabled: bool | None = None
 
 
 @router.get("/settings")

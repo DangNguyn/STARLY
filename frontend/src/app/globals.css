@@ -354,8 +354,11 @@ main button[class*="bg-[#5B7FE3]"]:disabled {
   to { opacity: 1; transform: none; }
 }
 .sp-fade-in { animation: sp-fade-in 0.35s ease-out; }
+/* Popup bật ra (popup cảm ơn đã thanh toán) */
+@keyframes sp-pop-in { from { opacity: 0; transform: scale(.88); } to { opacity: 1; transform: scale(1); } }
+.sp-pop-in { animation: sp-pop-in 0.32s cubic-bezier(.2,.9,.3,1.2); }
 @media (prefers-reduced-motion: reduce) {
-  .sp-shake, .sp-fade-in { animation: none; }
+  .sp-shake, .sp-fade-in, .sp-pop-in { animation: none; }
 }
 
 /* ===== Cuốn sách đăng nhập / đăng ký ===== */
@@ -887,6 +890,16 @@ html.sp-theme-fade *::after {
 .sp-house-lamp { position: absolute; left: 9%; bottom: 28%; width: 40px; }
 .sp-house-plant { position: absolute; right: 7%; bottom: 26%; width: 52px; }
 .sp-house-rug { position: absolute; left: 50%; bottom: 6%; width: 62%; height: 15%; transform: translateX(-50%); border-radius: 50%; background: #fdedf3; border: 3px solid #e0457b; box-shadow: inset 0 0 0 8px #fff, inset 0 0 0 11px #f6c6d7; }
+/* Phụ kiện Nhà của Starly (đổi bằng sao): ảnh SVG ở public/mascot/house */
+.sp-house-acc { position: absolute; pointer-events: none; height: auto; transition: filter 0.5s, opacity 0.35s; }
+.sp-house-room.is-night .sp-house-glow { filter: drop-shadow(0 0 7px #ffe680) drop-shadow(0 0 18px #ffd84d); }
+.sp-house-sway { transform-origin: 50% 0; animation: sp-house-sway 3.4s ease-in-out infinite; }
+@keyframes sp-house-sway { 50% { transform: rotate(4deg); } }
+.sp-house-sky { position: absolute; inset: 0 0 40% 0; pointer-events: none; opacity: 0; transition: opacity 0.5s; z-index: 2; }
+.sp-house-room.is-night .sp-house-sky { opacity: 1; }
+.sp-house-sky i { position: absolute; width: 10px; height: 10px; background: #fff6c2; clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); animation: sp-house-twinkle 1.8s ease-in-out infinite; }
+@keyframes sp-house-twinkle { 50% { opacity: 0.25; transform: scale(0.7); } }
+@media (prefers-reduced-motion: reduce) { .sp-house-sway, .sp-house-sky i { animation: none; } }
 .sp-house-stage { position: absolute; left: 50%; bottom: 8%; transform: translateX(-50%); border: 0; background: none; padding: 0; cursor: pointer; z-index: 2; }
 .sp-house-bubble { position: absolute; right: 52%; bottom: 50%; z-index: 4; white-space: nowrap; background: #fff; border: 2px solid #3d3f8f; border-radius: 16px; padding: 8px 14px; font-weight: 700; font-size: 13.5px; color: #4a4fb8; box-shadow: 3px 3px 0 #3d3f8f; animation: sp-house-say 0.25s ease-out both; }
 @keyframes sp-house-say { from { opacity: 0; transform: translateY(6px); } }

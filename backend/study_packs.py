@@ -13,8 +13,8 @@ Quy ước:
   - Lịch: 2 tuần, mỗi tuần 2 buổi (ngày 0, 3, 7, 10 kể từ hôm kích hoạt, 19:00 giờ VN). Mở buổi theo thứ tự
     nộp bài như môn thường, không khoá theo ngày.
   - Hết hạn (expires_at): xem lại phần đã học được, không bắt đầu buổi mới (main.start_study_session).
-  - Thanh toán thật chưa có: chỉ kích hoạt được khi billing.simulate_allowed() (chạy trên máy).
-    Trên hosting trả 402 cho tới khi nối đơn SePay.
+  - Thanh toán: đơn SePay như gói môn (billing.create_order với product "pack:<id>", hiện QR). Ngân hàng báo
+    nhận đủ tiền → billing.apply_billing_payment gọi grant_pack() mở gói. /activate chỉ mở khi đã có đơn paid.
 
 Cần chạy supabase_study_packs.sql (cột exam_plans.source + bảng study_pack_purchases).
 """
@@ -49,7 +49,33 @@ SESSION_HOUR_VN = 19
 SETUP_HINT = (
     "Chưa tạo bảng gói ôn. Chạy file backend/supabase_study_packs.sql trong Supabase SQL Editor rồi thử lại."
 )
-NOT_FOR_SALE = "Gói ôn chưa mở thanh toán. Bạn quay lại sau nhé."
+NOT_PAID = "Bạn chưa thanh toán gói ôn này. Quét mã QR để mua, gói tự mở khi Starly nhận được tiền."
+PACK_PREFIX = "pack:"
+# Giá theo thời hạn gói (đồng bộ với frontend/src/lib/study-packs.ts)
+PACK_PRICES = {"2w": 39000}
+
+
+def pack_price(pack: dict) -> int:
+    import os
+
+    custom = (os.getenv("PACK_PRICE") or "").strip()
+    return int(custom) if custom.isdigit() else PACK_PRICES.get(str(pack.get("variant") or "2w"), 39000)
+
+
+def owns_pack(user_id: str, pack_id: str) -> bool:
+    try:
+        existing = _purchase(user_id, pack_id)
+    except Exception:
+        return False
+    return bool(existing and _plan_exists(user_id, existing.get("exam_plan_id")))
+
+
+def _paid_order(user_id: str, pack_id: str) -> bool:
+    rows = _retry(
+        lambda: supabase.table(billing.ORDERS).select("code").eq("user_id", user_id).eq("product", PACK_PREFIX + pack_id)
+        .eq("status", "paid").limit(1).execute()
+    ).data or []
+    return bool(rows)
 EXPIRED_REASON = "Gói ôn đã hết hạn: bạn vẫn xem lại được các buổi đã học, gia hạn để học tiếp buổi mới."
 
 _locks: dict[str, threading.Lock] = {}
@@ -415,15 +441,38 @@ def activate_pack(pack_id: str, request: ActivateRequest | None = None):
     variant = (request.variant if request else None) or "2w"
     if not pack or variant != pack.get("variant"):
         raise HTTPException(status_code=404, detail="Không tìm thấy gói ôn.")
-    if not billing.simulate_allowed():
-        raise HTTPException(status_code=402, detail=NOT_FOR_SALE)
+    try:
+        paid = _paid_order(user_id, pack_id)
+    except Exception as error:
+        log.warning("Không đọc được đơn gói ôn: %s", error)
+        paid = False
+    if not paid:
+        raise HTTPException(status_code=402, detail=NOT_PAID)
+    try:
+        result = grant_pack(user_id, pack_id)
+    except PackSetupError:
+        raise HTTPException(status_code=500, detail=SETUP_HINT)
+    except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error))
+    return result
 
+
+class PackSetupError(RuntimeError):
+    pass
+
+
+def grant_pack(user_id: str, pack_id: str) -> dict:
+    """Mở gói ôn cho người đã trả tiền (gọi từ webhook SePay và từ /activate). Gọi lại nhiều lần không tạo trùng."""
+    pack = load_pack(pack_id)
+    if not pack:
+        raise RuntimeError("Không tìm thấy gói ôn.")
+    variant = pack.get("variant") or "2w"
     with _user_lock(user_id):
         try:
             existing = _purchase(user_id, pack_id)
         except Exception as error:
             log.warning("Không đọc được %s: %s", PURCHASES, error)
-            raise HTTPException(status_code=500, detail=SETUP_HINT)
+            raise PackSetupError(SETUP_HINT)
 
         if existing and _plan_exists(user_id, existing.get("exam_plan_id")):
             return {"message": "Bạn đã có gói này.", "created": False, "data": _public(existing)}
@@ -433,9 +482,8 @@ def activate_pack(pack_id: str, request: ActivateRequest | None = None):
         except Exception as error:
             log.warning("Kích hoạt gói %s lỗi: %s", pack_id, error)
             if _setup_error(error):
-                raise HTTPException(status_code=500, detail=SETUP_HINT)
-            # Chỉ chạy được trên máy (simulate_allowed) nên hiện lý do thật để dễ sửa
-            raise HTTPException(status_code=500, detail=f"Chưa kích hoạt được gói: {str(error)[:300]}")
+                raise PackSetupError(SETUP_HINT)
+            raise RuntimeError(f"Chưa kích hoạt được gói: {str(error)[:300]}")
 
         record = {
             "user_id": user_id,
@@ -454,7 +502,7 @@ def activate_pack(pack_id: str, request: ActivateRequest | None = None):
         except Exception as error:
             log.warning("Không lưu được %s: %s", PURCHASES, error)
             result["_created"].rollback()
-            raise HTTPException(status_code=500, detail=SETUP_HINT)
+            raise PackSetupError(SETUP_HINT)
 
         data = _public(saved[0])
         data["first_session_id"] = result["session_ids"][0] if result["session_ids"] else None

@@ -1,3 +1,4 @@
+import os
 # Chạy: .venv-macos/bin/python test_study_packs.py
 # Gói ôn có sẵn: dữ liệu gói hợp lệ, kích hoạt sao chép đủ bài/buổi/bài kiểm tra, không làm lại được,
 # chỉ kích hoạt khi cho phép giả lập thanh toán, lỗi giữa chừng thì dọn sạch, hết hạn thì không mở buổi mới. Supabase giả.
@@ -71,16 +72,16 @@ db = {}
 fake = FakeDB(db)
 main.supabase = billing.supabase = study_packs.supabase = fake
 
-billing.simulate_allowed = lambda: False
 with acting_as("u"):
     try:
         study_packs.activate_pack("lich-su-dang")
-        raise AssertionError("chưa có thanh toán thật thì phải chặn")
+        raise AssertionError("chưa trả tiền (chưa có đơn paid) thì phải chặn")
     except HTTPException as error:
         assert error.status_code == 402
 assert not db.get("exam_plans")
 
-billing.simulate_allowed = lambda: True
+db.setdefault("billing_orders", []).append(
+    {"user_id": "u", "code": "SPPACK0001", "product": "pack:lich-su-dang", "status": "paid", "amount": 39000})
 study_packs.time.sleep = lambda _s: None
 FakeDB.flaky = 2  # Supabase ngắt kết nối 2 lần: tự thử lại, không tạo trùng
 with acting_as("u"):
@@ -137,13 +138,14 @@ with acting_as("u"):
 assert study_packs.owns_any_pack("u") is False
 
 # Tài khoản khác kích hoạt cùng gói: đường dẫn tài liệu không trùng
+db["billing_orders"].append({"user_id": "w", "code": "SPPACK0002", "product": "pack:lich-su-dang", "status": "paid", "amount": 39000})
 with acting_as("w"):
     study_packs.activate_pack("lich-su-dang")
 paths = [m["storage_path"] for m in db["study_materials"]]
 assert len(paths) == 2 and len(set(paths)) == 2
 
 # ---------- 4. Lỗi giữa chừng: dọn sạch ----------
-db2 = {}
+db2 = {"billing_orders": [{"user_id": "v", "code": "SPPACK0003", "product": "pack:lich-su-dang", "status": "paid", "amount": 39000}]}
 study_packs.supabase = FakeDB(db2)
 FakeDB.fail_table = "quizzes"
 with acting_as("v"):
@@ -156,4 +158,40 @@ FakeDB.fail_table = None
 for table in ("subjects", "exam_plans", "topics", "study_sessions", "material_chunks", "study_materials", "plan_credits"):
     assert not db2.get(table), (table, db2.get(table))
 assert not db2.get(study_packs.PURCHASES)
+
+# ---------- 5. Mua bằng QR: đơn pack:<id>, ngân hàng báo đủ tiền thì tự mở gói ----------
+db3 = {}
+billing.supabase = study_packs.supabase = FakeDB(db3)
+os.environ["SEPAY_BANK_ACCOUNT"] = "0123"
+billing.current_user_email = lambda: "x@gmail.com"
+sent_mail = []
+import billing_mail
+billing_mail.send_email = lambda *a: sent_mail.append(a)
+with acting_as("q"):
+    order = billing.create_order(billing.OrderRequest(product="pack:lich-su-dang"))["data"]
+    assert order["amount"] == 39000 and order["qr_url"] and order["status"] == "pending"
+    try:
+        study_packs.activate_pack("lich-su-dang")
+        raise AssertionError("chưa trả tiền thì chưa mở")
+    except HTTPException as error:
+        assert error.status_code == 402
+assert not db3.get("exam_plans")
+row = db3["billing_orders"][0]
+assert "chuyển sai" not in billing.apply_billing_payment(row, {"id": 991, "transferAmount": 20000})
+assert db3["billing_orders"][0]["status"] == "review" and not db3.get("exam_plans")  # sai số tiền: không mở
+db3["billing_orders"][0]["status"] = "pending"
+note = billing.apply_billing_payment(db3["billing_orders"][0], {"id": 992, "transferAmount": 39000})
+assert db3["billing_orders"][0]["status"] == "paid", note
+assert len(db3["exam_plans"]) == 1 and len(db3["study_sessions"]) == 4
+assert sent_mail and "Gói ôn" in sent_mail[0][1]
+# SePay gửi lại: không tạo trùng
+billing.apply_billing_payment(db3["billing_orders"][0], {"id": 992, "transferAmount": 39000})
+assert len(db3["exam_plans"]) == 1
+with acting_as("q"):
+    assert study_packs.activate_pack("lich-su-dang")["created"] is False
+    try:
+        billing.create_order(billing.OrderRequest(product="pack:lich-su-dang"))
+        raise AssertionError("đã có gói thì không bán lại")
+    except HTTPException as error:
+        assert error.status_code == 400
 print("OK: study packs")

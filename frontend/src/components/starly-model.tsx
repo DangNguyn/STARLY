@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { MouseEvent, PointerEvent } from "react";
 import { loadViewer } from "@/components/starly-house";
-import { normalizeOutfit, type PilotOutfit } from "@/components/pilot-wear";
+import { DEFAULT_OUTFIT, normalizeOutfit, type PilotOutfit } from "@/components/pilot-wear";
 import { useAuth } from "@/components/auth-provider";
 import { tx } from "@/lib/i18n";
 
@@ -28,6 +28,11 @@ function modelUrl(key: string) {
   }
   return url;
 }
+/** Địa chỉ mô hình Starly đã mặc sẵn bộ đồ (dùng cho màn hình chào sau đăng nhập). Đồ gốc thì trả về file gốc. */
+export function starlyModelUrl(outfit?: PilotOutfit | null) {
+  const key = outfit ? JSON.stringify(normalizeOutfit(outfit)) : "";
+  return modelUrl(key === JSON.stringify(DEFAULT_OUTFIT) ? "" : key);
+}
 const colors = { purple: [.33, .12, .55], blue: [.09, .31, .68], mint: [.10, .59, .40], pink: [.84, .21, .43], sun: [.91, .36, .08] };
 
 async function dressedModel(outfit: PilotOutfit) {
@@ -42,11 +47,18 @@ async function dressedModel(outfit: PilotOutfit) {
   const length = new DataView(source).getUint32(12, true);
   const model: Model = JSON.parse(new TextDecoder().decode(new Uint8Array(source, 20, length)));
   const options: Record<string, string> = { ...outfit, gloveL: outfit.gloves, gloveR: outfit.gloves };
+  // Đồ bộ: các phần của bộ nằm ở 4 nút (thân, đầu, tay trái + đồ cầm, tay phải); mũ, khăn, đồ cầm, giày lấy theo bộ
+  const suit = outfit.outfit && outfit.outfit !== "none" ? outfit.outfit : "";
+  if (suit) {
+    for (const key of ["hat", "scarf", "held", "shoes"]) options[key] = "";
+    options.outfitHead = options.outfitL = options.outfitR = suit;
+  }
   for (const node of model.nodes) {
     const [, slot, id] = node.name.split(".");
     if (node.extras?.wearMesh !== undefined && options[slot] === id) node.mesh = node.extras.wearMesh;
-    if ((outfit.hat !== "none" && node.name.startsWith("Crown |"))
-      || (outfit.glasses !== "round" && /^(Round rim|Bridge \||Temple\.|Endpiece\.)/.test(node.name))) delete node.mesh;
+    if (((outfit.hat !== "none" || suit) && node.name.startsWith("Crown |"))
+      || (outfit.glasses !== "round" && /^(Round rim|Bridge \||Temple\.|Endpiece\.)/.test(node.name))
+      || (suit && /^(Backpack \||Buckle \||Carry loop|Main compartment|Pouch \||Shoulder strap|Side pocket|Zip \|)/.test(node.name))) delete node.mesh;
   }
   const bag = model.materials.find(material => material.name.startsWith("Cornflower"));
   if (bag) bag.pbrMetallicRoughness.baseColorFactor = [...colors[outfit.cover], 1];
@@ -74,8 +86,10 @@ const ambient = ["Idle", "LookAround", "Wink", "Stretch", "Eureka", "Shy", "Read
 const reactions = ["Wave", "Jump", "Cheer", "Encourage", "Spin", "Dance"];
 const poseImage: Record<string, string> = { Read: "read", Wave: "wave", Cheer: "cheer", Startle: "surprised", Doze: "sleep", Concern: "worried" };
 
-export default function StarlyModel({ clip = "Idle", action, outfit, interactive = false, active = true, still = false, onPoke, className = "" }: {
+export default function StarlyModel({ clip = "Idle", action, outfit, interactive = false, active = true, still = false, onPoke, className = "", pose }: {
   clip?: string;
+  /* Ảnh dự phòng cố định (khi chưa tải xong 3D); mặc định theo clip. Dùng khi clip đổi liên tục để ảnh không nhảy */
+  pose?: string;
   action?: { clip: string };
   outfit?: PilotOutfit;
   interactive?: boolean;
@@ -255,7 +269,7 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
     >
       <div className="sp-model-actor" ref={actor}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={poseImage[clip] ? `/mascot/starly/${poseImage[clip]}.png` : "/mascot/wardrobe/base.idle.png"} alt="" className={ready ? "is-ready" : ""} />
+        <img src={pose ? `/mascot/starly/${pose}.png` : poseImage[clip] ? `/mascot/starly/${poseImage[clip]}.png` : "/mascot/wardrobe/base.idle.png"} alt="" className={ready ? "is-ready" : ""} />
         <div ref={host} className={`sp-model-viewer${ready ? " is-ready" : ""}`} aria-hidden="true" />
       </div>
     </div>

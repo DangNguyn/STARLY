@@ -1,6 +1,8 @@
 import json
 import os
+import random
 import threading
+import time
 
 from dotenv import load_dotenv
 
@@ -85,8 +87,8 @@ def _get_client():
 
             _client = anthropic.Anthropic(
                 api_key=ANTHROPIC_API_KEY,
-                # SDK tự thử lại khi gặp lỗi mạng, 429 hoặc 5xx.
-                max_retries=4,
+                # Tự thử lại ở _create (không để SDK thử lại ngầm) để ghi được mỗi lần lỗi vào ai_usage (CP-17)
+                max_retries=0,
                 timeout=600.0,
             )
 
@@ -157,7 +159,57 @@ def _parse_json_text(text: str) -> dict:
     return result
 
 
-def _record_usage(response, model: str) -> None:
+MAX_RETRIES = 4  # như SDK trước đây: tối đa 4 lần thử lại khi lỗi mạng, 429 hoặc 5xx
+
+
+def _error_type(error: Exception) -> tuple[str, bool]:
+    """(loại lỗi để ghi, có nên thử lại không)."""
+    status = getattr(error, "status_code", None)
+    name = type(error).__name__
+    if status == 429:
+        return "429_vuot_han_muc", True
+    if status == 529:
+        return "529_claude_qua_tai", True
+    if isinstance(status, int) and status >= 500:
+        return f"{status}_loi_may_chu", True
+    if isinstance(status, int):
+        return f"{status}_loi_yeu_cau", False  # 400, 401, 403... thử lại cũng không được
+    if "Timeout" in name:
+        return "het_gio", True
+    if "Connection" in name:
+        return "mat_ket_noi", True
+    return f"khac_{name}"[:60], False
+
+
+def _wait_seconds(error: Exception, attempt: int) -> float:
+    try:
+        retry_after = float(error.response.headers.get("retry-after"))  # type: ignore[attr-defined]
+        if 0 < retry_after <= 60:
+            return retry_after
+    except Exception:
+        pass
+    return min(8.0, 0.5 * (2 ** (attempt - 1))) + random.uniform(0, 0.25)
+
+
+def _create(model: str, **kwargs):
+    """Gọi messages.create, tự thử lại khi lỗi tạm thời; MỖI lần lỗi được ghi vào ai_usage (status = error)."""
+    from ai_usage import record_ai_error
+
+    client = _get_client()
+    attempt = 1
+    while True:
+        try:
+            return client.messages.create(model=model, **kwargs), attempt
+        except Exception as error:
+            kind, retryable = _error_type(error)
+            record_ai_error("anthropic", model, kind, attempt)
+            if not retryable or attempt > MAX_RETRIES:
+                raise
+            time.sleep(_wait_seconds(error, attempt))
+            attempt += 1
+
+
+def _record_usage(response, model: str, status: str = "ok", attempt: int = 1) -> None:
     """Ghi token đã dùng vào bảng thống kê của web (kể cả khi kết quả bị cắt: vẫn bị tính tiền).
     Ghi đúng model thật đã gọi (trước đây luôn ghi Sonnet nên lượt Haiku bị tính giá Sonnet)."""
     usage = getattr(response, "usage", None)
@@ -172,6 +224,8 @@ def _record_usage(response, model: str) -> None:
         getattr(usage, "output_tokens", 0) or 0,
         cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
         cache_write_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
+        status=status,
+        attempt=attempt,
     )
 
 
@@ -194,10 +248,8 @@ def generate_structured(
     không còn bắt buộc.
     """
 
-    client = _get_client()
-
-    response = client.messages.create(
-        model=model_for(tier),
+    response, attempt = _create(
+        model_for(tier),
         max_tokens=max_tokens,
         # cache_system: hướng dẫn cố định dùng lại nhiều lần (soạn từng bài) → lưu đệm, lần sau đọc giá rẻ
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}] if cache_system else system,
@@ -211,41 +263,28 @@ def generate_structured(
         },
     )
 
-    _record_usage(response, model_for(tier))
-
-    if response.stop_reason == "max_tokens":
-        raise ClaudeOutputTruncated(
-            "Claude trả về kết quả quá dài và bị cắt ngang."
-        )
-
-    if response.stop_reason == "refusal":
-        raise ValueError("Claude từ chối xử lý yêu cầu này.")
-
-    text = "".join(
-        getattr(block, "text", "")
-        for block in response.content
-        if getattr(block, "type", None) == "text"
-    )
-
-    if not text.strip():
-        raise ValueError("Claude không trả về dữ liệu.")
-
-    return _parse_json_text(text)
+    return _finish(response, model_for(tier), attempt, parse_json=True)
 
 
 def generate_claude_text(prompt: str, *, tier: str = "light", system: str = "", max_tokens: int = 16000) -> str:
     """Gọi Claude trả về văn bản thô (dùng cho các prompt tự yêu cầu JSON)."""
-    response = _get_client().messages.create(
-        model=model_for(tier),
+    response, attempt = _create(
+        model_for(tier),
         max_tokens=max_tokens,
         system=system or "Bạn là trợ lý AI của Starly, chuyên hỗ trợ sinh viên học tập.",
         messages=[{"role": "user", "content": prompt}],
         output_config=_effort(tier),
     )
-    _record_usage(response, model_for(tier))
+    return _finish(response, model_for(tier), attempt, parse_json=False)
+
+
+def _finish(response, model: str, attempt: int, *, parse_json: bool):
+    """Kiểm tra kết quả rồi mới ghi chi phí, để lần bị cắt / hỏng (vẫn tốn tiền) được đánh dấu là lỗi."""
     if response.stop_reason == "max_tokens":
+        _record_usage(response, model, status="truncated", attempt=attempt)  # bên gọi sẽ gọi lại với giới hạn lớn hơn
         raise ClaudeOutputTruncated("Claude trả về kết quả quá dài và bị cắt ngang.")
     if response.stop_reason == "refusal":
+        _record_usage(response, model, status="refusal", attempt=attempt)
         raise ValueError("Claude từ chối xử lý yêu cầu này.")
     text = "".join(
         getattr(block, "text", "")
@@ -253,5 +292,15 @@ def generate_claude_text(prompt: str, *, tier: str = "light", system: str = "", 
         if getattr(block, "type", None) == "text"
     )
     if not text.strip():
+        _record_usage(response, model, status="invalid", attempt=attempt)
         raise ValueError("Claude không trả về dữ liệu.")
-    return text
+    if not parse_json:
+        _record_usage(response, model, attempt=attempt)
+        return text
+    try:
+        result = _parse_json_text(text)
+    except Exception:
+        _record_usage(response, model, status="invalid", attempt=attempt)
+        raise
+    _record_usage(response, model, attempt=attempt)
+    return result

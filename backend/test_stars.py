@@ -55,8 +55,15 @@ class Q:
         self.values = values
         return self
 
+    def delete(self):
+        self.deleting = True
+        return self
+
     def execute(self):
         data = [row for row in self.rows if all(matches(row) for matches in self.filters)]
+        if getattr(self, "deleting", False):
+            self.rows[:] = [row for row in self.rows if row not in data]
+            return type("R", (), {"data": data})()
         if self.order_key:
             data.sort(key=lambda row: row.get(self.order_key, ""))
         data = data[self.start:self.end]
@@ -129,14 +136,15 @@ try:
 except HTTPException as e:
     assert e.status_code in (404, 409)
 
-# 4. Mốc chuỗi 3 ngày: đạt thì có nút Nhận; chuỗi còn tính khi hôm nay chưa học
+# 4. Mốc chuỗi 3 ngày: đạt thì có nút Nhận; chuỗi còn tính khi chưa quá 24 giờ từ lần học cuối
 T = use({"star_ledger": [], "study_sessions": [{"user_id": U, "status": "completed", "completed_at": f"2026-11-{d}T03:00:00Z"} for d in (28, 29, 30)]})
-r = stars.compute(U, D1)
+MORNING = datetime(2026, 12, 1, 1, 0, tzinfo=timezone.utc)  # 8:00 sáng 1/12 giờ VN, 22 giờ sau lần học cuối
+r = stars.compute(U, D1, MORNING)
 assert r["streak"] == 3 and task(r, "streak")["state"] == "ready" and task(r, "streak")["reward"] == 10, task(r, "streak")
 key = task(r, "streak")["claim_key"]
 assert key == "streak:2026-11-28:3", key
-stars.claim(U, key, D1)
-r = stars.compute(U, D1)
+stars.claim(U, key, D1, MORNING)
+r = stars.compute(U, D1, MORNING)
 nxt = task(r, "streak")
 assert nxt["state"] == "todo" and nxt["next"] == 7 and nxt["progress"] == {"value": 0, "goal": 4}, nxt
 assert r["calendar"]["next"] == {"date": "2026-12-04", "length": 7, "stars": 25}, r["calendar"]["next"]
@@ -229,5 +237,120 @@ r = stars.compute(U, D1)
 assert r["balance"] == 3003 and task(r, "flash")["progress"]["value"] == 9
 T["flashcard_reviews"].append({"user_id": U, "reviewed_at": "2026-12-01T16:59:59Z"})
 assert task(stars.compute(U, D1), "flash")["state"] == "ready"
+
+# 11. Mở đồ bộ bằng sao: thiếu sao thì báo, đủ thì trừ đúng 100, mỗi món một lần
+tables = use({"star_ledger": [{"user_id": U, "claim_key": "first_plan", "stars": 60, "created_at": "2026-12-01T01:00:00+00:00"}],
+              "study_sessions": [], "quiz_attempts": [], "flashcard_reviews": [], "study_days": [], "nps_feedback": [], "exam_plans": [],
+              "review_plans": [], "topics": [], "community_posts": []})
+r = stars.compute(U, D1)
+assert r["owned"] == [] and r["shop"]["outfit.pajama"] == 100
+try:
+    stars.unlock(U, "outfit.pajama", D1); assert False
+except HTTPException as error:
+    assert error.status_code == 400 and "100 sao" in error.detail
+tables["star_ledger"].append({"user_id": U, "claim_key": "feedback", "stars": 50, "created_at": "2026-12-01T02:00:00+00:00"})
+out = stars.unlock(U, "outfit.pajama", D1)
+assert out["summary"]["balance"] == 10 and out["summary"]["owned"] == ["outfit.pajama"]
+assert out["summary"]["today"] == 110  # tiêu sao (dòng âm) không trừ vào "sao nhận hôm nay"
+for item, code in (("outfit.pajama", 409), ("outfit.grad", 400), ("hat.crown", 404)):
+    try:
+        stars.unlock(U, item, D1); assert False
+    except HTTPException as error:
+        assert error.status_code == code, (item, error.status_code)
+# 12. Chuỗi 24 giờ: tính theo mốc thời gian học thật
+from datetime import timedelta
+def at(day, hour, minute=0):  # giờ Việt Nam
+    return datetime(2026, 12, day, hour, minute, tzinfo=stars.VN)
+def buy(key, when):
+    return {"claim_key": key, "stars": -1, "created_at": when.astimezone(timezone.utc).isoformat()}
+
+# 3 ngày học lúc 21:00 → còn sống tới 21:00 hôm sau, quá 1 phút là đứt
+m = [at(1, 21), at(2, 21), at(3, 21)]
+st = stars.streak_state(m, [], at(4, 20, 59))
+assert st["alive"] and st["current"] == 3 and st["deadline"] == at(4, 21), st
+st = stars.streak_state(m, [], at(4, 21, 1))
+assert not st["alive"] and st["current"] == 0 and st["broken"]["length"] == 3 and st["broken"]["price"] == 100, st
+# Học 7:00 rồi 6:00 hôm sau (23 giờ) vẫn giữ; học 7:00 rồi 9:00 hôm sau (26 giờ) là đứt dù khác ngày liền kề
+assert stars.streak_state([at(1, 7), at(2, 6)], [], at(2, 12))["current"] == 2
+st = stars.streak_state([at(1, 7), at(2, 9)], [], at(2, 12))
+assert st["current"] == 1 and st["chains"][0] == [date(2026, 12, 1)], st
+# Thẻ đóng băng: tự dùng khi quá hạn, mỗi thẻ +24 giờ, ngày bị che không cộng vào chuỗi
+st = stars.streak_state([at(1, 21), at(3, 20)], [buy("buy:streak.freeze:a", at(1, 22))], at(3, 21))
+assert st["alive"] and st["current"] == 2 and st["freezes_left"] == 0 and date(2026, 12, 2) in st["frozen"], st
+st = stars.streak_state([at(1, 21)], [buy("buy:streak.freeze:a", at(1, 22)), buy("buy:streak.freeze:b", at(1, 23))], at(3, 20))
+assert st["alive"] and st["freezes_left"] == 1 and st["deadline"] == at(3, 21), st  # đang dùng thẻ thứ nhất
+# Thẻ mua SAU khi chuỗi đã đứt thì không cứu được
+st = stars.streak_state([at(1, 21)], [buy("buy:streak.freeze:a", at(3, 8))], at(3, 9))
+assert not st["alive"] and st["freezes_left"] == 1, st
+# Ngày nghỉ phép chọn trên lịch: ngày đó không học vẫn giữ chuỗi (hạn +24 giờ), lịch hiện mộc riêng
+st = stars.streak_state([at(1, 21)], [buy("use:streak.leave:2026-12-02", at(1, 22))], at(3, 10))
+assert st["alive"] and st["deadline"] == at(3, 21) and st["leave_used"] and date(2026, 12, 2) in st["leave_days"], st
+assert date(2026, 12, 2) not in st["frozen"]
+st = stars.streak_state([at(1, 21)], [buy("use:streak.leave:2026-12-05", at(1, 22))], at(3, 10))
+assert not st["alive"], st  # ngày nghỉ quá xa sau hạn: không cứu được
+# Khôi phục: dùng thẻ cho khoảng trống vừa đứt, hạn mới = 24 giờ sau lúc dùng
+gap = stars._gap_key(at(1, 21))
+st = stars.streak_state([at(1, 21)], [buy(f"use:streak.restore:{gap}", at(3, 10))], at(3, 12))
+assert st["alive"] and st["current"] == 1 and st["deadline"] == at(4, 10), st
+# Quá 48 giờ sau khi đứt thì không khôi phục được; đã khôi phục trong 30 ngày thì chặn
+st = stars.streak_state([at(1, 21)], [], at(4, 22))
+assert not st["broken"]["can_restore"]
+st = stars.streak_state([at(1, 21)], [buy("use:streak.restore:xx", at(1, 1))], at(3, 0))
+assert not st["broken"]["can_restore"] and "30 ngày" in st["broken"]["reason"]
+
+# 13. Đổi thẻ qua API: luật từng loại
+base_tables = lambda ledger, sessions: use({"star_ledger": ledger, "study_sessions": sessions, "quiz_attempts": [], "flashcard_reviews": [],
+                                            "study_days": [], "nps_feedback": [], "exam_plans": [], "review_plans": [], "topics": []})
+rich = [{"user_id": U, "claim_key": "gift", "stars": 2000, "created_at": "2026-11-01T00:00:00Z"}]
+sess = [{"user_id": U, "status": "completed", "completed_at": at(1, 21).astimezone(timezone.utc).isoformat()}]
+T = base_tables(list(rich), [dict(x) for x in sess])
+NOW = at(2, 10)
+def buy_now(item, today, when):  # sổ giả ghi created_at = lúc mua
+    stars.supabase.now = when.astimezone(timezone.utc).isoformat()
+    return stars.unlock(U, item, today, when)
+def fails(item, code, when=NOW):
+    try:
+        buy_now(item, date(2026, 12, when.day), when); raise AssertionError(item)
+    except HTTPException as error:
+        assert error.status_code == code, (item, error.status_code, error.detail)
+r = buy_now("streak.freeze", date(2026, 12, 2), NOW)["summary"]
+assert r["streak_clock"]["freezes"] == 1 and r["balance"] == 1950 and r["shop"]["streak.leave"] == 80 and r["shop"]["streak.restore"] == 100
+buy_now("streak.freeze", date(2026, 12, 2), NOW + timedelta(minutes=1))
+fails("streak.freeze", 409, NOW + timedelta(minutes=2))  # tối đa 2 thẻ
+# Thẻ khôi phục / nghỉ phép: đổi lúc nào cũng được, cất vào túi
+r = buy_now("streak.leave", date(2026, 12, 2), NOW)["summary"]
+assert r["streak_clock"]["leaves"] == 1 and r["streak_clock"]["deadline"] == at(2, 21).astimezone(timezone.utc).isoformat()
+r = buy_now("streak.restore", date(2026, 12, 2), NOW)["summary"]
+assert r["streak_clock"]["restores"] == 1 and r["balance"] == 1950 - 50 - 80 - 100
+def use_card(item, when, day=None, code=None):
+    stars.supabase.now = when.astimezone(timezone.utc).isoformat()
+    try:
+        out = stars.use_card(U, item, day, date(2026, 12, when.day), when)
+        assert code is None, (item, "phải lỗi")
+        return out["summary"]
+    except HTTPException as error:
+        assert code == error.status_code, (item, error.status_code, error.detail)
+use_card("streak.restore", NOW, code=400)  # chuỗi còn sống: thẻ giữ nguyên
+use_card("streak.leave", NOW, date(2026, 12, 1), code=400)  # ngày đã qua
+r = use_card("streak.leave", NOW, date(2026, 12, 3))
+assert r["streak_clock"]["leaves"] == 0 and r["streak_clock"]["leave_days"] == ["2026-12-03"]
+use_card("streak.leave", NOW, date(2026, 12, 4), code=400)  # hết thẻ
+r = buy_now("boost.double", date(2026, 12, 2), NOW)["summary"]
+assert r["double_today"] and task(r, "session")["reward"] == 20 and task(r, "all_done")["reward"] == 20
+fails("boost.double", 409)
+r = buy_now("voucher.10k", date(2026, 12, 2), NOW)["summary"]
+assert r["vouchers"] == 1 and r["voucher_month"]
+fails("voucher.10k", 409)
+# Nhân đôi: nhận nhiệm vụ trong ngày được ×2
+T["study_sessions"].append({"user_id": U, "status": "completed", "completed_at": at(2, 9).astimezone(timezone.utc).isoformat()})
+out = stars.claim(U, "session:2026-12-02", date(2026, 12, 2), NOW)
+assert out["stars"] == 20
+# Chuỗi vừa đứt: bấm dùng thẻ khôi phục (trong 48 giờ); quá 48 giờ thì thẻ vẫn trong túi
+T = base_tables(list(rich), [dict(x) for x in sess])
+buy_now("streak.restore", date(2026, 12, 3), at(3, 9))
+use_card("streak.restore", at(5, 10), code=400)
+r = use_card("streak.restore", at(3, 10))
+assert r["streak"] == 1 and r["streak_clock"]["deadline"] and r["streak_clock"]["restores"] == 0, r["streak_clock"]
+assert stars.compute(U, date(2026, 12, 3), at(3, 11))["shop"]["house.fish"] == 70
 
 print("OK: tất cả kiểm thử Sao Pilot đều qua")

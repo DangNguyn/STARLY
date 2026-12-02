@@ -45,6 +45,10 @@ class FakeQuery:
     def limit(self, *_):
         return self
 
+    def range(self, start, end):
+        self.window = (start, end + 1)
+        return self
+
     def delete(self):
         self.op = "delete"
         return self
@@ -91,6 +95,8 @@ class FakeQuery:
         if self.op == "update":
             for row in matched:
                 row.update(self.payload)
+        if getattr(self, "window", None):
+            matched = matched[self.window[0]:self.window[1]]
         result.data = [dict(row) for row in matched]
         return result
 
@@ -137,7 +143,7 @@ def me():
 
 # 1. Tài khoản mới: 0 lượt, chưa kích hoạt -> trang chủ bị khoá
 wallet = me()
-assert wallet["credits"] == 0 and wallet["locked"] and wallet["trial_offer"]["active"]
+assert wallet["credits"] == 0 and wallet["locked"] and not wallet["has_access"] and wallet["trial_offer"]["active"]
 assert wallet["subjects"][0]["limit"] == {"pages": 300, "files": 5, "sessions": 50}
 
 # 2. Mua gói 3 môn: chưa cộng lượt, sinh mã 6 ký tự gắn tài khoản, gửi thư chứa mã
@@ -158,7 +164,7 @@ assert "đã có mã" in pay(order, txn=1) and len(db.tables["activation_codes"]
 result = redeem(code.lower())
 assert result["kind"] == "course" and result["added"] == 3
 wallet = me()
-assert wallet["credits"] == 3 and not wallet["locked"] and wallet["purchases"] == 1
+assert wallet["credits"] == 3 and not wallet["locked"] and wallet["has_access"] and wallet["purchases"] == 1
 expires = datetime.fromisoformat(wallet["expires_at"])
 assert timedelta(days=170) < expires - datetime.now(timezone.utc) < timedelta(days=190)
 fails(lambda: redeem(code), 400, "đã được kích hoạt")
@@ -196,21 +202,23 @@ db.tables["billing_orders"][-1]["expires_at"] = (datetime.now(timezone.utc) - ti
 assert billing.order_status(late["code"])["data"]["status"] == "expired"
 assert "cần kiểm tra" in pay(late, txn=4)
 
-# 9. Giả lập (máy chủ ở localhost) trả luôn mã để khỏi mở Gmail; tắt trên Render / tên miền thật
+# 9. Mặc định luôn QR thật (kể cả localhost); chỉ BILLING_ALLOW_SIMULATE=true mới có nút chạy thử, Render luôn tắt
 os.environ["APP_URL"] = "http://localhost:3000"
+assert not billing.simulate_allowed()
+plain = billing.create_order(billing.OrderRequest(product="course_1"))["data"]
+assert plain["simulate"] is False and plain["qr_url"]
+fails(lambda: billing.simulate_paid(plain["code"]), 404)
+os.environ["BILLING_ALLOW_SIMULATE"] = "true"
 assert billing.simulate_allowed()
 os.environ["RENDER"] = "true"
 assert not billing.simulate_allowed()
 del os.environ["RENDER"]
-os.environ["BILLING_ALLOW_SIMULATE"] = "false"
-assert not billing.simulate_allowed()
-del os.environ["BILLING_ALLOW_SIMULATE"]
 sim = billing.create_order(billing.OrderRequest(product="course_5"))["data"]
 assert sim["simulate"] is True
 done = billing.simulate_paid(sim["code"])["data"]
 assert done["status"] == "paid" and len(done["activation_code"]) == 6
 assert redeem(done["activation_code"])["added"] == 5
-os.environ["APP_URL"] = "https://studypilot.test"
+del os.environ["BILLING_ALLOW_SIMULATE"]
 fails(lambda: billing.simulate_paid(sim["code"]), 404)
 
 # 10. Mã dùng thử (6 ký tự, nhập cùng ô): 1 lượt 7 ngày; mỗi tài khoản 1 lần; người đã mua không dùng
@@ -221,7 +229,7 @@ assert me()["locked"]
 trial = redeem("thu7ng")
 assert trial["kind"] == "trial" and trial["credits"] == 1 and trial["trial_limits"]["pages"] == 30
 wallet = me()
-assert wallet["trial"] and not wallet["locked"] and not wallet["trial_offer"]["active"]
+assert wallet["trial"] and not wallet["locked"] and wallet["has_access"] and not wallet["trial_offer"]["active"]
 fails(lambda: redeem("THU7NG"), 400, "đã dùng thử")
 _current_user.set({"id": U1, "email": "nguyen.test@gmail.com"})
 db.tables["trial_codes"].append({"code_hash": billing.hash_code("THU8NG"), "used_by": None, "expires_at": None})
@@ -278,5 +286,21 @@ assert "đã có mã" in pay(retry, txn=901) and len(sent) == mails + 1
 
 # 15. Mã gói đã mua không hết hạn nhập
 assert all(r.get("expires_at") is None for r in db.tables["activation_codes"])
+
+# 16. Phiếu giảm 10.000đ đổi bằng sao: trừ vào đơn gói môn, mỗi phiếu dùng cho một đơn
+import stars
+stars.supabase = db
+db.tables["star_ledger"] = [{"user_id": U1, "claim_key": "buy:voucher.10k:2026-12", "stars": -500, "created_at": "2026-12-02T01:00:00Z"}]
+addon = billing.create_order(billing.OrderRequest(product="addon_100", exam_plan_id="plan-1", use_voucher=True))["data"]
+assert addon["discount"] == 0 and addon["amount"] == 29000  # gói nạp: không áp phiếu
+v_order = billing.create_order(billing.OrderRequest(product="course_3", use_voucher=True))["data"]
+assert v_order["amount"] == 159000 - 10000 and v_order["discount"] == 10000, v_order
+assert billing.create_order(billing.OrderRequest(product="course_3", use_voucher=True))["data"]["code"] == v_order["code"]  # bấm lại: dùng lại đơn
+assert stars.vouchers(U1) == []  # phiếu đang gắn với đơn chờ trả
+fails(lambda: billing.create_order(billing.OrderRequest(product="course_1", use_voucher=True)), 400, "phiếu")
+plain = billing.create_order(billing.OrderRequest(product="course_3"))["data"]
+assert plain["amount"] == 159000 and plain["code"] != v_order["code"] and plain["discount"] == 0
+next(o for o in db.tables["billing_orders"] if o["code"] == v_order["code"])["status"] = "expired"
+assert stars.vouchers(U1) == ["buy:voucher.10k:2026-12"]  # đơn hết hạn chưa trả: phiếu quay lại
 
 print("OK: billing")

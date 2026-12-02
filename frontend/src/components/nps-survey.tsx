@@ -6,11 +6,13 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IconX } from "@/components/icons";
 import { tx } from "@/lib/i18n";
-import { closeNps, dismissNps, npsGroup, openNps, refreshNps, shareUrl, submitNps, useNps } from "@/lib/nps";
+import { closeNps, dismissNps, npsGroup, openNps, refreshNps, shareUrl, submitNps, useNps, type NpsSubject } from "@/lib/nps";
 
 /*
- * Popup khảo sát trải nghiệm + NPS.
- * Tự mở ở trang chủ khi máy chủ báo `due` (đã học xong buổi đầu = đã nộp quiz gốc, chưa gửi, chưa tới hẹn hỏi lại).
+ * Popup khi HOÀN THÀNH MÔN (demo duyệt 02/12/2026): đánh giá môn + NPS + "đóng góp tài liệu cho cộng đồng STARLY".
+ * Tự mở ở trang chủ khi máy chủ báo `due` (học xong mọi buổi của một môn, chưa đánh giá, chưa tới hẹn hỏi lại).
+ * Môn hoàn thành đầu tiên: "Hoàn thành môn học đầu tiên"; các môn sau: "Hoàn thành môn học".
+ * Câu 3 (đóng góp) chỉ hỏi với môn tự tạo; gói ôn soạn sẵn và góp ý chung (mở từ menu) không hỏi.
  * Bấm nền mờ không đóng; ✕ / "Để sau" / Esc = hẹn lại 3 ngày và hiện thông báo nhỏ có nút "Mở lại".
  * Mở lại bất cứ lúc nào từ menu tài khoản → "Góp ý cho Starly".
  */
@@ -78,7 +80,8 @@ export default function NpsSurvey({ pathname }: { pathname: string }) {
     <>
       {open && status && (
         <SurveyModal
-          key="nps"
+          key={`nps-${status.subject?.exam_plan_id ?? "general"}`}
+          subject={status.subject ?? null}
           onLater={later}
           onDone={() => {
             closeNps();
@@ -113,7 +116,20 @@ export default function NpsSurvey({ pathname }: { pathname: string }) {
   );
 }
 
-function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => void }) {
+/* Phần Starly lưu khi người dùng đồng ý đóng góp (backend/feedback.py collect_materials) */
+const SHARED: [string, string][] = [
+  ["Cách chia nội dung", "các chương, đề mục và bài học của môn"],
+  ["Bài soạn từng buổi", "phần tóm tắt, ví dụ, câu hỏi luyện tập"],
+  ["Flashcard", "mặt trước, mặt sau của từng thẻ"],
+  ["Mindmap tổng hợp", "mindmap cả môn sau khi học xong"],
+];
+
+function SurveyModal({ subject: initialSubject, onLater, onDone }: { subject: NpsSubject | null; onLater: () => void; onDone: () => void }) {
+  // Giữ môn lúc mở: gửi xong máy chủ có thể chuyển sang môn khác, popup vẫn nói về môn này
+  const [subject] = useState(initialSubject);
+  const askShare = Boolean(subject?.can_share);
+  const [share, setShare] = useState<boolean | null>(null);
+  const [contributed, setContributed] = useState(false);
   const [csat, setCsat] = useState(0);
   const [score, setScore] = useState(-1);
   const [tags, setTags] = useState<string[]>([]);
@@ -141,12 +157,21 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
     setScore(value);
   };
 
+  const ready = Boolean(csat) && score >= 0 && (!askShare || share !== null);
   const send = async () => {
-    if (!csat || score < 0) return;
+    if (!ready) return;
     setBusy(true);
     setError("");
     try {
-      await submitNps({ csat, score, tags, comment: comment.trim() });
+      const result = await submitNps({
+        csat,
+        score,
+        tags,
+        comment: comment.trim(),
+        exam_plan_id: subject?.exam_plan_id,
+        share: askShare ? Boolean(share) : undefined,
+      });
+      setContributed(Boolean(result?.contributed));
       setSent(score);
     } catch (err) {
       setError(err instanceof Error ? err.message : tx("Có lỗi xảy ra, vui lòng thử lại."));
@@ -196,20 +221,28 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
             <div className="flex items-center gap-3.5 rounded-t-[24px] border-b-[1.5px] border-[var(--sp-lav-line)] bg-[var(--sp-lav)] px-5 pb-3.5 pt-5 pr-14">
               <div className="h-[76px] w-[74px] shrink-0"><StarlyModel clip="Wave" /></div>
               <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[12px] font-bold text-emerald-800">
-                  ✓ {tx("Xong buổi học đầu tiên")}
-                </span>
+                {subject && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[12px] font-bold text-emerald-800">
+                    ✓ {subject.first ? tx("Hoàn thành môn học đầu tiên") : tx("Hoàn thành môn học")}
+                  </span>
+                )}
                 <h2 id="nps-title" className="mt-1.5 font-[family-name:var(--font-sp-display)] text-[25px] leading-tight text-[var(--sp-purple-deep)]">
-                  {tx("Bạn thấy Starly thế nào?")}
+                  {!subject
+                    ? tx("Bạn thấy Starly thế nào?")
+                    : subject.first
+                      ? tx("Chúc mừng bạn học xong môn đầu tiên!")
+                      : tx("Xong môn {0} rồi!", [subject.name])}
                 </h2>
-                <p className="text-[13.5px] text-[var(--sp-text-2)]">{tx("2 câu hỏi nhanh, chưa tới 30 giây. Góp ý của bạn giúp app tốt hơn.")}</p>
+                <p className="text-[13.5px] text-[var(--sp-text-2)]">
+                  {askShare ? tx("3 câu hỏi nhanh, chưa tới 1 phút.") : tx("2 câu hỏi nhanh, chưa tới 30 giây. Góp ý của bạn giúp app tốt hơn.")}
+                </p>
               </div>
             </div>
 
             <div className="flex flex-col gap-[18px] px-5 pb-5 pt-[18px]">
               <section>
                 <p id="nps-q1" className="mb-2.5 text-[15px] font-bold text-[var(--sp-ink)]">
-                  {tx("1. Buổi học đầu tiên của bạn thế nào?")}
+                  {subject ? tx("1. Bạn thấy học môn {0} với Starly thế nào?", [subject.name]) : tx("1. Bạn thấy học với Starly thế nào?")}
                 </p>
                 <div role="radiogroup" aria-labelledby="nps-q1" className="grid grid-cols-5 gap-2">
                   {FACES.map(([value, emoji, label]) => {
@@ -303,6 +336,52 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
                 </section>
               )}
 
+              {askShare && subject && (
+                <section className="rounded-[18px] border-2 border-dashed border-[var(--sp-pink)] bg-[var(--sp-pink-bg)] p-3.5">
+                  <p id="nps-q3" className="text-[15px] font-bold text-[var(--sp-ink)]">
+                    {tx("3. Bạn có muốn đóng góp tài liệu cho cộng đồng STARLY không?")}
+                  </p>
+                  <p className="mb-2.5 mt-0.5 text-[13px] leading-snug text-[var(--sp-text-2)]">
+                    {tx("Nhóm Starly dùng phần đã soạn của môn {0} để làm gói ôn sẵn cho các bạn học sau.", [subject.name])}
+                  </p>
+                  <div role="radiogroup" aria-labelledby="nps-q3" className="flex gap-2.5">
+                    {([true, false] as const).map((value) => {
+                      const on = share === value;
+                      return (
+                        <button
+                          key={String(value)}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          onClick={() => setShare(value)}
+                          className={`h-11 flex-1 rounded-xl border-2 text-[14px] font-bold ${
+                            on ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white" : "border-[#d9d0e3] bg-[var(--sp-surface)] text-[var(--sp-purple-deep)]"
+                          }`}
+                        >
+                          {value ? tx("Có, mình muốn đóng góp") : tx("Không")}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {share && (
+                    <div className="sp-fade-in mt-3 flex flex-col gap-2 rounded-[14px] bg-[var(--sp-surface)] px-3.5 py-3">
+                      <span className="text-[13px] font-bold text-[var(--sp-purple-deep)]">{tx("Starly sẽ lưu lại:")}</span>
+                      {SHARED.map(([name, note]) => (
+                        <div key={name} className="flex items-start gap-2.5 text-[13.5px] leading-snug">
+                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--sp-purple-deep)] text-[11px] font-bold text-white">✓</span>
+                          <span>
+                            <b>{tx(name)}</b> · <span className="text-[var(--sp-muted)]">{tx(note)}</span>
+                          </span>
+                        </div>
+                      ))}
+                      <span className="border-t border-[var(--sp-line)] pt-2 text-[12.5px] leading-snug text-[var(--sp-muted)]">
+                        {tx("Không lưu tên, Gmail, điểm số hay bài làm của bạn. Muốn rút lại thì vào Cài đặt → Tài liệu đã đóng góp.")}
+                      </span>
+                    </div>
+                  )}
+                </section>
+              )}
+
               {error && (
                 <p role="alert" className="text-[13px] font-semibold text-[var(--sp-red-dark)]">
                   {error}
@@ -315,14 +394,14 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
                 </button>
                 <button
                   type="button"
-                  disabled={!csat || score < 0 || busy}
+                  disabled={!ready || busy}
                   onClick={send}
                   className="flex h-12 flex-1 items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] text-[15px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
                 >
                   {busy ? tx("Đang gửi...") : tx("Gửi đánh giá")}
                 </button>
               </div>
-              <p className="-mt-1.5 text-center text-[12px] text-[var(--sp-muted)]">{tx("Chọn đủ 2 câu để gửi. Câu trả lời chỉ dùng để cải thiện Starly.")}</p>
+              <p className="-mt-1.5 text-center text-[12px] text-[var(--sp-muted)]">{askShare ? tx("Trả lời đủ 3 câu để gửi. Câu trả lời chỉ dùng để cải thiện Starly.") : tx("Chọn đủ 2 câu để gửi. Câu trả lời chỉ dùng để cải thiện Starly.")}</p>
             </div>
           </>
         ) : (
@@ -331,12 +410,17 @@ function SurveyModal({ onLater, onDone }: { onLater: () => void; onDone: () => v
             <h2 id="nps-title" className="mt-1 font-[family-name:var(--font-sp-display)] text-[30px] text-[var(--sp-purple-deep)]">
               {tx("Cảm ơn bạn!")}
             </h2>
+            {contributed && subject && (
+              <p className="max-w-[420px] rounded-2xl bg-[var(--sp-lav)] px-4 py-2.5 text-[14px] font-semibold leading-relaxed text-[var(--sp-purple-deep)]">
+                {tx("Tài liệu môn {0} đã được lưu để nhóm Starly làm gói ôn sẵn cho các bạn học sau.", [subject.name])}
+              </p>
+            )}
             <p className="max-w-[420px] text-[14.5px] leading-relaxed text-[var(--sp-text-2)]">
               {sentGroup === "promoter"
                   ? tx("Rất vui vì bạn thích Starly. Nếu có bạn bè đang ôn thi, rủ họ học cùng nhé!")
                   : sentGroup === "passive"
-                    ? tx("Góp ý của bạn đã được ghi lại. Mình sẽ cải thiện để buổi học sau tốt hơn.")
-                    : tx("Xin lỗi vì buổi học chưa như mong đợi. Mình sẽ đọc kỹ góp ý của bạn và sửa sớm.")}
+                    ? tx("Góp ý của bạn đã được ghi lại. Mình sẽ cải thiện để môn học sau tốt hơn.")
+                    : tx("Xin lỗi vì trải nghiệm chưa như mong đợi. Mình sẽ đọc kỹ góp ý của bạn và sửa sớm.")}
             </p>
             {sentGroup === "promoter" && link && (
               <div className="mt-1.5 w-full max-w-[420px] rounded-2xl border-2 border-dashed border-[var(--sp-pink)] bg-[var(--sp-pink-bg)] px-3.5 py-3 text-left">

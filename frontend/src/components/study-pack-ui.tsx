@@ -3,13 +3,14 @@
 /* Các khối giao diện dùng chung cho Gói ôn sẵn (lib/study-packs.ts) */
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { createOrder, fetchOrder, simulatePaid, type Order } from "@/lib/billing";
+import PaymentThanks from "@/components/payment-thanks";
 import { createPortal } from "react-dom";
 import { tx } from "@/lib/i18n";
 import {
   REVIEW_CRITERIA,
   REVIEW_TAGS,
-  WARN_DAYS,
   RENEW_PRICE,
   addReview,
   activatePack,
@@ -476,93 +477,159 @@ export function PreviewDialog({ pack, variant, onClose, onBuy }: { pack: StudyPa
   );
 }
 
-/* Thanh toán: bản giao diện chưa thu tiền thật */
+/* Thanh toán gói ôn: mở ra là có QR luôn. Ngân hàng báo nhận đủ tiền thì máy chủ mở gói, giao diện tự chuyển */
 export function CheckoutDialog({ pack, variant, onClose, onDone }: { pack: StudyPack; variant: PackVariant; onClose: () => void; onDone: () => void }) {
-  const [step, setStep] = useState<"review" | "qr">("review");
-  const [busy, setBusy] = useState(false);
+  const [order, setOrder] = useState<Order | null>(null);
   const [error, setError] = useState("");
-  const [openedAt] = useState(() => Date.now());
-  const end = openedAt + variant.weeks * 7 * 24 * 60 * 60 * 1000;
+  const [opening, setOpening] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [thanks, setThanks] = useState(false);
+  const end = Date.now() + variant.weeks * 7 * 24 * 60 * 60 * 1000;
+
+  // Tạo đơn (hoặc dùng lại đơn đang chờ) ngay khi mở
+  useEffect(() => {
+    let alive = true;
+    setError("");
+    createOrder({ product: `pack:${pack.id}` })
+      .then((created) => alive && setOrder(created))
+      .catch((err) => alive && setError(err instanceof Error ? tx(err.message) : tx("Chưa tạo được mã QR, hãy thử lại.")));
+    return () => {
+      alive = false;
+    };
+  }, [pack.id, attempt]);
+
+  const open = useCallback(async () => {
+    setOpening(true);
+    try {
+      await activatePack(pack, variant); // máy chủ đã mở gói khi nhận tiền; gọi lại để lấy dữ liệu gói
+      setThanks(true); // popup "Starly cảm ơn bạn đã thanh toán!", bấm nút mới vào học
+    } catch (err) {
+      setError(err instanceof Error ? tx(err.message) : tx("Chưa mở được gói, hãy thử lại."));
+    } finally {
+      setOpening(false);
+    }
+  }, [pack, variant]);
+
+  // Chờ ngân hàng báo: hỏi trạng thái đơn vài giây một lần
+  useEffect(() => {
+    if (!order || order.status !== "pending" || order.simulate) return;
+    const timer = window.setInterval(async () => {
+      const latest = await fetchOrder(order.code).catch(() => null);
+      if (!latest || latest.status === "pending") return;
+      window.clearInterval(timer);
+      setOrder(latest);
+      if (latest.status === "paid") void open();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [order, open]);
+
+  if (thanks) {
+    return (
+      <PaymentThanks
+        detail={tx("Gói ôn {0} đã mở: {1} buổi đã vào lịch. Hoá đơn đã gửi vào Gmail của bạn.", [pack.name, variant.sessions])}
+        cta={tx("Bắt đầu học")}
+        onClose={onDone}
+      />
+    );
+  }
+
   return (
     <Modal onClose={onClose}>
       <h3 className="pr-8 text-[20px] font-bold text-[var(--sp-ink)]">{tx("Mua gói ôn")}</h3>
       <p className="mt-1 text-[13px] text-[var(--sp-muted)]">
-        {pack.name} · {tx(variant.tier)} {tx(variant.label)}
+        {pack.name} · {tx(variant.tier)} {tx(variant.label)} · {tx("{0} buổi", [variant.sessions])}
       </p>
-      {step === "review" ? (
+
+      {!order && !error && (
+        <p className="mt-6 flex items-center justify-center gap-2 text-[14px] font-semibold text-[var(--sp-purple-deep)]">
+          <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-[var(--sp-peri)]" />
+          {tx("Đang tạo mã QR...")}
+        </p>
+      )}
+
+      {order && order.status === "pending" && (
         <>
-          <div className="mt-4 rounded-2xl border-2 border-[var(--sp-line)] p-4 text-[14px]">
-            <div className="flex justify-between text-[var(--sp-text-2)]">
-              <span>{tx("Gói {0} · {1} buổi", [tx(variant.label), variant.sessions])}</span>
-              <span>{vnd(variant.price)}</span>
-            </div>
-            <div className="mt-2 flex justify-between border-t border-[var(--sp-line)] pt-2 font-bold">
-              <span>{tx("Tổng")}</span>
-              <span className="text-[var(--sp-pink-dark)]">{vnd(variant.price)}</span>
+          <div className="mt-4 flex flex-wrap items-center gap-4 rounded-2xl bg-[var(--sp-surface-2)] p-4">
+            {order.qr_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={order.qr_url} alt={tx("Mã QR chuyển khoản")} width={168} height={168} className="h-[168px] w-[168px] shrink-0 rounded-xl border-2 border-[var(--sp-purple-deep)] bg-white object-contain" />
+            ) : (
+              <div className="flex h-[168px] w-[168px] shrink-0 items-center justify-center rounded-xl border-2 border-[var(--sp-purple-deep)] bg-white text-[12px] font-semibold text-[var(--sp-muted)]">QR</div>
+            )}
+            <div className="min-w-0 text-[14px] leading-relaxed">
+              <p className="text-[16px] font-bold text-[var(--sp-ink)]">{tx("Quét mã để chuyển khoản")}</p>
+              <p>
+                {tx("Số tiền:")} <b>{vnd(order.amount)}</b>
+              </p>
+              <p>
+                {tx("Nội dung:")} <b>{order.code}</b>
+              </p>
+              <p className="text-[12.5px] text-[var(--sp-muted)]">{tx("Đơn giữ trong 30 phút. Chuyển đúng số tiền và nội dung để gói tự mở.")}</p>
             </div>
           </div>
-          <div className="mt-3 flex items-center gap-3 rounded-2xl bg-[var(--sp-lav)] p-3.5">
-            <span className="text-[22px]">⏳</span>
-            <span className="leading-tight">
-              <b className="block text-[14px] text-[var(--sp-ink)]">{tx("Thời hạn {0}: {1} ngày", [tx(variant.label), variant.weeks * 7])}</b>
-              <small className="text-[12.5px] text-[var(--sp-muted)]">{tx("Tính từ lúc thanh toán · đến hết {0}", [fmtDate(end)])}</small>
-            </span>
-          </div>
-          <ul className="mt-3 list-disc space-y-1 pl-5 text-[13.5px] leading-6 text-[var(--sp-text-2)]">
+          <p className="mt-3 flex items-center gap-2 text-[14px] font-semibold text-[var(--sp-pink-dark)]">
+            <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-[var(--sp-pink)]" />
+            {opening ? tx("Đã nhận tiền, đang mở gói…") : tx("Đang chờ ngân hàng xác nhận...")}
+          </p>
+          <ul className="mt-3 list-disc space-y-1 pl-5 text-[13px] leading-6 text-[var(--sp-text-2)]">
+            <li>{tx("Thời hạn {0}: {1} ngày, đến hết {2}", [tx(variant.label), variant.weeks * 7, fmtDate(end)])}</li>
             <li>{tx("Mở khoá tất cả {0} buổi ngay, học nhanh hay chậm tuỳ bạn", [variant.sessions])}</li>
             <li>{tx("Không trừ lượt tạo môn của bạn")}</li>
-            <li>{tx("Trước khi hết hạn {0} ngày, Starly nhắc qua thông báo và Gmail", [WARN_DAYS])}</li>
-            <li>{tx("Hết hạn thì gói đóng lại; muốn học tiếp có thể gia hạn")}</li>
           </ul>
-          <div className="mt-5 flex justify-end">
-            <button type="button" className={btn} onClick={() => setStep("qr")}>
-              {tx("Thanh toán {0}", [vnd(variant.price)])}
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="mx-auto mt-4 flex h-[180px] w-[180px] items-center justify-center rounded-2xl border-2 border-dashed border-[var(--sp-purple-deep)] bg-[var(--sp-surface-2)] text-center text-[13px] font-semibold text-[var(--sp-muted)]">
-            {tx("Mã QR SePay")}
-            <br />
-            {tx("(sẽ có khi mở bán)")}
-          </div>
-          <p className="mt-3 text-center text-[13.5px] text-[var(--sp-text-2)]">
-            {tx("Quét mã bằng app ngân hàng, gói mở khoá ngay khi nhận được tiền.")}
-          </p>
-          <p className="mt-3 rounded-xl bg-[var(--sp-amber-bg)] px-3 py-2 text-[12.5px] font-semibold text-[var(--sp-amber-dark)]">
-            {tx("Bản xem trước: chưa thu tiền thật. Bấm nút dưới để giả lập đã thanh toán.")}
-          </p>
-          <div className="mt-4 flex justify-end gap-2">
-            <button type="button" className={btnGhost} onClick={() => setStep("review")}>
-              {tx("Quay lại")}
-            </button>
+          {order.simulate && (
             <button
               type="button"
-              className={btn}
-              disabled={busy}
+              className={`${btnGhost} mt-3 w-full`}
+              disabled={opening}
               onClick={async () => {
-                setBusy(true);
-                setError("");
                 try {
-                  await activatePack(pack, variant);
-                  onDone();
+                  await simulatePaid(order.code);
+                  setOrder({ ...order, status: "paid" });
+                  await open();
                 } catch (err) {
-                  setError(err instanceof Error ? tx(err.message) : tx("Chưa kích hoạt được gói, hãy thử lại."));
-                } finally {
-                  setBusy(false);
+                  setError(err instanceof Error ? tx(err.message) : tx("Có lỗi xảy ra, vui lòng thử lại."));
                 }
               }}
             >
-              {busy ? tx("Đang mở khoá…") : tx("Giả lập đã thanh toán")}
+              {tx("Chạy thử: ngân hàng báo đã nhận tiền")}
             </button>
-          </div>
-          {error && (
-            <p role="alert" className="mt-3 rounded-xl bg-[var(--sp-red-bg)] px-3 py-2 text-[13px] font-semibold text-[var(--sp-red-dark)]">
-              {error}
-            </p>
           )}
         </>
+      )}
+
+      {order && order.status === "paid" && (
+        <div className="mt-4 rounded-2xl border-2 border-emerald-700 bg-emerald-50 p-4 text-[14px] text-emerald-900">
+          <b className="block text-[16px]">{tx("Thanh toán thành công")}</b>
+          {opening ? tx("Đang mở gói…") : tx("Gói đã mở. Hoá đơn đã gửi vào Gmail của bạn.")}
+        </div>
+      )}
+
+      {order && (order.status === "expired" || order.status === "review") && (
+        <div className="mt-4 flex flex-col gap-2">
+          <p role="alert" className="rounded-xl bg-[var(--sp-amber-bg)] px-3 py-2 text-[13px] font-semibold text-[var(--sp-amber-dark)]">
+            {order.status === "expired"
+              ? tx("Đơn đã hết hạn. Nếu bạn đã chuyển khoản, hãy liên hệ hỗ trợ kèm mã đơn {0}.", [order.code])
+              : tx("Giao dịch cần kiểm tra thủ công (sai số tiền hoặc nội dung). Liên hệ hỗ trợ kèm mã đơn {0}.", [order.code])}
+          </p>
+          {order.status === "expired" && (
+            <button type="button" className={btn} onClick={() => { setOrder(null); setAttempt((n) => n + 1); }}>
+              {tx("Tạo mã QR mới")}
+            </button>
+          )}
+        </div>
+      )}
+
+      {error && (
+        <div className="mt-3 flex flex-col gap-2">
+          <p role="alert" className="rounded-xl bg-[var(--sp-red-bg)] px-3 py-2 text-[13px] font-semibold text-[var(--sp-red-dark)]">
+            {error}
+          </p>
+          {!order && (
+            <button type="button" className={btnGhost} onClick={() => setAttempt((n) => n + 1)}>
+              {tx("Thử lại")}
+            </button>
+          )}
+        </div>
       )}
     </Modal>
   );

@@ -9,6 +9,7 @@ import { useAuth } from "@/components/auth-provider";
 import AvatarCropper from "@/components/avatar-cropper";
 import UserAvatar from "@/components/user-avatar";
 import PaymentPanel, { type PaymentOrder } from "@/components/payment-panel";
+import ContributedMaterials from "@/components/contributed-materials";
 import {
   IconBell,
   IconCheck,
@@ -271,6 +272,9 @@ export default function SettingsPage() {
       </div>
 
       <BillingCard onToast={showToast} />
+
+      {/* Môn đã đồng ý đóng góp cho cộng đồng STARLY (ẩn khi chưa có) */}
+      <ContributedMaterials />
 
       {toast && (
         <div

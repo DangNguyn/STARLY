@@ -68,8 +68,8 @@ class FakeQuery:
             result.data = [dict(row)]
             return result
         if self.op == "upsert":
-            key = self.conflict
-            existing = next((row for row in self.rows if row.get(key) == self.payload.get(key)), None)
+            keys = (self.conflict or "id").split(",")
+            existing = next((row for row in self.rows if all(row.get(k) == self.payload.get(k) for k in keys)), None)
             if existing:
                 existing.update(self.payload)
             else:
@@ -114,53 +114,84 @@ def answer(**kw):
     return feedback.NpsAnswer(**data)
 
 
+def fb(plan):
+    return next(r for r in db.tables["subject_feedback"] if r["exam_plan_id"] == plan)
+
+
 # Đã kích hoạt gói để trang chủ không khoá
 db.tables["billing_accounts"] = [{"user_id": U1, "credits": 1, "purchases": 1}]
+db.tables["exam_plans"] = [
+    {"id": "p1", "user_id": U1, "title": "Kinh tế vi mô", "created_at": "2026-11-01"},
+    {"id": "p2", "user_id": U1, "title": "Lịch sử Đảng", "source": "study_pack", "created_at": "2026-11-05"},
+]
+db.tables["topics"] = [
+    {"id": "t1", "user_id": U1, "exam_plan_id": "p1", "name": "Cung cầu", "hierarchy": "Chương 1 > Cung cầu",
+     "content_sections": [{"heading": "Luật cầu", "content": "..."}]},
+    {"id": "t2", "user_id": U1, "exam_plan_id": "p1", "name": "Co giãn", "hierarchy": "Chương 2 > Co giãn", "content_sections": []},
+    {"id": "t3", "user_id": U1, "exam_plan_id": "p2", "name": "Bài 1", "hierarchy": "Chương 1"},
+]
+db.tables["study_sessions"] = [
+    {"id": "s1", "user_id": U1, "topic_id": "t1", "status": "completed", "completed_at": "2026-11-10", "scheduled_start": "2026-11-10"},
+    {"id": "s2", "user_id": U1, "topic_id": "t2", "status": "in_progress", "scheduled_start": "2026-11-12"},
+    {"id": "s3", "user_id": U1, "topic_id": "t3", "status": "scheduled", "scheduled_start": "2026-11-20"},
+]
+db.tables["flashcards"] = [{"id": "f1", "user_id": U1, "topic_id": "t1", "front": "Luật cầu?", "back": "Giá tăng, lượng cầu giảm"}]
+db.tables["chapter_mindmaps"] = [{"user_id": U1, "exam_plan_id": "p1", "chapter_name": "Chương 1", "data": {"central": "Cung cầu"}}]
 
-# 1. Chưa học xong buổi nào -> không hiện, gửi bị chặn
-assert status() == {"eligible": False, "submitted": False, "due": False}
+# 1. Chưa xong môn nào -> không tự hiện; menu vẫn mở góp ý chung
+s = status()
+assert s["due"] is False and s["subject"] is None and s["eligible"] is True
 try:
-    feedback.nps_submit(answer())
-    raise AssertionError("phải chặn")
+    feedback.nps_submit(answer(exam_plan_id="p1"))
+    raise AssertionError("chưa xong môn thì chặn")
 except Exception as error:
     assert getattr(error, "status_code", None) == 400
 
-# 2. Buổi đang học (chưa nộp quiz) vẫn chưa tính
-db.tables["study_sessions"] = [{"id": "s1", "user_id": U1, "status": "in_progress"}]
-assert not status()["due"]
+# 2. Học xong mọi buổi của môn p1 -> hỏi, là môn đầu tiên
+db.tables["study_sessions"][1].update(status="completed", completed_at="2026-11-12")
+s = status()
+assert s["due"] and s["subject"] == {"exam_plan_id": "p1", "name": "Kinh tế vi mô", "first": True, "can_share": True}
 
-# 3. Nộp quiz gốc -> buổi completed -> tới lượt hỏi
-db.tables["study_sessions"][0]["status"] = "completed"
-assert status() == {"eligible": True, "submitted": False, "due": True}
-
-# 4. Trang chủ đang khoá chờ nhập mã -> không hiện
+# 3. Trang chủ đang khoá chờ nhập mã -> không hiện
 db.tables["billing_accounts"][0]["purchases"] = 0
-assert status()["eligible"] is False and status()["due"] is False
+assert status()["due"] is False
 db.tables["billing_accounts"][0]["purchases"] = 1
 
-# 5. Để sau -> hẹn 3 ngày, vẫn mở được từ menu (eligible)
-s = feedback.nps_dismiss()["data"]
-assert s["eligible"] and not s["due"]
-row = db.tables["nps_feedback"][0]
-assert row["dismiss_count"] == 1
-
-# 6. Qua hẹn -> hỏi lại; tắt đủ 3 lần thì thôi tự hiện
-row["next_ask_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+# 4. Để sau -> hẹn 3 ngày; qua hẹn hỏi lại; tắt đủ 3 lần thì thôi tự hiện
+s = feedback.nps_dismiss(feedback.DismissRequest(exam_plan_id="p1"))["data"]
+assert s["eligible"] and not s["due"] and fb("p1")["dismiss_count"] == 1
+fb("p1")["next_ask_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
 assert status()["due"]
-feedback.nps_dismiss(); feedback.nps_dismiss()
-row["next_ask_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
-assert row["dismiss_count"] == 3 and not status()["due"] and status()["eligible"]
 
-# 7. Gửi từ menu: lưu điểm, phân loại, chuẩn hoá góp ý
-s = feedback.nps_submit(answer())["data"]
-assert s == {"eligible": False, "submitted": True, "due": False}
-assert row["score"] == 9 and row["csat"] == 5 and row["category"] == "promoter"
-assert row["comment"] == "hay" and row["tags"] == ["Lịch ôn tự động"] and row["submitted_at"]
+# 5. Gửi + đồng ý đóng góp: lưu đánh giá và tài liệu (không có dữ liệu cá nhân)
+out = feedback.nps_submit(answer(exam_plan_id="p1", share=True))["data"]
+assert out["contributed"] is True and out["submitted"] is True and out["due"] is False
+row = fb("p1")
+assert row["score"] == 9 and row["category"] == "promoter" and row["first_subject"] is True and row["share"] is True
+assert row["comment"] == "hay" and row["subject"] == "Kinh tế vi mô"
+m = db.tables["community_materials"][0]
+assert m["subject"] == "Kinh tế vi mô" and [c["chapter"] for c in m["outline"]] == ["Chương 1", "Chương 2"]
+assert m["lessons"][0]["sections"][0]["heading"] == "Luật cầu"
+assert m["flashcards"] == [{"lesson": "Cung cầu", "front": "Luật cầu?", "back": "Giá tăng, lượng cầu giảm"}]
+assert m["mindmap"][0]["data"]["central"] == "Cung cầu" and m["stats"]["sessions"] == 2
+assert "email" not in m and "score" not in str(m["stats"])
+assert feedback.my_contributions()["data"][0]["subject"] == "Kinh tế vi mô"
 
-# 8. Gửi lần 2 / bấm để sau sau khi gửi: giữ câu trả lời đầu
-feedback.nps_submit(answer(score=2))
-feedback.nps_dismiss()
-assert row["score"] == 9 and row["dismiss_count"] == 3
+# 6. Gửi trùng giữ câu đầu
+feedback.nps_submit(answer(exam_plan_id="p1", score=2))
+assert fb("p1")["score"] == 9
+
+# 7. Môn thứ 2 (gói ôn soạn sẵn): "Hoàn thành môn học", không hỏi đóng góp
+db.tables["study_sessions"][2].update(status="completed", completed_at="2026-11-25")
+s = status()
+assert s["due"] and s["subject"]["exam_plan_id"] == "p2" and s["subject"]["first"] is False and s["subject"]["can_share"] is False
+feedback.nps_submit(answer(exam_plan_id="p2", share=True))
+assert fb("p2")["share"] is None and len(db.tables["community_materials"]) == 1
+
+# 8. Rút lại tài liệu: xoá nội dung
+feedback.withdraw_contribution("p1")
+assert db.tables["community_materials"][0]["lessons"] == [] and db.tables["community_materials"][0]["withdrawn_at"]
+assert feedback.my_contributions()["data"] == [] and fb("p1")["share"] is False
 
 # 9. Phân loại NPS và kiểm tra dữ liệu vào
 assert [feedback.category(n) for n in (0, 6, 7, 8, 9, 10)] == ["detractor"] * 2 + ["passive"] * 2 + ["promoter"] * 2
@@ -174,8 +205,8 @@ for bad in ({"csat": 0}, {"csat": 6}, {"score": -1}, {"score": 11}):
 # 10. Bảng chưa tạo (chưa chạy SQL) -> không làm hỏng trang chủ
 class Broken:
     def table(self, _):
-        raise RuntimeError("relation nps_feedback does not exist")
+        raise RuntimeError("relation subject_feedback does not exist")
 feedback.supabase = Broken()
-assert status() == {"eligible": False, "submitted": False, "due": False}
+assert status() == {"eligible": False, "submitted": False, "due": False, "subject": None}
 
 print("OK: feedback")

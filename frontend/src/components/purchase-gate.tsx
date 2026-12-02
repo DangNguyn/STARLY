@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconCheck, IconX } from "@/components/icons";
+import PaymentThanks from "@/components/payment-thanks";
+import { VoucherToggle, useVouchers } from "@/components/voucher-toggle";
 import { tx } from "@/lib/i18n";
 import {
-  BILLING_DEMO,
   PRODUCTS,
   TRIAL_DAYS,
   claimOrder,
@@ -69,24 +70,28 @@ export default function PurchaseGate({
   const [busy, setBusy] = useState(false);
   const paid = order?.status === "paid";
   const intentHandled = useRef(false);
+  const vouchers = useVouchers();
+  const [voucherWanted, setVoucherWanted] = useState(false);
+  const voucherOn = voucherWanted && vouchers.count > 0;
 
+  // Popup "Starly cảm ơn bạn đã thanh toán!"; granted = gói đã mở sẵn (bấm nút là vào học)
+  const [thanks, setThanks] = useState<{ granted: boolean } | null>(null);
   const markPaid = useCallback(async (current: Order) => {
     setOrder({ ...current, status: "paid" });
     try {
       const wallet = await fetchWallet();
-      if (wallet?.has_access) {
-        await onAccessGranted();
-      } else {
+      setThanks({ granted: Boolean(wallet?.has_access) });
+      if (!wallet?.has_access) {
         setPayError(tx("Nhập mã kích hoạt đã gửi vào Gmail để mở gói."));
       }
     } catch (error) {
       setPayError(error instanceof Error ? error.message : tx("Không kiểm tra được trạng thái gói."));
     }
-  }, [onAccessGranted]);
+  }, []);
 
   // Hỏi trạng thái đơn vài giây một lần trong lúc chờ chuyển khoản
   useEffect(() => {
-    if (!order || order.status !== "pending" || BILLING_DEMO) return;
+    if (!order || order.status !== "pending" || order.simulate) return;
     const timer = window.setInterval(async () => {
       try {
         const latest = await fetchOrder(order.code);
@@ -105,24 +110,20 @@ export default function PurchaseGate({
     return () => window.clearInterval(timer);
   }, [order, markPaid]);
 
-  const startPay = async () => {
+  // Chọn gói → bấm "Thanh toán" mới tạo đơn và hiện QR (demo duyệt 03/12/2026)
+  const pay = async () => {
     setBusy(true);
     setPayError("");
     try {
-      const created = await createOrder({ product: pack });
-      if (BILLING_DEMO || created.simulate) {
-        const activation = await simulatePaid(created.code);
-        if (activation) await redeemCode(activation);
-        await markPaid(created);
-      } else {
-        setOrder(created);
-      }
+      setOrder(await createOrder({ product: pack, use_voucher: voucherOn || undefined }));
     } catch (error) {
       setPayError(error instanceof Error ? error.message : tx("Có lỗi xảy ra, vui lòng thử lại."));
     } finally {
       setBusy(false);
     }
   };
+  const currentPack = PRODUCTS.find((item) => item.code === pack);
+  const amount = (currentPack?.price ?? 0) - (voucherOn ? vouchers.value : 0);
 
   // Hoàn tất các lựa chọn đã lưu ở phiên bản trước, gồm đơn đã thanh toán trước đăng nhập.
   useEffect(() => {
@@ -162,7 +163,7 @@ export default function PurchaseGate({
 
   const submitCode = async () => {
     const value = code.trim().toUpperCase();
-    if (!value) return setCodeError(tx("Nhập mã dùng thử trước."));
+    if (!value) return setCodeError(tx("Nhập mã kích hoạt hoặc mã dùng thử trước."));
     if (!CODE_PATTERN.test(value)) return setCodeError(tx("Mã không đúng. Xem lại mã trong Gmail (dạng 6 ký tự)."));
     setBusy(true);
     setCodeError("");
@@ -172,7 +173,13 @@ export default function PurchaseGate({
       if (!wallet?.has_access) throw new Error(tx("Mã đã nhận nhưng chưa mở được quyền truy cập. Hãy tải lại gói."));
       await onAccessGranted();
     } catch (error) {
-      setCodeError(error instanceof Error ? error.message : tx("Không kích hoạt được mã dùng thử."));
+      // Mã đã kích hoạt ở lần trước (vd lần trước bị kẹt ở màn này): tài khoản đã có quyền thì vào luôn
+      const wallet = await fetchWallet().catch(() => null);
+      if (wallet?.has_access) {
+        await onAccessGranted();
+        return;
+      }
+      setCodeError(error instanceof Error ? error.message : tx("Không kích hoạt được mã."));
     } finally {
       setBusy(false);
     }
@@ -182,11 +189,26 @@ export default function PurchaseGate({
 
   return (
     <>
+        {thanks && (
+          <PaymentThanks
+            detail={
+              thanks.granted
+                ? tx("{0} đã được kích hoạt. Hoá đơn đã gửi vào Gmail của bạn.", [tx(selected.name)])
+                : tx("Mã kích hoạt {0} đã được gửi vào Gmail của bạn, kèm hoá đơn.", [tx(selected.name)])
+            }
+            cta={thanks.granted ? tx("Bắt đầu học") : tx("Nhập mã để bắt đầu học")}
+            onClose={() => {
+              const granted = thanks.granted;
+              setThanks(null);
+              if (granted) void onAccessGranted();
+            }}
+          />
+        )}
         <div className="fixed inset-0 z-[70] overflow-y-auto bg-[rgba(61,63,143,0.42)] backdrop-blur-[7px]">
           <div role="dialog" aria-modal="true" aria-labelledby="gate-title" className="mx-auto flex min-h-full w-full max-w-[1180px] flex-col justify-center gap-4 px-4 py-8">
             <div className="text-center text-white">
               <h1 id="gate-title" className="font-[family-name:var(--font-sp-display)] text-[30px] leading-tight sm:text-[34px]">
-                {tx("Chọn gói để bắt đầu ôn thi với StudyPilot")}
+                {tx("Chọn gói để bắt đầu ôn thi với STARLY")}
               </h1>
               <p className="mt-1.5 text-[15px] opacity-95">{tx("Tài khoản cần có gói đang hoạt động hoặc mã dùng thử để mở khóa các tính năng.")}</p>
             </div>
@@ -207,8 +229,12 @@ export default function PurchaseGate({
                         type="button"
                         role="radio"
                         aria-checked={on}
-                        disabled={Boolean(order) && !on}
-                        onClick={() => !order && setPack(item.code as Pack)}
+                        disabled={paid && !on}
+                        onClick={() => {
+                          if (paid) return;
+                          setPack(item.code as Pack);
+                          if (order?.status === "pending") setOrder(null);
+                        }}
                         className={`relative flex min-h-[118px] flex-col items-start gap-0.5 rounded-[18px] border-2 p-3.5 text-left transition disabled:opacity-45 ${
                           on
                             ? "border-[var(--sp-pink)] bg-[var(--sp-pink-bg)] shadow-[4px_4px_0_var(--sp-pink)]"
@@ -256,6 +282,7 @@ export default function PurchaseGate({
                   </p>
                 </div>
 
+                <VoucherToggle checked={voucherOn} onChange={setVoucherWanted} count={vouchers.count} value={vouchers.value} disabled={busy} />
                 {payError && (
                   <p role="alert" className="text-[13px] font-semibold text-[var(--sp-red-dark)]">
                     {payError}
@@ -264,10 +291,10 @@ export default function PurchaseGate({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={startPay}
-                  className="mt-auto flex h-12 w-full items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] text-[15px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)] active:translate-x-0.5 active:translate-y-0.5 active:shadow-[1px_1px_0_var(--sp-purple-deep)]"
+                  onClick={pay}
+                  className="mt-auto flex h-[52px] w-full items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] text-[16px] font-extrabold text-white shadow-[3px_3px_0_var(--sp-purple-deep)] transition hover:-translate-y-0.5 disabled:opacity-60"
                 >
-                  {busy ? tx("Đang xử lý...") : tx("Mua {0} · {1}", [tx(selected.name).toLowerCase(), formatVnd(selected.price)])}
+                  {busy ? tx("Đang tạo mã QR...") : tx("Thanh toán {0}", [formatVnd(amount)])}
                 </button>
                   </>
                 )}
@@ -300,7 +327,7 @@ export default function PurchaseGate({
                       {tx("Đang chờ ngân hàng xác nhận...")}
                     </p>
                     <div className="mt-auto flex flex-col gap-1">
-                      {(BILLING_DEMO || order.simulate) && (
+                      {order.simulate && (
                         <button
                           type="button"
                           onClick={async () => {
@@ -314,7 +341,7 @@ export default function PurchaseGate({
                           }}
                           className="flex h-11 w-full items-center justify-center rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-white text-[14px] font-bold text-[var(--sp-purple-deep)] shadow-[3px_3px_0_var(--sp-purple-deep)]"
                         >
-                          {tx("Giả lập: ngân hàng báo đã nhận tiền")}
+                          {tx("Chạy thử: ngân hàng báo đã nhận tiền")}
                         </button>
                       )}
                       {payError && (
@@ -336,7 +363,11 @@ export default function PurchaseGate({
                         ? tx("Đơn đã hết hạn. Nếu bạn đã chuyển khoản, hãy liên hệ hỗ trợ kèm mã đơn {0}.", [order.code])
                         : tx("Giao dịch cần kiểm tra thủ công (sai số tiền hoặc nội dung). Liên hệ hỗ trợ kèm mã đơn {0}.", [order.code])}
                     </p>
-                    <button type="button" onClick={() => setOrder(null)} className="self-start py-1 text-[14px] font-semibold text-[var(--sp-purple)] underline">
+                    <button
+                      type="button"
+                      onClick={() => setOrder(null)}
+                      className="self-start py-1 text-[14px] font-semibold text-[var(--sp-purple)] underline"
+                    >
                       {tx("Chọn gói khác")}
                     </button>
                   </div>
@@ -387,7 +418,7 @@ export default function PurchaseGate({
 
                 <div className="mt-auto flex flex-col gap-2">
                   <label htmlFor="trial-code" className="text-[14px] font-semibold">
-                    {tx("Nhập mã dùng thử")}
+                    {tx("Nhập mã kích hoạt (trong Gmail) hoặc mã dùng thử")}
                   </label>
                   <div className="flex gap-2.5">
                     <input

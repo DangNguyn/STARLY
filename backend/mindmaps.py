@@ -1,5 +1,6 @@
 """
-Mindmap tổng hợp cuối chương (tính năng gói Pro).
+Mindmap tổng hợp CẢ MÔN (tính năng gói Pro), chỉ mở khi đã học xong mọi buổi của môn (02/12/2026:
+bỏ mindmap riêng từng chương; bên trong vẫn tạo và lưu theo chương rồi ghép lại thành một cây cả môn).
 
 - Nội dung mindmap lấy từ phần tóm tắt các bài trong chương (content_sections),
   không phụ thuộc vào kết quả làm bài.
@@ -526,17 +527,37 @@ def _chapter_label(chapter: str) -> tuple[str | None, str]:
     return (f"Chương {match.group(1).upper()}", match.group(2).strip() or chapter) if match else (None, chapter)
 
 
+def plan_progress(exam_plan_id: str, user_id: str | None = None) -> tuple[int, int]:
+    """(số buổi đã hoàn thành, tổng số buổi) của một môn."""
+    user_id = user_id or current_user_id()
+    topic_ids = [
+        str(row["id"])
+        for row in (supabase.table("topics").select("id").eq("exam_plan_id", exam_plan_id).eq("user_id", user_id).execute()).data or []
+    ]
+    if not topic_ids:
+        return 0, 0
+    sessions = (
+        supabase.table("study_sessions").select("id, status").in_("topic_id", topic_ids).eq("user_id", user_id).execute()
+    ).data or []
+    return sum(1 for row in sessions if row.get("status") == "completed"), len(sessions)
+
+
 @router.post("/api/exam-plans/{exam_plan_id}/chapter-mindmap")
 def chapter_mindmap(exam_plan_id: str, payload: MindmapRequest):
     chapters = _chapter_list(exam_plan_id)
-    if payload.scope == "subject":
-        targets = chapters
-        if not targets:
-            raise HTTPException(status_code=404, detail="Kế hoạch chưa có bài học nào.")
-    else:
-        if not payload.chapter:
-            raise HTTPException(status_code=400, detail="Thiếu tên chương.")
-        targets = [payload.chapter]
+    # Chỉ còn mindmap cả môn (yêu cầu cũ scope="chapter" cũng trả về cả môn)
+    payload = MindmapRequest(scope="subject")
+    targets = chapters
+    if not targets:
+        raise HTTPException(status_code=404, detail="Kế hoạch chưa có bài học nào.")
+    done, total = plan_progress(exam_plan_id)
+    if total == 0 or done < total:
+        # Chưa học xong môn: chưa tạo mindmap (không gọi AI), chỉ báo tiến độ
+        return {
+            "plan": get_user_plan(), "scope": "subject", "chapter": "", "chapters": chapters, "lessons": [],
+            "locked": True, "reason": "unfinished", "progress": {"done": done, "total": total},
+            "skeleton": {"central": _subject_name(exam_plan_id), "tree": []},
+        }
 
     loaded = [(chapter, _load_chapter(exam_plan_id, chapter)) for chapter in targets]
     lessons = [

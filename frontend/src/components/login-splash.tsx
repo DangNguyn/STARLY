@@ -5,6 +5,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { IconCheck, Sparkle } from "@/components/icons";
 import { useCurrentUserName } from "@/lib/current-user";
 import { loadViewer } from "@/components/starly-house";
+import { starlyModelUrl } from "@/components/starly-model";
+import { normalizeOutfit, DEFAULT_OUTFIT, type PilotOutfit } from "@/components/pilot-wear";
+import { getAuthClient } from "@/lib/auth";
 
 /*
  * Màn hình chào sau khi đăng nhập:
@@ -12,7 +15,24 @@ import { loadViewer } from "@/components/starly-house";
  * bật lên bay parabol (nghiêng người theo hướng bay) và đáp vào chú khỉ trên logo → logo nảy một lần, trang hiện ra.
  * Chỉ chạy khi vừa bấm đăng nhập (startLoginSplash), mở lại web khi đã đăng nhập thì không chạy.
  * Starly 3D chưa tải kịp / máy không có WebGL / giảm chuyển động: ảnh Starly vẫy tay rồi mờ vào logo.
+ * Starly mặc đúng bộ đồ người dùng đã lưu (user_metadata.sp_pilot_outfit), đọc thẳng từ phiên đăng nhập vừa tạo.
  */
+
+/* Bộ đồ đã lưu của tài khoản vừa đăng nhập; null = đồ gốc */
+async function savedOutfit(): Promise<PilotOutfit | null> {
+  try {
+    const client = getAuthClient();
+    if (!client) return null;
+    const { data } = await client.auth.getSession();
+    let raw = data.session?.user?.user_metadata?.sp_pilot_outfit;
+    if (!raw) raw = (await client.auth.getUser()).data.user?.user_metadata?.sp_pilot_outfit;
+    if (!raw) return null;
+    const outfit = normalizeOutfit(raw);
+    return JSON.stringify(outfit) === JSON.stringify(DEFAULT_OUTFIT) ? null : outfit;
+  } catch {
+    return null;
+  }
+}
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -105,7 +125,6 @@ function greetingWord() {
  * Khung 3D phủ cả màn hình (vẽ ở độ phân giải thật: không mờ, không bị cắt). Muốn Starly ở điểm (x, y) với cỡ
  * ppm (điểm ảnh / mét) thì dời tâm camera và lùi camera. Mốc là tâm thân Starly (cao 1,15 m).
  */
-const MODEL_SRC = "/mascot/starly-wardrobe.glb";
 const THETA = (-12 * Math.PI) / 180;
 const PHI = (82 * Math.PI) / 180;
 const TAN = Math.tan((15 * Math.PI) / 180); // nửa góc nhìn 30°
@@ -240,6 +259,9 @@ function SplashOverlay() {
   const [shown, setShown] = useState(0);
   const [ready3d, setReady3d] = useState(false);
   const [giggle, setGiggle] = useState(false);
+  // Đang mặc đồ khác đồ gốc: không hiện ảnh tĩnh (đồ gốc) trong lúc chờ 3D, trừ khi 3D không tải được
+  const [dressed, setDressed] = useState(false);
+  const [noModel, setNoModel] = useState(false);
   const [greeting] = useState(greetingWord);
   const [start] = useState(() => (typeof window === "undefined" ? { x: 0, y: 0, ppm: PPM_HELLO } : helloPoint()));
   const host = useRef<HTMLDivElement>(null);
@@ -278,11 +300,13 @@ function SplashOverlay() {
 
     // Starly 3D (khung phủ màn hình); lỗi / chậm thì giữ ảnh tĩnh
     const made: { model: Viewer | null } = { model: null };
+    const outfitPromise = savedOutfit();
+    outfitPromise.then((outfit) => { if (runId.current === id) setDressed(Boolean(outfit)); });
     const modelReady = reduce
       ? Promise.resolve(false)
-      : loadViewer()
+      : Promise.all([loadViewer(), outfitPromise.then((outfit) => starlyModelUrl(outfit))])
           .then(
-            () =>
+            ([, modelSrc]) =>
               new Promise<boolean>((resolve) => {
                 if (runId.current !== id || !host.current) return resolve(false);
                 const model = document.createElement("model-viewer") as Viewer;
@@ -309,7 +333,7 @@ function SplashOverlay() {
                 model.addEventListener("error", () => resolve(false), { once: true });
                 host.current.append(model);
                 place(model, helloPoint());
-                model.setAttribute("src", MODEL_SRC);
+                model.setAttribute("src", modelSrc);
               })
           )
           .catch(() => false);
@@ -326,6 +350,7 @@ function SplashOverlay() {
         setReady3d(true);
       } else {
         model?.remove();
+        setNoModel(true);
       }
       if (!(await wait(reduce ? 0 : 450, id))) return;
       setStage("greet");
@@ -433,7 +458,7 @@ function SplashOverlay() {
         alt=""
         draggable={false}
         className="sp-hello-pop absolute w-[200px] -translate-x-1/2 -translate-y-1/2 transition-opacity duration-300"
-        style={{ left: start.x, top: start.y - 4, opacity: ready3d || leaping ? 0 : 1 }}
+        style={{ left: start.x, top: start.y - 4, opacity: ready3d || leaping || (dressed && !noModel) ? 0 : 1 }}
       />
 
       {/* Starly 3D: khung phủ màn hình; data-flying / data-land do bước bay đặt */}

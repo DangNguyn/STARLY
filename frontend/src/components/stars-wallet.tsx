@@ -8,9 +8,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { currentLocale, tx } from "@/lib/i18n";
 import { openNps } from "@/lib/nps";
-import { claimStar, openSubjectShare, refreshStars, takeNewlyReady, useStars, type StarTask } from "@/lib/stars";
+import { applyStarCard, claimStar, openSubjectShare, refreshStars, takeNewlyReady, useStars, type StarTask } from "@/lib/stars";
 import { COMMUNITY_ENABLED } from "@/lib/community";
 import { IconChevronLeft, IconChevronRight, IconX } from "@/components/icons";
+import { CardDialog, ShopPage, StreakClockBox } from "@/components/star-shop";
 
 const TASK_ICON: Record<string, string> = {
   streak_day: "🔥",
@@ -22,6 +23,7 @@ const TASK_ICON: Record<string, string> = {
   streak: "🏅",
   first_plan: "🗺",
   feedback: "💬",
+  unlock: "👕",
   subject_done: "🏆",
   // lịch sử cũ
   day: "🔥",
@@ -67,7 +69,6 @@ function StarToast({ notice, onClose }: { notice: Notice; onClose: () => void })
 const SOON = [
   ["⭐", "Viết đánh giá gói ôn sẵn", "+30"],
   ["❤️", "Bài chia sẻ trong Cộng đồng được 10 tim", "+20"],
-  ["🛍", "Đổi sao lấy đồ cho Starly ở Chợ Starly", ""],
 ];
 
 export default function StarsWallet() {
@@ -120,6 +121,9 @@ export default function StarsWallet() {
   const onClaimed = useCallback((stars: number, title: string) => {
     setNotice({ id: Date.now(), icon: "⭐", title: tx("+{0} sao", [stars]), text: tx("Đã nhận: {0}", [tx(title)]) });
   }, []);
+  const onBought = useCallback((name: string) => {
+    setNotice({ id: Date.now(), icon: "🎁", title: tx("Đã đổi {0}!", [name]), text: tx("Xem lại trong Lịch sử sao.") });
+  }, []);
 
   if (error && !data) return null;
 
@@ -148,7 +152,7 @@ export default function StarsWallet() {
       <StarToast notice={notice} onClose={closeNotice} />
 
       {open && data && (
-        <StarBook data={data} tab={tab} setTab={setTab} onClose={() => setOpen(false)} onClaimed={onClaimed} />
+        <StarBook data={data} tab={tab} setTab={setTab} onClose={() => setOpen(false)} onClaimed={onClaimed} onBought={onBought} />
       )}
     </>
   );
@@ -161,13 +165,17 @@ function StarBook({
   setTab,
   onClose,
   onClaimed,
+  onBought,
 }: {
   data: NonNullable<ReturnType<typeof useStars>["data"]>;
   tab: "earn" | "history";
   setTab: (t: "earn" | "history") => void;
   onClose: () => void;
   onClaimed: (stars: number, title: string) => void;
+  onBought: (name: string) => void;
 }) {
+  /* Lật trang lịch sang trái để mở Khu đổi sao (2 trang); màn hẹp thì đổi chỗ nội dung */
+  const [shop, setShop] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
@@ -295,9 +303,34 @@ function StarBook({
         {/* Gáy sách */}
         <div aria-hidden="true" className="pointer-events-none absolute inset-y-[6px] left-1/2 z-[5] hidden w-10 -translate-x-1/2 bg-gradient-to-r from-transparent via-black/15 to-transparent md:block" />
 
-        {/* Trang phải: lịch chuỗi */}
-        <section className="sp-no-scrollbar relative mt-[6px] rounded-[20px] bg-[var(--sp-surface)] md:mt-0 md:min-h-0 md:overflow-y-auto md:overscroll-none md:rounded-l-[6px]">
-          <StreakCalendar data={data} onGo={onClose} />
+        {/* Trang phải: lịch chuỗi. Lật sang trái thì mặt sau là Khu đổi sao trang 1, bên dưới là trang 2 */}
+        <section className="relative mt-[6px] rounded-[20px] bg-[var(--sp-surface)] md:mt-0 md:min-h-0 md:rounded-l-[6px] md:[perspective:2600px]">
+          <div className="md:hidden">
+            {shop ? (
+              <>
+                <ShopPage side="left" data={data} onBack={() => setShop(false)} onBought={onBought} />
+                <ShopPage side="right" data={data} onBought={onBought} />
+              </>
+            ) : (
+              <StreakCalendar data={data} onGo={onClose} onShop={() => setShop(true)} />
+            )}
+          </div>
+          <div className="absolute inset-0 hidden md:block">
+            <div className="sp-no-scrollbar absolute inset-0 overflow-y-auto overscroll-none rounded-l-[6px] rounded-r-[20px]" aria-hidden={!shop} inert={!shop}>
+              <ShopPage side="right" data={data} onBought={onBought} />
+            </div>
+            <div
+              className="absolute inset-0 z-[6] origin-left transition-transform duration-[1100ms] ease-[cubic-bezier(.55,.05,.25,1)] [transform-style:preserve-3d] motion-reduce:duration-0"
+              style={{ transform: shop ? "rotateY(-180deg)" : "rotateY(0deg)" }}
+            >
+              <div className="sp-no-scrollbar absolute inset-0 overflow-y-auto overscroll-none rounded-l-[6px] rounded-r-[20px] bg-[var(--sp-surface)] [backface-visibility:hidden]" aria-hidden={shop} inert={shop}>
+                <StreakCalendar data={data} onGo={onClose} onShop={() => setShop(true)} />
+              </div>
+              <div className="sp-no-scrollbar absolute inset-0 overflow-y-auto overscroll-none rounded-l-[20px] rounded-r-[6px] bg-[var(--sp-surface)] [backface-visibility:hidden] [transform:rotateY(180deg)]" aria-hidden={!shop} inert={!shop}>
+                <ShopPage side="left" data={data} onBack={() => setShop(false)} onBought={onBought} />
+              </div>
+            </div>
+          </div>
         </section>
       </div>
     </div>,
@@ -308,16 +341,64 @@ function StarBook({
 const pad = (n: number) => String(n).padStart(2, "0");
 const keyOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-function StreakCalendar({ data, onGo }: { data: NonNullable<ReturnType<typeof useStars>["data"]>; onGo: () => void }) {
+function StreakCalendar({ data, onGo, onShop }: { data: NonNullable<ReturnType<typeof useStars>["data"]>; onGo: () => void; onShop: () => void }) {
   const [today] = useState(() => new Date());
   const [month, setMonth] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const cal = data.calendar;
   const days = useMemo(() => new Set(cal?.days || []), [cal]);
+  const frozen = useMemo(() => new Set(cal?.frozen || []), [cal]);
   const milestones = useMemo(() => new Map((cal?.milestones || []).map((m) => [m.date, m])), [cal]);
   const next = cal?.next;
-  const need = data.streak_seconds ?? 30;
-  const secs = Math.min(need, data.today_seconds ?? 0);
   const todayKey = keyOf(today);
+  const clock = data.streak_clock;
+  const leaveDays = useMemo(() => new Set(clock?.leave_days || []), [clock]);
+  const restores = clock?.restores ?? 0;
+  const leaves = clock?.leaves ?? 0;
+  /* Chọn ngày nghỉ phép trên lịch, và hộp thoại dùng thẻ */
+  const [picking, setPicking] = useState(false);
+  type Dialog = { icon: string; title: string; text: string; confirmLabel?: string; onConfirm?: () => Promise<void>; extra?: { label: string; onClick: () => void } };
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const goShop = { label: tx("Tới Khu đổi sao"), onClick: onShop };
+  const broken = clock?.broken && !clock.deadline ? clock.broken : null;
+
+  function askRestore() {
+    if (restores <= 0) {
+      return setDialog({ icon: "🔥", title: tx("Chưa có thẻ khôi phục"), text: tx("Đổi thẻ Khôi phục chuỗi ở Khu đổi sao ({0} sao). Khi chuỗi đứt, bấm vào đây để dùng thẻ trong 48 giờ.", [data.shop?.["streak.restore"] ?? 100]), extra: goShop });
+    }
+    if (!broken) {
+      return setDialog({ icon: "🔥", title: tx("Chuỗi đang giữ tốt"), text: tx("Bạn chưa cần dùng thẻ khôi phục. Thẻ vẫn nằm trong túi, khi chuỗi đứt thì bấm vào đây trong 48 giờ để nối lại.") });
+    }
+    if (!broken.can_restore) {
+      return setDialog({ icon: "🔥", title: tx("Không khôi phục được"), text: broken.reason || tx("Chuỗi đã đứt quá 48 giờ nên không khôi phục được nữa. Thẻ vẫn nằm trong túi cho lần sau.") });
+    }
+    setDialog({
+      icon: "🔥",
+      title: tx("Dùng thẻ khôi phục chuỗi?"),
+      text: tx("Bạn muốn sử dụng thẻ khôi phục chuỗi? Chuỗi {0} ngày sẽ được nối lại như chưa từng đứt. Bạn còn {1} thẻ, dùng xong còn {2}.", [broken.length, restores, restores - 1]),
+      confirmLabel: tx("Dùng thẻ"),
+      onConfirm: () => applyStarCard("streak.restore"),
+    });
+  }
+  function askLeave() {
+    if (leaves <= 0) {
+      return setDialog({ icon: "🏖", title: tx("Chưa có thẻ nghỉ phép"), text: tx("Đổi thẻ Ngày nghỉ phép ở Khu đổi sao ({0} sao), rồi bấm vào đây để chọn ngày nghỉ trên lịch.", [data.shop?.["streak.leave"] ?? 80]), extra: goShop });
+    }
+    setPicking((value) => !value);
+    setMonth(new Date(today.getFullYear(), today.getMonth(), 1));
+  }
+  function pickLeave(d: Date) {
+    const label = d.toLocaleDateString(currentLocale(), { weekday: "long", day: "numeric", month: "numeric" });
+    setDialog({
+      icon: "🏖",
+      title: tx("Chọn ngày nghỉ phép?"),
+      text: tx("Bạn muốn chọn {0} là ngày nghỉ phép? Ngày đó không học vẫn giữ chuỗi. Bạn còn {1} thẻ, dùng xong còn {2}.", [label, leaves, leaves - 1]),
+      confirmLabel: tx("Chọn ngày này"),
+      onConfirm: async () => {
+        await applyStarCard("streak.leave", keyOf(d));
+        setPicking(false);
+      },
+    });
+  }
 
   // Ô lịch: bắt đầu từ thứ Hai
   const first = new Date(month.getFullYear(), month.getMonth(), 1);
@@ -344,7 +425,20 @@ function StreakCalendar({ data, onGo }: { data: NonNullable<ReturnType<typeof us
   ];
 
   return (
-    <div className="px-5 pb-6 pt-6 md:pt-7">
+    <div className="relative px-5 pb-6 pt-6 md:pr-14 md:pt-7">
+      <button
+        type="button"
+        onClick={onShop}
+        className="absolute right-0 top-[300px] z-[2] hidden h-[128px] w-10 flex-col items-center justify-center gap-2 rounded-l-2xl border-2 border-r-0 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] text-[11.5px] font-extrabold text-[#2b2a52] [writing-mode:vertical-rl] hover:brightness-105 md:flex"
+      >
+        <IconChevronRight size={16} className="rotate-90" />
+        {tx("Đổi sao")}
+      </button>
+      <div className="mb-1 flex md:hidden">
+        <button type="button" onClick={onShop} className="ml-auto rounded-xl border-[1.5px] border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-3 py-1.5 text-[12.5px] font-extrabold text-[#2b2a52]">
+          🛍 {tx("Khu đổi sao")} →
+        </button>
+      </div>
       <p className="font-[family-name:var(--font-sp-accent)] text-[15px] italic text-[var(--sp-pink-dark)]">{tx("Nhật ký chuỗi học")}</p>
       <div className="mt-1 flex items-end justify-between gap-3">
         <h3 className="text-[22px] font-bold leading-tight text-[var(--sp-ink)]">
@@ -357,31 +451,40 @@ function StreakCalendar({ data, onGo }: { data: NonNullable<ReturnType<typeof us
         )}
       </div>
 
-      {/* Trạng thái hôm nay */}
-      <div
-        className={`mt-3 rounded-2xl border-[1.5px] px-3.5 py-3 ${data.studied_today ? "border-emerald-200 bg-emerald-50/70 dark:bg-transparent" : "border-[var(--sp-pink-line)] bg-[var(--sp-pink-bg)]"}`}
-      >
-        {data.studied_today ? (
-          <p className="text-[13.5px] font-bold text-emerald-800 dark:text-emerald-300">✓ {tx("Hôm nay bạn đã giữ chuỗi. Mai nhớ quay lại nhé!")}</p>
-        ) : (
-          <>
-            <p className="text-[13.5px] font-bold text-[var(--sp-pink-dark)]">
-              {tx("Vào học bài {0} giây để giữ chuỗi hôm nay", [need])}
-            </p>
-            <div className="mt-2 flex items-center gap-2">
-              <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/70 dark:bg-black/20">
-                <div className="h-full rounded-full bg-[var(--sp-pink)]" style={{ width: `${(secs / need) * 100}%` }} />
-              </div>
-              <small className="text-[12px] font-bold text-[var(--sp-pink-dark)]">
-                {secs}/{need}s
-              </small>
-            </div>
-            <Link href={STUDY_ACTION.href} onClick={onGo} className="mt-2 inline-block text-[12.5px] font-bold text-[var(--sp-peri-dark)] hover:underline">
-              {tx(STUDY_ACTION.label)} →
-            </Link>
-          </>
-        )}
+      {/* Thẻ trong túi: bấm để dùng */}
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={askRestore}
+          className={`flex items-center gap-2 rounded-xl border-[1.5px] px-3 py-1.5 text-[12.5px] font-bold ${broken && restores > 0 ? "border-[#d4472a] bg-[#fff1ee] text-[#8f2f1d] animate-pulse" : "border-[var(--sp-line)] text-[var(--sp-text-2)] hover:border-[var(--sp-purple-deep)]"}`}
+        >
+          <span className="text-[15px]">🔥</span>
+          {tx("Thẻ khôi phục")}
+          <b className="rounded-full bg-[var(--sp-lav)] px-1.5 text-[var(--sp-purple-deep)]">×{restores}</b>
+        </button>
+        <button
+          type="button"
+          onClick={askLeave}
+          aria-pressed={picking}
+          className={`flex items-center gap-2 rounded-xl border-[1.5px] px-3 py-1.5 text-[12.5px] font-bold ${picking ? "border-[#c62828] bg-[#fdecec] text-[#a82424]" : "border-[var(--sp-line)] text-[var(--sp-text-2)] hover:border-[var(--sp-purple-deep)]"}`}
+        >
+          <span className="text-[15px]">🏖</span>
+          {tx("Ngày nghỉ phép")}
+          <b className="rounded-full bg-[var(--sp-lav)] px-1.5 text-[var(--sp-purple-deep)]">×{leaves}</b>
+        </button>
       </div>
+
+      {/* Đồng hồ chuỗi 24 giờ */}
+      <StreakClockBox data={data} onGo={onGo} onRestore={onShop} onUseRestore={askRestore} />
+
+      {picking && (
+        <div className="mt-3 flex items-center gap-2 rounded-2xl border-2 border-dashed border-[#e57373] bg-[#fff5f5] px-3.5 py-2.5 text-[13px] font-semibold text-[#a82424]">
+          <span className="flex-1">{tx("Chọn 1 ngày trên lịch (từ hôm nay trở đi) để làm ngày nghỉ phép.")}</span>
+          <button type="button" onClick={() => setPicking(false)} className="rounded-lg border-[1.5px] border-[#e57373] px-2.5 py-1 text-[12px] font-bold">
+            {tx("Huỷ")}
+          </button>
+        </div>
+      )}
 
       {/* Lịch tháng */}
       <div className="mt-4 flex items-center justify-between">
@@ -413,33 +516,56 @@ function StreakCalendar({ data, onGo }: { data: NonNullable<ReturnType<typeof us
           if (!d) return <span key={i} />;
           const k = keyOf(d);
           const studied = days.has(k);
+          const iced = !studied && frozen.has(k);
           const milestone = milestones.get(k);
           const isNext = next?.date === k;
           const isPlanned = planned.has(k) && !isNext;
           const isToday = k === todayKey;
-          return (
-            <div
-              key={k}
-              title={milestone ? milestone.label : isNext ? tx("Mốc {0} ngày: +{1} sao", [next?.length, next?.stars]) : undefined}
-              className={`relative flex aspect-square flex-col items-center justify-center rounded-xl text-[13px] font-bold ${
+          const onLeave = leaveDays.has(k);
+          const pickable = picking && k >= todayKey && !onLeave;
+          const cellProps = {
+            title: onLeave ? tx("Ngày nghỉ phép") : milestone ? milestone.label : isNext ? tx("Mốc {0} ngày: +{1} sao", [next?.length, next?.stars]) : undefined,
+            className: `relative flex aspect-square flex-col items-center justify-center rounded-xl text-[13px] font-bold ${
+                pickable ? "cursor-pointer outline outline-2 outline-dashed outline-[#e57373] hover:bg-[#fdecec] " : ""
+              }${onLeave && !studied ? "bg-[#fff1f1] text-[#a82424] " : ""}${
                 studied
                   ? "bg-gradient-to-br from-[#ff9a3c] to-[var(--sp-pink)] text-white"
-                  : isNext
+                  : iced
+                    ? "bg-[#d6ecff] text-[#1d5f94]"
+                    : isNext
                     ? "border-2 border-dashed border-[var(--sp-pink)] bg-[var(--sp-pink-bg)] text-[var(--sp-pink-dark)]"
                     : isPlanned
                       ? "border border-dashed border-[var(--sp-line)] text-[var(--sp-muted)]"
                       : k < todayKey
                         ? "text-[var(--sp-soft)]"
                         : "text-[var(--sp-text-2)]"
-              } ${isToday ? "ring-2 ring-[var(--sp-purple-deep)] ring-offset-2 ring-offset-[var(--sp-surface)]" : ""}`}
-            >
+              } ${isToday ? "ring-2 ring-[var(--sp-purple-deep)] ring-offset-2 ring-offset-[var(--sp-surface)]" : ""}`,
+          };
+          const content = (
+            <>
               <span>{d.getDate()}</span>
               {studied && <span className="-mt-0.5 text-[10px] leading-none">🔥</span>}
+              {iced && <span className="-mt-0.5 text-[10px] leading-none">❄</span>}
               {(milestone || isNext) && (
                 <span className="absolute -right-1.5 -top-1.5 rounded-full border-2 border-[var(--sp-surface)] bg-[var(--sp-yellow)] px-1 text-[9.5px] font-extrabold leading-[14px] text-[#3d3f8f]">
                   +{milestone ? milestone.stars : next?.stars}
                 </span>
               )}
+              {onLeave && (
+                <>
+                  <span aria-hidden="true" className="pointer-events-none absolute inset-[3px] -rotate-[10deg] rounded-lg border-2 border-[#d32f2f] opacity-80" />
+                  <span className="-mt-0.5 -rotate-[10deg] text-[7.5px] font-black uppercase leading-none tracking-wide text-[#d32f2f]">{tx("Nghỉ phép")}</span>
+                </>
+              )}
+            </>
+          );
+          return pickable ? (
+            <button key={k} type="button" onClick={() => pickLeave(d)} aria-label={tx("Chọn ngày {0} làm ngày nghỉ phép", [d.getDate()])} {...cellProps}>
+              {content}
+            </button>
+          ) : (
+            <div key={k} {...cellProps}>
+              {content}
             </div>
           );
         })}
@@ -456,6 +582,12 @@ function StreakCalendar({ data, onGo }: { data: NonNullable<ReturnType<typeof us
         </span>
         <span className="flex items-center gap-1.5">
           <i className="h-3 w-3 rounded border-2 border-dashed border-[var(--sp-pink)]" /> {tx("Mốc sắp tới")}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <i className="h-3 w-3 rounded bg-[#d6ecff]" /> {tx("Đã đóng băng")}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <i className="h-3 w-3 -rotate-12 rounded-sm border-2 border-[#d32f2f]" /> {tx("Nghỉ phép")}
         </span>
         <span className="flex items-center gap-1.5">
           <i className="rounded-full bg-[var(--sp-yellow)] px-1 text-[9px] font-extrabold not-italic text-[#3d3f8f]">+N</i> {tx("Sao thưởng")}
@@ -478,7 +610,8 @@ function StreakCalendar({ data, onGo }: { data: NonNullable<ReturnType<typeof us
           );
         })}
       </div>
-      <p className="mt-2 text-[12px] text-[var(--sp-muted)]">{tx("Qua 30 ngày, mỗi 30 ngày liên tục thêm +100 ⭐. Bỏ một ngày thì chuỗi bắt đầu lại.")}</p>
+      <p className="mt-2 text-[12px] text-[var(--sp-muted)]">{tx("Qua 30 ngày, mỗi 30 ngày liên tục thêm +100 ⭐. Quá 24 giờ không học thì chuỗi bắt đầu lại (trừ khi có thẻ đóng băng).")}</p>
+      {dialog && <CardDialog {...dialog} onClose={() => setDialog(null)} />}
     </div>
   );
 }
@@ -549,7 +682,7 @@ function TaskRow({ task, onGo, onClaimed }: { task: StarTask; onGo: () => void; 
           )}
         </div>
         <div className="flex max-w-[35%] shrink-0 flex-col items-end gap-1">
-          <b className="text-[13.5px] text-[var(--sp-amber-dark)]">+{task.reward} ⭐</b>
+          <b className="text-[13.5px] text-[var(--sp-amber-dark)]">+{task.reward} ⭐{task.boosted && <span className="ml-1 rounded-full bg-[var(--sp-yellow)] px-1.5 text-[10.5px] text-[#2b2a52]">×2</span>}</b>
           {task.state === "ready" && task.key === "subject_done" && task.subject ? (
             <button
               type="button"
@@ -610,18 +743,23 @@ function History() {
         <div key={day}>
           <p className="mb-1 flex justify-between text-[12px] font-bold text-[var(--sp-muted)]">
             <span>{new Date(`${day}T00:00:00`).toLocaleDateString(currentLocale(), { weekday: "long", day: "numeric", month: "numeric" })}</span>
-            <span className="text-[var(--sp-amber-dark)]">+{events.reduce((sum, e) => sum + e.stars, 0)} ⭐</span>
+            <span className="text-[var(--sp-amber-dark)]">{signed(events.reduce((sum, e) => sum + e.stars, 0))} ⭐</span>
           </p>
           {events.map((e, i) => (
             <div key={i} className="flex justify-between border-b border-dashed border-[var(--sp-line)] py-1.5 text-[13.5px] last:border-b-0">
               <span className="text-[var(--sp-text-2)]">
                 {TASK_ICON[e.kind] || "⭐"} {tx(e.label)}
               </span>
-              <b className="text-[var(--sp-amber-dark)]">+{e.stars}</b>
+              <b className={e.stars < 0 ? "text-[var(--sp-pink-dark)]" : "text-[var(--sp-amber-dark)]"}>{signed(e.stars)}</b>
             </div>
           ))}
         </div>
       ))}
     </div>
   );
+}
+
+/* Lịch sử sao: dòng tiêu sao (mở đồ trong tủ đồ) là số âm */
+function signed(value: number) {
+  return value < 0 ? `−${Math.abs(value)}` : `+${value}`;
 }

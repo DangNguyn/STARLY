@@ -263,3 +263,27 @@ cd frontend && node src/lib/study-calendar.test.ts   # kiểm thử .ts chạy t
 - 3D chưa tải trong 3,5 giây / lỗi WebGL / giảm chuyển động: ảnh `mascot/starly/wave.png`, mờ đi rồi logo nảy.
 - Logo không cử động khi rê chuột (`BrandLogo`).
 - Clip `LeapAway` thêm bằng `tools/add_ninja.py` (khoá được làm mượt kiểu "Auto Clamped" của Blender, 60 khung/giây, chỉ áp cho clip này). Chạy lại tool từ bản glb gốc để khỏi dồn dữ liệu thừa.
+
+
+## CP-17: ghi lỗi khi gọi AI (2/12/2026)
+- `claude_client._create`: SDK `max_retries=0`, tự thử lại tối đa 4 lần khi 429/529/5xx/mất kết nối/hết giờ (chờ theo retry-after hoặc 0,5→8 giây); MỖI lần lỗi ghi `ai_usage` (`status=error`, `error_type`, `attempt`, 0 đồng). 4xx khác không thử lại.
+- `_finish`: kiểm tra kết quả rồi mới ghi chi phí: `ok` | `truncated` (bị cắt, bên gọi gọi lại) | `invalid` (rỗng/JSON hỏng) | `refusal`.
+- `backend/supabase_ai_errors.sql`: thêm cột + view `admin_ai_retry_rate` (theo ngày), `admin_ai_retry_total` (cộng dồn), `admin_ai_errors` (theo loại lỗi). CP-17 = tiền gọi lại do lỗi ÷ tiền lần gọi cần thiết. Chưa chạy SQL thì backend tự bỏ cột thiếu khi ghi. Test `test_ai_retry_log.py`.
+
+
+## Tủ đồ: mục "Đồ bộ" (2/12/2026)
+- Ngăn thứ 8 `outfit` trong `pilot-wear.tsx`: `none` | `pajama` (đồ ngủ chuối cyan: áo, quần, nón ngủ, dép, gối ở tay trái) | `grad` (áo choàng navy, 2 dải băng, dải phải của Starly in chữ STARLY, mũ tốt nghiệp, giày đen, cuộn bằng 1 tay) | `aodai` (áo dài đỏ 2 vạt, quần trắng, nón lá có quai).
+- Trong `starly-wardrobe.glb` mỗi bộ có 4 nút: `Wear.outfit.<id>` (thân, con của Landing squash), `Wear.outfitHead.<id>` (Head motion), `Wear.outfitL.<id>` (Shoulder L, gồm đồ cầm), `Wear.outfitR.<id>`. `starly-model.tsx`: đang mặc đồ bộ thì bỏ mũ / khăn / đồ cầm / giày, ẩn ngôi sao trên đầu và balo; kính, găng tay vẫn theo lựa chọn riêng.
+- `OUTFIT_TAKES`: chọn món ở ngăn mũ / khăn / cầm tay / balo / giày thì tự cởi đồ bộ. Trang phục đã lưu trước đây (không có `outfit`) đọc thành `none`.
+- Tạo lại bằng `tools/outfits/build.py` (numpy + Pillow) từ bản glb chưa có đồ bộ; ảnh tủ đồ `public/mascot/wardrobe/outfit.<id>.png` (192×192, nền trong).
+- Đồ bộ mở bằng sao (100 sao mỗi bộ): bảng giá `SHOP` trong `backend/stars.py`, `POST /api/stars/unlock {item: "outfit.pajama"}` ghi dòng âm khoá `unlock:<món>` vào `star_ledger` (mỗi món một lần, thiếu sao báo 400). `GET /api/stars` trả thêm `owned`, `shop`. Tủ đồ: món chưa mở hiện khoá "100 sao", bấm vào mở popup xác nhận; lịch sử sao hiện số âm. Test: `test_stars.py` mục 11.
+
+## Chuỗi 24 giờ + Khu đổi sao (2/12/2026)
+- Chuỗi tính theo MỐC THỜI GIAN học thật (`stars.streak_state`): lúc ngày đủ 30 giây (`study_days.reached_at`), lần học cuối ngày (`updated_at`), buổi xong, bài nộp. Hai mốc cách nhau > 24 giờ là đứt. Độ dài = số ngày (giờ VN) có học trong chuỗi; ngày được thẻ che không tính nên không sinh sao mốc.
+- Khu đổi sao: `SHOP` trong `stars.py`, `POST /api/stars/unlock {item}`. Món mở khoá (`outfit.*`, `house.*`) khoá `unlock:<món>`; thẻ khoá `buy:<món>:...`: `streak.freeze` (50, giữ ≤ 2, tự dùng khi quá hạn, thẻ phải có trước hạn), `streak.leave` (80, +24 giờ cho hạn hiện tại, 1 lần mỗi khoảng chờ), `streak.restore` (100, trong 48 giờ sau khi đứt, 1 lần / 30 ngày), `boost.double` (80, nhiệm vụ ngày ×2), `voucher.10k` (500, 1 lần/tháng). Phụ kiện nhà: thảm 40, dây đèn 45, đèn sao 50, cây chuối 50, ghế lười 60, bể cá 70.
+- `GET /api/stars` thêm `streak_clock` (last_at, deadline, freezes, leave_used, broken), `double_today`, `vouchers`, `calendar.frozen`.
+- Phiếu giảm: `billing.create_order(use_voucher=true)` chỉ cho gói môn, trừ 10.000đ, ghi `billing_orders.voucher`; phiếu quay lại nếu đơn hết hạn chưa trả (`stars.vouchers`). Ô chọn ở `purchase-gate.tsx` và `plan-wallet.tsx` (`voucher-toggle.tsx`).
+- Mail "sắp mất chuỗi": `email_notifications._run_for_user`, còn ≤ 3 giờ tới hạn, mỗi hạn chót 1 lần (`last_sent.streak`), tính lại mỗi 10 phút/người, tắt bằng `streak_enabled` (Cài đặt › Thông báo).
+- Giao diện: `star-shop.tsx` (đồng hồ chuỗi, 2 trang đổi sao, popup), `stars-wallet.tsx` lật trang lịch qua gáy (CSS 3D); màn hẹp thì thay chỗ. Nhà của Starly: nút "Bày đồ", ảnh `public/mascot/house/*.svg`, bày/cất lưu `user_metadata.sp_house`.
+- SQL: `backend/supabase_star_shop.sql` (cột `study_days.reached_at`, `billing_orders.voucher`). Test: `test_stars.py` mục 12–13, `test_billing.py` mục 16, `test_streak_mail.py`.
+- Thẻ trong túi (2/12/2026): Khôi phục chuỗi (100 sao) và Ngày nghỉ phép (80 sao) đổi lúc nào cũng được, cất vào túi (`buy:streak.*`). Dùng ở trang Nhật ký: 2 nút "Thẻ khôi phục ×N", "Ngày nghỉ phép ×N" → `POST /api/stars/use` (`use:streak.restore:<mốc>` khi chuỗi vừa đứt ≤ 48 giờ; `use:streak.leave:<YYYY-MM-DD>` chọn trên lịch, từ hôm nay tới 60 ngày). Ngày nghỉ phép bắt đầu trước hạn chót thì hạn +24 giờ; lịch đóng mộc đỏ "Nghỉ phép". `streak_clock` có `restores`, `leaves`, `leave_days`.

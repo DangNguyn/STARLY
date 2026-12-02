@@ -4,7 +4,7 @@
  * Nhóm Starly soạn sẵn gói ôn cho từng môn. Hiện bán một gói: 2 tuần, 39.000đ.
  * Kích hoạt gói gọi backend (POST /api/study-packs/{id}/activate, backend/study_packs.py): máy chủ sao chép
  * 4 buổi + 60 câu soạn sẵn thành một môn của người dùng (exam_plans.source = "study_pack", chỉ kiểm tra 1 lần).
- * Thanh toán thật (đơn SePay) CHƯA có: máy chủ chỉ cho kích hoạt khi chạy trên máy (giả lập thanh toán).
+ * Thanh toán: đơn SePay "pack:<id>" (hiện QR), ngân hàng báo nhận đủ tiền thì máy chủ tự mở gói.
  * Danh mục, đánh giá, gia hạn vẫn là dữ liệu giao diện lưu trên trình duyệt.
  *
  * Quy ước đã chốt:
