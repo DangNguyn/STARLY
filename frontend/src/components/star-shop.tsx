@@ -255,7 +255,7 @@ export function ShopPage({ side, data, onBack, onBought }: { side: "left" | "rig
             {section.items.map((item) => {
               const state = itemState(item, data);
               return (
-                <div key={item.id} className="flex flex-col gap-1 rounded-2xl border-[1.5px] border-[var(--sp-line)] bg-[var(--sp-surface)] p-2.5">
+                <div key={item.id} className="flex flex-col gap-1 rounded-2xl border-[1.5px] border-[var(--sp-line)] bg-[var(--sp-surface)] p-2.5 text-center">
                   <div className="flex h-[58px] items-center justify-center">
                     {item.img ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -270,7 +270,7 @@ export function ShopPage({ side, data, onBack, onBought }: { side: "left" | "rig
                   </div>
                   <b className="text-[13px] leading-snug text-[var(--sp-ink)]">{tx(item.name)}</b>
                   {(item.id === "streak.restore" || item.id === "streak.leave" || item.id === "streak.freeze") && (
-                    <span className="self-start rounded-full bg-[var(--sp-lav)] px-2 py-0.5 text-[11px] font-extrabold text-[var(--sp-purple-deep)]">
+                    <span className="self-center rounded-full bg-[var(--sp-lav)] px-2 py-0.5 text-[11px] font-extrabold text-[var(--sp-purple-deep)]">
                       {tx("Trong túi: {0}", [item.id === "streak.restore" ? data.streak_clock?.restores ?? 0 : item.id === "streak.leave" ? data.streak_clock?.leaves ?? 0 : data.streak_clock?.freezes ?? 0])}
                     </span>
                   )}
