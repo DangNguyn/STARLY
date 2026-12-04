@@ -12,6 +12,7 @@
 
 import { EN } from "@/lib/i18n-en";
 import { EN_BILLING } from "@/lib/i18n-en-billing";
+import { EN_COMMUNITY } from "@/lib/i18n-en-community";
 
 export type Lang = "vi" | "en";
 export const LANG_STORAGE_KEY = "sp-lang";
@@ -47,7 +48,7 @@ function fill(text: string, vars?: ReadonlyArray<unknown>) {
 /* Dịch một câu. Chưa có bản dịch thì giữ nguyên tiếng Việt. */
 export function tx(vi: string, vars?: ReadonlyArray<unknown>): string {
   if (activeLang === "en") {
-    const en = EN[vi] ?? EN[vi.trim()] ?? EN_BILLING[vi] ?? EN_BILLING[vi.trim()];
+    const en = EN[vi] ?? EN[vi.trim()] ?? EN_BILLING[vi] ?? EN_BILLING[vi.trim()] ?? EN_COMMUNITY[vi] ?? EN_COMMUNITY[vi.trim()];
     if (en !== undefined) return fill(en, vars);
   }
   return fill(vi, vars);

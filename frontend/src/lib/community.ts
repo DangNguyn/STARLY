@@ -1,35 +1,31 @@
 /*
- * Cộng đồng (bản giao diện).
+ * Cộng đồng STARLY (bản thật, 04/12/2026): mọi thứ lưu trên máy chủ (backend/community.py,
+ * supabase_community.sql). Không còn tài khoản và bài mẫu: chỉ bài của người dùng thật mới hiện.
+ * Hồ sơ (tên, Gmail, ảnh đại diện, ảnh bìa) đọc thẳng từ tài khoản nên đổi ảnh là mọi nơi thấy ngay.
  *
- * Đã nối thật: ô "Chia sẻ bài ôn" đọc flashcard, bộ câu hỏi và kế hoạch ôn thi của chính người dùng
- * qua các API sẵn có (chỉ đọc, không gọi AI, không tốn chi phí). Khi đăng, bài viết giữ một
- * "bản chụp" nội dung lúc chia sẻ.
- *
- * Còn là bản demo: bảng tin, tim, bình luận, chia sẻ lại, lưu, theo dõi, báo cáo chỉ lưu trên
- * trình duyệt (localStorage); bài mẫu của người khác là dữ liệu giả. Khi làm backend sẽ thay
- * bằng các bảng community_posts / post_likes / post_comments / post_reports.
+ * Ô "Chia sẻ bài ôn" đọc flashcard, bộ câu hỏi, kế hoạch của chính người dùng qua các API sẵn có
+ * (chỉ đọc, không gọi AI). Khi đăng, bài viết giữ một "bản chụp" nội dung lúc chia sẻ.
  */
-import { useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { API_URL } from "@/lib/api";
 
 /* Bật mặc định (cả trên hosting, 03/12/2026). Muốn tạm ẩn thì đặt NEXT_PUBLIC_COMMUNITY=0 */
 export const COMMUNITY_ENABLED = process.env.NEXT_PUBLIC_COMMUNITY !== "0";
 
 export type Person = {
-  id?: string;
+  id: string;
   name: string;
   short: string;
   color: string;
+  email?: string;
+  avatar?: string | null;
+  banner?: string | null;
   school?: string;
-  note?: string;
-  me?: boolean;
-  /* Phần dưới chỉ dùng cho trang cá nhân (dữ liệu mẫu) */
-  major?: string;
   bio?: string;
-  streak?: number;
   joined?: string;
-  followsMe?: boolean;
-  friends?: string[];
+  me?: boolean;
+  /* Mình đang theo dõi người này */
+  following?: boolean;
 };
 
 export type ShareKind = "flash" | "quiz" | "mindmap";
@@ -56,7 +52,7 @@ export type Snapshot = {
   questions?: { text: string; options: string[] }[];
 };
 
-export type Comment = { by: Person; text: string; at: number };
+export type Comment = { id: string; by: Person; text: string; at: number };
 
 export type PostType = "status" | "lesson" | "review" | "progress" | "share";
 
@@ -67,10 +63,11 @@ export type Post = {
   type: PostType;
   subject: string;
   text: string;
-  item?: Snapshot;
-  review?: { pack: string; variant: string; stars: number; tags: string[] };
-  progress?: { done: number; total: number; streak: number; label: string };
-  orig?: Post;
+  item?: Snapshot | null;
+  review?: { pack: string; variant: string; stars: number; tags: string[] } | null;
+  progress?: { done: number; total: number; streak: number; label: string } | null;
+  /* Bài chia sẻ lại: bài gốc (null = bài gốc đã bị xoá) */
+  orig?: Post | null;
   likes: number;
   liked: boolean;
   shares: number;
@@ -78,36 +75,16 @@ export type Post = {
   comments: Comment[];
 };
 
-export const PEOPLE: Person[] = [
-  { id: "minh-anh", name: "Minh Anh", short: "MA", color: "#e0457b", school: "UEH", note: "Top đóng góp môn Lịch sử Đảng", major: "Kế toán · K48", bio: "Thích làm flashcard mốc thời gian ✨", streak: 14, joined: "10/2026", followsMe: true, friends: ["me", "gia-bao", "thu-ha", "bao-ngoc", "tuong-vy"] },
-  { id: "gia-bao", name: "Gia Bảo", short: "GB", color: "#22a06b", school: "UEH", note: "Chuỗi học 21 ngày", major: "Tài chính · K49", bio: "Chuỗi học 21 ngày, chưa bỏ buổi nào 🔥", streak: 21, joined: "09/2026", followsMe: true, friends: ["me", "minh-anh", "khoa-le", "hoang-phuc"] },
-  { id: "thu-ha", name: "Thu Hà", short: "TH", color: "#9a6400", school: "NEU", note: "Hay chia sẻ flashcard", major: "Kinh tế học · K66", bio: "Chia sẻ flashcard mỗi tuần", streak: 9, joined: "10/2026", friends: ["minh-anh", "bao-ngoc"] },
-  { id: "khoa-le", name: "Khoa Lê", short: "KL", color: "#4a4fb8", school: "UEH", note: "Kinh tế vi mô", major: "Marketing · K49", bio: "Đang vật lộn với Kinh tế vi mô 😵", streak: 3, joined: "11/2026", followsMe: true, friends: ["me", "gia-bao", "hoang-phuc"] },
-  { id: "bao-ngoc", name: "Bảo Ngọc", short: "BN", color: "#c42a63", school: "HCMUS", note: "Mindmap là chân ái", major: "Khoa học máy tính · K23", bio: "Mindmap là chân ái", streak: 6, joined: "11/2026", friends: ["minh-anh", "thu-ha"] },
-  { id: "hoang-phuc", name: "Hoàng Phúc", short: "HP", color: "#4566d1", school: "UEH", note: "Luật", major: "Luật · K49", bio: "", streak: 2, joined: "11/2026", friends: ["gia-bao", "khoa-le"] },
-  { id: "tuong-vy", name: "Tường Vy", short: "TV", color: "#2b8a8a", school: "UEH", note: "Tư tưởng HCM", major: "Quản trị · K48", bio: "Ôn thi cùng nhau nhé!", streak: 11, joined: "10/2026", followsMe: true, friends: ["me", "minh-anh"] },
-];
+export type ProfileInfo = {
+  person: Person;
+  stats: { posts: number; followers: number; following: number; friends: number };
+  follows_me: boolean;
+  is_friend: boolean;
+};
 
 /* Mã trang cá nhân của một người ("me" là chính mình) */
 export function personId(p: Person) {
-  if (p.me) return "me";
-  return p.id || PEOPLE.find((x) => x.name === p.name)?.id || "";
-}
-
-export function findPerson(id: string) {
-  return PEOPLE.find((p) => p.id === id);
-}
-
-/* Bạn bè = theo dõi lẫn nhau (bản demo). Với chính mình: người mình theo dõi và cũng theo dõi lại mình */
-export function friendIds(id: string, following: string[]): string[] {
-  if (id === "me") return PEOPLE.filter((p) => p.followsMe && following.includes(p.name)).map((p) => p.id as string);
-  const p = findPerson(id);
-  return (p?.friends || []).filter((f) => f !== "me" || (p?.followsMe && following.includes(p.name)));
-}
-
-export function followingIds(id: string, following: string[]): string[] {
-  if (id === "me") return PEOPLE.filter((p) => following.includes(p.name)).map((p) => p.id as string);
-  return findPerson(id)?.friends || [];
+  return p.me ? "me" : p.id;
 }
 
 export const REPORT_REASONS = [
@@ -118,149 +95,187 @@ export const REPORT_REASONS = [
   "Xúc phạm, công kích",
 ];
 
-const MIN = 60_000;
+/* ---------- Gọi máy chủ ---------- */
 
-function seed(now: number): Post[] {
-  const [ma, gb, th, kl, bn, , tv] = PEOPLE;
-  const base = { liked: false, saved: false };
-  return [
-    {
-      ...base, id: "s1", by: ma, at: now - 12 * MIN, type: "lesson", subject: "Lịch sử Đảng", likes: 48, shares: 9,
-      text: "Mình tổng hợp mốc sự kiện chương 1 thành flashcard, ai ôn giữa kỳ thì lưu về học nhé. Mấy mốc tháng 10/1930 với 5/1941 hay ra lắm 🙌",
-      item: {
-        kind: "flash", title: "Flashcard mốc sự kiện 1930–1945", sub: "Lịch sử Đảng", count: 24,
-        cards: [
-          { front: "3/2/1930", back: "Hội nghị thành lập Đảng" },
-          { front: "10/1930", back: "Luận cương chính trị" },
-          { front: "5/1941", back: "Hội nghị Trung ương 8" },
-          { front: "19/8/1945", back: "Khởi nghĩa giành chính quyền ở Hà Nội" },
-        ],
-      },
-      comments: [
-        { by: gb, text: "Cảm ơn bạn, đúng lúc mình đang ôn chương này!", at: now - 8 * MIN },
-        { by: th, text: "Thêm mốc 2/1951 Đại hội II nữa là đủ bộ 😄", at: now - 5 * MIN },
-      ],
-    },
-    {
-      ...base, id: "s2", by: gb, at: now - 40 * MIN, type: "progress", subject: "Lịch sử Đảng", likes: 112, shares: 2,
-      text: "Xong gói 2 tuần rồi! 14 ngày liên tục không bỏ buổi nào, mai thi rồi chúc mình may mắn 🍀",
-      progress: { done: 32, total: 32, streak: 14, label: "Gói ôn sẵn Lịch sử Đảng · 2 tuần" },
-      comments: [{ by: ma, text: "Chúc thi tốt nha!!", at: now - 30 * MIN }],
-    },
-    {
-      ...base, id: "s3", by: th, at: now - 95 * MIN, type: "review", subject: "Lịch sử Đảng", likes: 31, shares: 4,
-      text: "Rẻ hơn mua đề cương ngoài tiệm mà có cả câu hỏi luyện tập, làm sai còn được giải thích. Chương 3 hơi dài nhưng chia nhỏ ra học là ổn.",
-      review: { pack: "Lịch sử Đảng Cộng sản Việt Nam", variant: "Gói 2 tuần", stars: 5, tags: ["Dễ hiểu", "Đáng tiền"] },
-      comments: [],
-    },
-    {
-      ...base, id: "s4", by: kl, at: now - 180 * MIN, type: "status", subject: "Kinh tế vi mô", likes: 7, shares: 0,
-      text: "Có ai giải thích giúp mình vì sao đường cung ngắn hạn của doanh nghiệp cạnh tranh hoàn hảo là phần MC nằm trên AVC không? Đọc hoài vẫn chưa thông 😵",
-      comments: [{ by: ma, text: "Vì dưới AVC thì sản xuất lỗ nhiều hơn đóng cửa, nên doanh nghiệp thà đóng cửa. Trên AVC thì chọn sản lượng P = MC.", at: now - 150 * MIN }],
-    },
-    {
-      ...base, id: "s5", by: bn, at: now - 300 * MIN, type: "lesson", subject: "Triết học", likes: 26, shares: 6,
-      text: "Mindmap chương 2 mình vẽ lại cho dễ nhớ, 3 quy luật + 6 cặp phạm trù.",
-      item: { kind: "mindmap", title: "Mindmap Triết học chương 2", sub: "Triết học · 18 nhánh", count: 0 },
-      comments: [],
-    },
-    {
-      ...base, id: "s6", by: tv, at: now - 1500 * MIN, type: "progress", subject: "Tư tưởng HCM", likes: 40, shares: 1,
-      text: "Nửa chặng đường rồi 💪",
-      progress: { done: 15, total: 30, streak: 11, label: "Tư tưởng Hồ Chí Minh" },
-      comments: [],
-    },
-  ];
+type Row = Record<string, unknown>;
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_URL}/api/community${path}`, {
+    cache: "no-store",
+    ...init,
+    headers: init?.body ? { "Content-Type": "application/json", ...(init?.headers || {}) } : init?.headers,
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = (result as Row)?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Không kết nối được Cộng đồng, thử lại nhé.");
+  }
+  return ((result as Row)?.data ?? result) as T;
 }
 
-/* ---------- Kho lưu trên trình duyệt ---------- */
+const time = (v: unknown) => {
+  const t = typeof v === "number" ? v : Date.parse(String(v || ""));
+  return Number.isFinite(t) ? t : Date.now();
+};
 
-type Store = { posts: Post[]; following: string[]; seen: boolean };
+function toPost(raw: Row): Post {
+  const post = raw as unknown as Post & { at: unknown; comments: (Comment & { at: unknown })[]; orig?: Row | null };
+  return {
+    ...post,
+    at: time(post.at),
+    comments: (post.comments || []).map((c) => ({ ...c, at: time(c.at) })),
+    orig: post.orig ? toPost(post.orig as Row) : post.orig === null ? null : undefined,
+  };
+}
 
-const STORAGE_KEY = "sp-community-demo-v3";
-const EMPTY: Store = { posts: [], following: [], seen: false };
-let store: Store | null = null;
+export type FeedQuery = { tab?: string; subject?: string; author?: string };
+
+export async function fetchFeed(query: FeedQuery = {}, before?: number): Promise<Post[]> {
+  const params = new URLSearchParams();
+  if (query.tab && query.tab !== "all") params.set("tab", query.tab);
+  if (query.subject) params.set("subject", query.subject);
+  if (query.author) params.set("author", query.author);
+  if (before) params.set("before", new Date(before).toISOString());
+  const rows = await call<Row[]>(`/feed?${params.toString()}`);
+  return rows.map(toPost);
+}
+
+export type NewPost = {
+  type: PostType;
+  subject: string;
+  text: string;
+  item?: Snapshot;
+  review?: Post["review"];
+  progress?: Post["progress"];
+  orig_id?: string;
+  /* Bỏ qua, giữ cho chỗ gọi cũ (máy chủ tự lấy người đăng) */
+  by?: unknown;
+};
+
+export async function addPost(post: NewPost): Promise<Post> {
+  const { by: _ignored, ...body } = post;
+  void _ignored;
+  const created = await call<Row>("/posts", { method: "POST", body: JSON.stringify(body) });
+  bumpSubjects(post.subject);
+  return toPost(created);
+}
+
+export const removePost = (id: string) => call(`/posts/${id}`, { method: "DELETE" });
+export const toggleLike = (id: string) => call<{ liked: boolean; likes: number }>(`/posts/${id}/like`, { method: "POST" });
+export const toggleSave = (id: string) => call<{ saved: boolean }>(`/posts/${id}/save`, { method: "POST" });
+export const reportPost = (id: string, reason: string) => call(`/posts/${id}/report`, { method: "POST", body: JSON.stringify({ reason }) });
+export const removeComment = (id: string) => call(`/comments/${id}`, { method: "DELETE" });
+
+export async function addComment(id: string, text: string): Promise<Comment> {
+  const c = await call<Row>(`/posts/${id}/comments`, { method: "POST", body: JSON.stringify({ text }) });
+  return { ...(c as unknown as Comment), at: time(c.at) };
+}
+
+export const toggleFollow = (personIdOrMe: string) => call<{ following: boolean }>(`/people/${personIdOrMe}/follow`, { method: "POST" });
+export const searchPeople = (q: string) => call<Person[]>(`/people/search?q=${encodeURIComponent(q)}`);
+export const fetchProfile = (pid: string) => call<ProfileInfo>(`/people/${pid}`);
+export const fetchConnections = (pid: string, kind: "friends" | "following" | "followers") => call<Person[]>(`/people/${pid}/connections?kind=${kind}`);
+export const fetchSuggestions = () => call<Person[]>("/suggestions");
+export const fetchTrends = () => call<{ subject: string; posts: number }[]>("/trends");
+
+/* ---------- Danh sách bài cho một trang (bảng tin, trang cá nhân, đã lưu) ---------- */
+
+export function usePosts(query: FeedQuery | null) {
+  const key = query ? JSON.stringify(query) : "";
+  const [state, setState] = useState<{ key: string; posts: Post[]; loading: boolean; error: string; more: boolean }>({
+    key: "", posts: [], loading: true, error: "", more: false,
+  });
+
+  const load = useCallback(async (append = false, before?: number) => {
+    if (!key) return;
+    setState((s) => ({ ...s, key, loading: true, error: "", ...(append ? {} : { posts: s.key === key ? s.posts : [] }) }));
+    try {
+      const posts = await fetchFeed(JSON.parse(key) as FeedQuery, before);
+      setState((s) => (s.key !== key ? s : { key, posts: append ? [...s.posts, ...posts.filter((p) => !s.posts.some((x) => x.id === p.id))] : posts, loading: false, error: "", more: posts.length >= 30 }));
+    } catch (e) {
+      setState((s) => (s.key !== key ? s : { ...s, loading: false, error: e instanceof Error ? e.message : "Không tải được bài viết." }));
+    }
+  }, [key]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const patch = useCallback((id: string, change: (p: Post) => Post) => {
+    setState((s) => ({ ...s, posts: s.posts.map((p) => (p.id === id ? change(p) : p.orig?.id === id ? { ...p, orig: change(p.orig) } : p)) }));
+  }, []);
+  const drop = useCallback((id: string) => setState((s) => ({ ...s, posts: s.posts.filter((p) => p.id !== id) })), []);
+  const prepend = useCallback((post: Post) => setState((s) => ({ ...s, posts: [post, ...s.posts.filter((p) => p.id !== post.id)] })), []);
+  const loadMore = useCallback(() => {
+    const last = state.posts[state.posts.length - 1];
+    if (last) void load(true, last.at);
+  }, [load, state.posts]);
+
+  return {
+    posts: state.key === key ? state.posts : [],
+    loading: state.key !== key || state.loading,
+    error: state.key === key ? state.error : "",
+    more: state.more,
+    reload: () => void load(),
+    loadMore,
+    patch,
+    drop,
+    prepend,
+  };
+}
+
+/* ---------- Trạng thái nhỏ dùng ở thanh bên: đã xem chưa, các môn có bài ---------- */
+
+const SEEN_KEY = "sp-community-seen";
+type Store = { seen: boolean; subjects: string[] };
+let store: Store = { seen: true, subjects: [] };
+let started = false;
 const listeners = new Set<() => void>();
 
-function fresh(): Store {
-  return { posts: seed(Date.now()), following: ["Minh Anh", "Gia Bảo"], seen: false };
-}
-
-function load(): Store {
-  if (store) return store;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    store = raw ? { ...EMPTY, ...JSON.parse(raw) } : fresh();
-  } catch {
-    store = fresh();
-  }
-  return store as Store;
-}
-
-function save(next: Store) {
+function emit(next: Store) {
   store = next;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Không lưu được thì vẫn chạy trong phiên này
-  }
   listeners.forEach((listener) => listener());
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+function start() {
+  if (started || typeof window === "undefined") return;
+  started = true;
+  try {
+    store = { ...store, seen: window.localStorage.getItem(SEEN_KEY) === "1" };
+  } catch {
+    // bỏ qua
+  }
+  call<string[]>("/subjects")
+    .then((subjects) => emit({ ...store, subjects }))
+    .catch(() => undefined);
+}
+
+function bumpSubjects(subject: string) {
+  if (subject && subject !== "Chung" && !store.subjects.includes(subject)) emit({ ...store, subjects: [...store.subjects, subject].sort() });
 }
 
 export function useCommunity(): Store {
-  return useSyncExternalStore(subscribe, load, () => EMPTY);
-}
-
-function patchPost(id: string, change: (p: Post) => Post) {
-  save({ ...load(), posts: load().posts.map((p) => (p.id === id ? change(p) : p)) });
+  return useSyncExternalStore(
+    (listener) => {
+      start();
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => store,
+    () => store,
+  );
 }
 
 export function markCommunitySeen() {
-  if (!load().seen) save({ ...load(), seen: true });
-}
-
-export function resetCommunity() {
-  save({ ...fresh(), seen: true });
-}
-
-export function addPost(post: Omit<Post, "id" | "at" | "likes" | "liked" | "shares" | "saved" | "comments">) {
-  const full: Post = { ...post, id: `p${Date.now()}`, at: Date.now(), likes: 0, liked: false, shares: 0, saved: false, comments: [] };
-  save({ ...load(), posts: [full, ...load().posts] });
-}
-
-export function toggleLike(id: string) {
-  patchPost(id, (p) => ({ ...p, liked: !p.liked, likes: p.likes + (p.liked ? -1 : 1) }));
-}
-
-export function toggleSave(id: string) {
-  patchPost(id, (p) => ({ ...p, saved: !p.saved }));
-}
-
-export function addComment(id: string, by: Person, text: string) {
-  patchPost(id, (p) => ({ ...p, comments: [...p.comments, { by, text, at: Date.now() }] }));
-}
-
-export function countShare(id: string) {
-  patchPost(id, (p) => ({ ...p, shares: p.shares + 1 }));
-}
-
-export function removePost(id: string) {
-  save({ ...load(), posts: load().posts.filter((p) => p.id !== id) });
-}
-
-export function toggleFollow(name: string) {
-  const f = load().following;
-  save({ ...load(), following: f.includes(name) ? f.filter((x) => x !== name) : [...f, name] });
+  try {
+    window.localStorage.setItem(SEEN_KEY, "1");
+  } catch {
+    // bỏ qua
+  }
+  if (!store.seen) emit({ ...store, seen: true });
 }
 
 /* ---------- Bài ôn thật của người dùng ---------- */
-
-type Row = Record<string, unknown>;
 
 async function list(path: string): Promise<Row[]> {
   const response = await fetch(`${API_URL}${path}`, { cache: "no-store" });
@@ -322,7 +337,7 @@ export async function loadShareables(): Promise<Shareable[]> {
   // Mindmap: mỗi kế hoạch một mục (chỉ chia sẻ tên; không tạo mindmap mới để khỏi tốn AI)
   for (const p of plans) {
     const subject = planSubject.get(str(p.id)) || "Môn học";
-    out.push({ key: `mindmap:${str(p.id)}`, kind: "mindmap", id: str(p.id), title: `Mindmap môn ${subject}`, subject, count: 0, sub: `${subject} · mindmap theo chương` });
+    out.push({ key: `mindmap:${str(p.id)}`, kind: "mindmap", id: str(p.id), title: `Mindmap môn ${subject}`, subject, count: 0, sub: `${subject} · mindmap cả môn` });
   }
   return out;
 }
@@ -348,6 +363,8 @@ export async function loadQuizQuestions(quizId: string) {
     options: optionTexts(r.options),
   }));
 }
+
+const MIN = 60_000;
 
 export function agoText(at: number, now: number) {
   const m = Math.max(0, Math.floor((now - at) / MIN));

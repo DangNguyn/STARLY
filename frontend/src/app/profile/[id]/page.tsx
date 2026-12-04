@@ -2,26 +2,22 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { tx } from "@/lib/i18n";
-import { useCurrentUserName } from "@/lib/current-user";
-import UserAvatar from "@/components/user-avatar";
 import AvatarCropper from "@/components/avatar-cropper";
 import { Modal, btn, btnGhost, card, useToast } from "@/components/study-pack-ui";
-import { Avatar, PersonName, PostBody, TYPE_LABEL } from "@/components/community-ui";
+import { Avatar, PersonFace, PersonName, PostBody, TYPE_LABEL } from "@/components/community-ui";
 import {
   COMMUNITY_ENABLED,
   agoText,
-  findPerson,
-  followingIds,
-  friendIds,
-  initials,
-  personId,
+  fetchConnections,
+  fetchProfile,
   toggleFollow,
   toggleSave,
-  useCommunity,
+  usePosts,
   type Person,
   type Post,
+  type ProfileInfo,
 } from "@/lib/community";
 import {
   BIO_MAX,
@@ -36,20 +32,23 @@ import {
 } from "@/lib/profile";
 
 type Tab = "posts" | "friends" | "saved";
+type ListKind = "friends" | "following" | "followers";
+
+const errText = (e: unknown) => (e instanceof Error && e.message ? tx(e.message) : tx("Có lỗi xảy ra, vui lòng thử lại."));
 
 export default function ProfilePage() {
   const { id: rawId } = useParams<{ id: string }>();
   const id = String(rawId || "me");
   const router = useRouter();
-  const s = useCommunity();
-  const userName = useCurrentUserName();
   const meta = useProfileMeta();
   const [now] = useState(() => Date.now());
   const [tab, setTab] = useState<Tab>("posts");
-  const [friendsOpen, setFriendsOpen] = useState<null | "friends" | "following">(null);
+  const [listOpen, setListOpen] = useState<null | ListKind>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [cropFile, setCropFile] = useState<File | null>(null);
-  const [busy, setBusy] = useState<"" | "banner" | "avatar">("");
+  const [busy, setBusy] = useState<"" | "banner" | "avatar" | "follow">("");
+  const [info, setInfo] = useState<{ id: string; data: ProfileInfo | null; error: string } | null>(null);
+  const [friends, setFriends] = useState<{ id: string; list: Person[] } | null>(null);
   const bannerRef = useRef<HTMLInputElement>(null);
   const avatarRef = useRef<HTMLInputElement>(null);
   const [toastNode, toast] = useToast();
@@ -59,15 +58,29 @@ export default function ProfilePage() {
   if (shownId !== id) {
     setShownId(id);
     setTab("posts");
-    setFriendsOpen(null);
+    setListOpen(null);
   }
+
+  const loadInfo = useCallback(() => {
+    fetchProfile(id)
+      .then((data) => setInfo({ id, data, error: "" }))
+      .catch((e) => setInfo({ id, data: null, error: errText(e) }));
+    fetchConnections(id, "friends")
+      .then((list) => setFriends({ id, list }))
+      .catch(() => setFriends({ id, list: [] }));
+  }, [id]);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
-  }, [id]);
+    if (COMMUNITY_ENABLED) loadInfo();
+  }, [loadInfo]);
 
-  const mine = id === "me";
-  const other = mine ? undefined : findPerson(id);
+  const ready = info?.id === id ? info : null;
+  const person = ready?.data?.person;
+  const mine = id === "me" || Boolean(person?.me);
+  const authorId = person ? (mine ? "me" : person.id) : "";
+  const postFeed = usePosts(COMMUNITY_ENABLED && person ? { author: authorId } : null);
+  const savedFeed = usePosts(COMMUNITY_ENABLED && mine && tab === "saved" ? { tab: "saved" } : null);
 
   if (!COMMUNITY_ENABLED) {
     return (
@@ -76,10 +89,14 @@ export default function ProfilePage() {
       </div>
     );
   }
-  if (!mine && !other) {
+  if (!ready) {
+    return <div className={`${card} mx-auto mt-10 max-w-lg p-8 text-center text-[14px] text-[var(--sp-muted)]`}>{tx("Đang tải trang cá nhân…")}</div>;
+  }
+  if (!person) {
     return (
       <div className={`${card} mx-auto mt-10 max-w-lg p-8 text-center`}>
         <h1 className="text-[24px]">{tx("Không tìm thấy người này")}</h1>
+        {ready.error && <p className="mt-2 text-[13.5px] text-[var(--sp-muted)]">{ready.error}</p>}
         <Link href="/community" className={`${btnGhost} mt-4`}>
           {tx("← Về Cộng đồng")}
         </Link>
@@ -87,19 +104,34 @@ export default function ProfilePage() {
     );
   }
 
-  const person: Person = mine ? { name: userName, short: initials(userName), color: "#5b7fe3", me: true } : (other as Person);
-  const posts = s.posts.filter((p) => personId(p.by) === id);
-  const saved = mine ? s.posts.filter((p) => p.saved) : [];
-  const friends = friendIds(id, s.following);
-  const followingList = followingIds(id, s.following);
-  const isFollowing = !mine && s.following.includes(person.name);
-  const isFriend = !mine && friendIds("me", s.following).includes(id);
+  const stats = ready.data!.stats;
+  const isFriend = ready.data!.is_friend;
+  const followsMe = ready.data!.follows_me;
+  const friendList = friends?.id === id ? friends.list : [];
+  const name = person.name;
+  const email = mine ? meta.email || person.email : person.email;
   const bio = mine ? meta.bio : person.bio || "";
-  const school = mine ? meta.school : [person.school, person.major].filter(Boolean).join(" · ");
+  const school = mine ? meta.school : person.school || "";
+  const banner = mine ? meta.banner : person.banner;
+  const joined = mine ? meta.joined || person.joined : person.joined;
 
   function goBack() {
     if (window.history.length > 1) router.back();
     else router.push("/community");
+  }
+
+  async function follow() {
+    if (!person || busy) return;
+    setBusy("follow");
+    try {
+      const { following } = await toggleFollow(person.id);
+      toast(following ? tx("Đã theo dõi {0}", [person.name]) : tx("Đã bỏ theo dõi {0}", [person.name]));
+      loadInfo();
+    } catch (e) {
+      toast(errText(e));
+    } finally {
+      setBusy("");
+    }
   }
 
   async function onBanner(file: File | undefined) {
@@ -137,17 +169,17 @@ export default function ProfilePage() {
     }
   }
 
-  const tabs: [Tab, string, number][] = [
-    ["posts", tx("Bài viết"), posts.length],
-    ["friends", tx("Bạn bè"), friends.length],
-    ...(mine ? [["saved", tx("Đã lưu"), saved.length] as [Tab, string, number]] : []),
+  const tabs: [Tab, string, number | null][] = [
+    ["posts", tx("Bài viết"), stats.posts],
+    ["friends", tx("Bạn bè"), stats.friends],
+    ...(mine ? [["saved", tx("Đã lưu"), null] as [Tab, string, number | null]] : []),
   ];
 
-  const bannerStyle = mine
-    ? meta.banner
-      ? { backgroundImage: `url("${meta.banner}")` }
-      : { backgroundImage: "linear-gradient(120deg,#5b7fe3 0%,#8f6be8 45%,#e0457b 100%)" }
-    : { backgroundImage: `linear-gradient(120deg,${person.color},#8f6be8 60%,#f6c343)` };
+  const bannerStyle = banner
+    ? { backgroundImage: `url("${banner}")` }
+    : { backgroundImage: mine ? "linear-gradient(120deg,#5b7fe3 0%,#8f6be8 45%,#e0457b 100%)" : `linear-gradient(120deg,${person.color},#8f6be8 60%,#f6c343)` };
+
+  const savedPosts = savedFeed.posts;
 
   return (
     <div className="mx-auto max-w-[1000px]">
@@ -189,11 +221,8 @@ export default function ProfilePage() {
 
         <div className="flex flex-wrap items-end gap-5 px-6 pb-4">
           <div className="relative -mt-[64px] shrink-0 sm:-mt-[72px]">
-            <div
-              className="flex h-[124px] w-[124px] items-center justify-center overflow-hidden rounded-[32px] border-4 border-[var(--sp-surface)] text-[44px] font-extrabold text-white outline outline-2 outline-[var(--sp-purple-deep)] sm:h-[150px] sm:w-[150px]"
-              style={{ background: mine ? "var(--sp-lav)" : person.color }}
-            >
-              {mine ? <UserAvatar size={150} rounded="rounded-none" className="h-full w-full" /> : person.short}
+            <div className="h-[124px] w-[124px] overflow-hidden rounded-[32px] border-4 border-[var(--sp-surface)] bg-[var(--sp-lav)] outline outline-2 outline-[var(--sp-purple-deep)] sm:h-[150px] sm:w-[150px]">
+              <PersonFace p={{ ...person, me: mine }} size={150} rounded="rounded-none" />
             </div>
             {mine && (
               <>
@@ -211,16 +240,10 @@ export default function ProfilePage() {
             )}
           </div>
           <div className="min-w-[220px] flex-1 pb-1">
-            <h1 className="mt-3 font-[family-name:var(--font-sp-body)] text-[28px] font-bold leading-tight !text-[var(--sp-ink)]">{person.name}</h1>
-            <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] text-[var(--sp-muted)]">
-              {mine ? (
-                <>
-                  ✉️ {meta.email}
-                  <span className="rounded-full bg-[var(--sp-lav)] px-2 py-0.5 text-[11.5px] font-bold text-[var(--sp-peri-dark)]">🔒 {tx("Chỉ bạn thấy")}</span>
-                </>
-              ) : (
-                school && <>🎓 {school}</>
-              )}
+            <h1 className="mt-3 font-[family-name:var(--font-sp-body)] text-[28px] font-bold leading-tight !text-[var(--sp-ink)]">{name}</h1>
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[14px] text-[var(--sp-muted)]">
+              {email && <span className="break-all">✉️ {email}</span>}
+              {school && <span>🎓 {school}</span>}
             </p>
             {bio && <p className="mt-2 text-[14.5px] text-[var(--sp-text-2)]">{bio}</p>}
           </div>
@@ -231,32 +254,34 @@ export default function ProfilePage() {
               </button>
             ) : (
               <>
-                <button type="button" className={isFollowing ? btnGhost : btn} onClick={() => toggleFollow(person.name)}>
-                  {isFollowing ? `✓ ${tx("Đang theo dõi")}` : `＋ ${tx("Theo dõi")}`}
+                <button type="button" disabled={busy === "follow"} className={person.following ? btnGhost : btn} onClick={() => void follow()}>
+                  {person.following ? `✓ ${tx("Đang theo dõi")}` : followsMe ? `＋ ${tx("Theo dõi lại")}` : `＋ ${tx("Theo dõi")}`}
                 </button>
-                {isFriend && <span className="rounded-full bg-[var(--sp-lav)] px-2.5 py-1 text-[12px] font-bold text-[var(--sp-peri-dark)]">{tx("Bạn bè")}</span>}
+                {isFriend ? (
+                  <span className="rounded-full bg-[var(--sp-lav)] px-2.5 py-1 text-[12px] font-bold text-[var(--sp-peri-dark)]">{tx("Bạn bè")}</span>
+                ) : (
+                  followsMe && <span className="rounded-full bg-[var(--sp-surface-2)] px-2.5 py-1 text-[12px] font-bold text-[var(--sp-muted)]">{tx("Đang theo dõi bạn")}</span>
+                )}
               </>
             )}
           </div>
         </div>
 
         <div className="grid grid-cols-2 border-t border-[var(--sp-line)] sm:grid-cols-4">
-          {[
-            [posts.length, tx("Bài viết"), () => setTab("posts")],
-            [friends.length, tx("Bạn bè"), () => setFriendsOpen("friends")],
-            [followingList.length, tx("Đang theo dõi"), () => setFriendsOpen("following")],
-            mine
-              ? [saved.length, tx("Đã lưu"), () => setTab("saved")]
-              : [`🔥 ${person.streak ?? 0}`, tx("Chuỗi ngày học"), undefined],
-          ].map(([n, l, fn]) => (
+          {([
+            [stats.posts, tx("Bài viết"), () => setTab("posts")],
+            [stats.friends, tx("Bạn bè"), () => setListOpen("friends")],
+            [stats.following, tx("Đang theo dõi"), () => setListOpen("following")],
+            [stats.followers, tx("Người theo dõi"), () => setListOpen("followers")],
+          ] as [number, string, () => void][]).map(([n, l, fn]) => (
             <button
-              key={l as string}
+              key={l}
               type="button"
-              onClick={fn as (() => void) | undefined}
+              onClick={fn}
               className="border-r border-[var(--sp-line)] px-2 py-3.5 text-center last:border-r-0 hover:bg-[var(--sp-surface-2)]"
             >
-              <b className="block text-[22px] text-[var(--sp-purple-deep)]">{n as string | number}</b>
-              <span className="text-[12.5px] font-semibold text-[var(--sp-muted)]">{l as string}</span>
+              <b className="block text-[22px] text-[var(--sp-purple-deep)]">{n}</b>
+              <span className="text-[12.5px] font-semibold text-[var(--sp-muted)]">{l}</span>
             </button>
           ))}
         </div>
@@ -268,7 +293,7 @@ export default function ProfilePage() {
               onClick={() => setTab(k)}
               className={`h-[50px] border-b-[3px] px-4 text-[14.5px] font-bold ${tab === k ? "border-[var(--sp-peri)] text-[var(--sp-peri-dark)]" : "border-transparent text-[var(--sp-muted)]"}`}
             >
-              {l} <small className="font-semibold text-[var(--sp-soft)]">{n}</small>
+              {l} {n !== null && <small className="font-semibold text-[var(--sp-soft)]">{n}</small>}
             </button>
           ))}
         </div>
@@ -280,49 +305,56 @@ export default function ProfilePage() {
             <h3 className="mb-2.5 text-[15px] font-bold">{tx("Giới thiệu")}</h3>
             <ul className="space-y-2 text-[13.5px] text-[var(--sp-text-2)]">
               {school ? <li>🎓 {school}</li> : mine && <li className="text-[var(--sp-muted)]">🎓 {tx("Chưa thêm trường, ngành")}</li>}
-              {mine && (
-                <li>
-                  ✉️ {meta.email}
-                  <small className="block pl-6 text-[12px] text-[var(--sp-muted)]">{tx("Người khác không thấy Gmail của bạn")}</small>
-                </li>
-              )}
-              {!mine && <li>🔥 {tx("Chuỗi học {0} ngày", [person.streak ?? 0])}</li>}
-              {(mine ? meta.joined : person.joined) && <li>📅 {tx("Tham gia Starly {0}", [mine ? meta.joined : person.joined])}</li>}
+              {email && <li className="break-all">✉️ {email}</li>}
+              {joined && <li>📅 {tx("Tham gia Starly {0}", [joined])}</li>}
             </ul>
           </div>
           <div className={`${card} p-4`}>
             <div className="flex items-center justify-between">
               <h3 className="text-[15px] font-bold">{tx("Bạn bè")}</h3>
-              <button type="button" className="text-[12.5px] font-bold text-[var(--sp-peri-dark)]" onClick={() => setFriendsOpen("friends")}>
+              <button type="button" className="text-[12.5px] font-bold text-[var(--sp-peri-dark)]" onClick={() => setListOpen("friends")}>
                 {tx("Xem tất cả")}
               </button>
             </div>
-            <p className="mb-2.5 text-[12.5px] text-[var(--sp-muted)]">{tx("{0} người bạn", [friends.length])}</p>
-            <FriendGrid ids={friends.slice(0, 6)} />
+            <p className="mb-2.5 text-[12.5px] text-[var(--sp-muted)]">{tx("{0} người bạn", [stats.friends])}</p>
+            {friendList.length ? <FriendGrid people={friendList.slice(0, 6)} /> : <p className="text-[13px] text-[var(--sp-muted)]">{tx("Hai người theo dõi nhau sẽ thành bạn bè.")}</p>}
           </div>
         </div>
 
         <div className="min-w-0">
           {tab === "posts" &&
-            (posts.length ? (
-              posts.map((p) => <ProfilePost key={p.id} post={p} now={now} />)
+            (postFeed.loading && !postFeed.posts.length ? (
+              <Empty>{tx("Đang tải bài viết…")}</Empty>
+            ) : postFeed.error ? (
+              <Empty>{postFeed.error}</Empty>
+            ) : postFeed.posts.length ? (
+              <>
+                {postFeed.posts.map((p) => <ProfilePost key={p.id} post={p} now={now} />)}
+                {postFeed.more && (
+                  <button type="button" className={`${btnGhost} mb-4 w-full`} onClick={postFeed.loadMore}>
+                    {tx("Xem thêm bài viết")}
+                  </button>
+                )}
+              </>
             ) : (
               <Empty>{mine ? tx("Bạn chưa đăng bài nào. Vào Cộng đồng để chia sẻ bài ôn đầu tiên!") : tx("Chưa có bài viết nào.")}</Empty>
             ))}
           {tab === "friends" && (
             <div className={`${card} p-4`}>
               <div className="flex items-center justify-between">
-                <h3 className="text-[16px] font-bold">{tx("Bạn bè · {0}", [friends.length])}</h3>
-                <button type="button" className={btnGhost} onClick={() => setFriendsOpen("friends")}>
+                <h3 className="text-[16px] font-bold">{tx("Bạn bè · {0}", [stats.friends])}</h3>
+                <button type="button" className={btnGhost} onClick={() => setListOpen("friends")}>
                   {tx("Xem dạng bảng")}
                 </button>
               </div>
-              <div className="mt-3.5">{friends.length ? <FriendGrid ids={friends} big /> : <p className="text-[14px] text-[var(--sp-muted)]">{tx("Chưa có bạn bè.")}</p>}</div>
+              <div className="mt-3.5">{friendList.length ? <FriendGrid people={friendList} big /> : <p className="text-[14px] text-[var(--sp-muted)]">{tx("Chưa có bạn bè.")}</p>}</div>
             </div>
           )}
           {tab === "saved" &&
-            (saved.length ? (
-              saved.map((p) => (
+            (savedFeed.loading && !savedPosts.length ? (
+              <Empty>{tx("Đang tải…")}</Empty>
+            ) : savedPosts.length ? (
+              savedPosts.map((p) => (
                 <ProfilePost
                   key={p.id}
                   post={p}
@@ -332,7 +364,18 @@ export default function ProfilePage() {
                       <span>
                         🔖 {tx("Đã lưu · bài của")} <PersonName p={p.by} className="!text-[var(--sp-peri-dark)]" />
                       </span>
-                      <button type="button" className="font-bold text-[var(--sp-pink-dark)]" onClick={() => { toggleSave(p.id); toast(tx("Đã bỏ lưu bài viết")); }}>
+                      <button
+                        type="button"
+                        className="font-bold text-[var(--sp-pink-dark)]"
+                        onClick={() =>
+                          void toggleSave(p.id)
+                            .then(() => {
+                              savedFeed.drop(p.id);
+                              toast(tx("Đã bỏ lưu bài viết"));
+                            })
+                            .catch((e) => toast(errText(e)))
+                        }
+                      >
                         {tx("Bỏ lưu")}
                       </button>
                     </div>
@@ -345,7 +388,16 @@ export default function ProfilePage() {
         </div>
       </div>
 
-      {friendsOpen && <FriendsDialog ownerId={id} ownerName={mine ? "" : person.name} initial={friendsOpen} onClose={() => setFriendsOpen(null)} />}
+      {listOpen && (
+        <PeopleDialog
+          ownerId={id}
+          ownerName={mine ? "" : person.name}
+          initial={listOpen}
+          stats={stats}
+          onClose={() => setListOpen(null)}
+          onChanged={loadInfo}
+        />
+      )}
       {editOpen && <EditAbout bio={meta.bio} school={meta.school} onClose={() => setEditOpen(false)} onSaved={() => { setEditOpen(false); toast(tx("Đã lưu giới thiệu")); }} />}
       {cropFile && (
         <AvatarCropper
@@ -380,17 +432,23 @@ function ProfilePost({ post, now, top }: { post: Post; now: number; top?: React.
           </p>
         </div>
       </div>
-      <PostBody post={post} onPreview={() => {}} onSaveItem={() => {}} />
-      {post.type === "share" && post.orig && (
+      <PostBody post={post} onPreview={() => {}} />
+      {post.type === "share" && (
         <div className="mt-3 rounded-2xl border-[1.5px] border-[var(--sp-line)] bg-[var(--sp-surface-2)] p-3.5">
-          <PersonName p={post.orig.by} className="text-[13.5px]" />
-          <PostBody post={post.orig} onPreview={() => {}} onSaveItem={() => {}} />
+          {post.orig ? (
+            <>
+              <PersonName p={post.orig.by} className="text-[13.5px]" />
+              <PostBody post={post.orig} onPreview={() => {}} />
+            </>
+          ) : (
+            <p className="text-[13.5px] text-[var(--sp-muted)]">{tx("Bài viết gốc đã bị xoá.")}</p>
+          )}
         </div>
       )}
       <div className="mt-3 flex gap-4 border-t border-[var(--sp-line)] pt-2.5 text-[13px] font-semibold text-[var(--sp-muted)]">
         <span>❤️ {post.likes}</span>
         <span>💬 {tx("{0} bình luận", [post.comments.length])}</span>
-        <Link href="/community" className="ml-auto font-bold text-[var(--sp-text-2)] hover:underline">
+        <Link href={`/community#${post.id}`} className="ml-auto font-bold text-[var(--sp-text-2)] hover:underline">
           {tx("Xem trong Cộng đồng →")}
         </Link>
       </div>
@@ -398,95 +456,103 @@ function ProfilePost({ post, now, top }: { post: Post; now: number; top?: React.
   );
 }
 
-function FriendGrid({ ids, big = false }: { ids: string[]; big?: boolean }) {
+function FriendGrid({ people, big = false }: { people: Person[]; big?: boolean }) {
   return (
     <div className={`grid gap-2.5 ${big ? "grid-cols-[repeat(auto-fill,minmax(120px,1fr))]" : "grid-cols-3"}`}>
-      {ids.map((fid) => {
-        const f = fid === "me" ? null : findPerson(fid);
-        return (
-          <Link key={fid} href={`/profile/${fid}`} className="min-w-0">
-            <span
-              className="flex aspect-square items-center justify-center overflow-hidden rounded-2xl border-2 border-[var(--sp-purple-deep)] text-[20px] font-extrabold text-white"
-              style={{ background: f ? f.color : "var(--sp-lav)" }}
-            >
-              {f ? f.short : <UserAvatar size={120} rounded="rounded-none" className="h-full w-full" />}
-            </span>
-            <small className="mt-1 block truncate text-[12px] font-bold text-[var(--sp-ink)]">{f ? f.name : tx("Bạn")}</small>
-          </Link>
-        );
-      })}
+      {people.map((f) => (
+        <Link key={f.id} href={`/profile/${f.me ? "me" : f.id}`} className="min-w-0">
+          <span className="block aspect-square overflow-hidden rounded-2xl border-2 border-[var(--sp-purple-deep)]">
+            <PersonFace p={f} size={120} rounded="rounded-none" />
+          </span>
+          <small className="mt-1 block truncate text-[12px] font-bold text-[var(--sp-ink)]">{f.me ? tx("Bạn") : f.name}</small>
+        </Link>
+      ))}
     </div>
   );
 }
 
-function FriendsDialog({ ownerId, ownerName, initial, onClose }: { ownerId: string; ownerName: string; initial: "friends" | "following"; onClose: () => void }) {
-  const s = useCommunity();
-  const [tab, setTab] = useState(initial);
+function PeopleDialog({
+  ownerId, ownerName, initial, stats, onClose, onChanged,
+}: { ownerId: string; ownerName: string; initial: ListKind; stats: ProfileInfo["stats"]; onClose: () => void; onChanged: () => void }) {
+  const [tab, setTab] = useState<ListKind>(initial);
   const [q, setQ] = useState("");
-  const friends = friendIds(ownerId, s.following);
-  const following = followingIds(ownerId, s.following);
-  const myFriends = friendIds("me", s.following);
-  const ids = (tab === "friends" ? friends : following).filter((fid) => {
-    const name = fid === "me" ? tx("Bạn") : findPerson(fid)?.name || "";
-    return name.toLowerCase().includes(q.trim().toLowerCase());
-  });
+  const [lists, setLists] = useState<Partial<Record<ListKind, Person[]>>>({});
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (lists[tab]) return;
+    fetchConnections(ownerId, tab)
+      .then((list) => setLists((l) => ({ ...l, [tab]: list })))
+      .catch((e) => setError(errText(e)));
+  }, [ownerId, tab, lists]);
+
+  async function follow(f: Person) {
+    try {
+      const { following } = await toggleFollow(f.id);
+      setLists((l) => {
+        const next: Partial<Record<ListKind, Person[]>> = {};
+        (Object.keys(l) as ListKind[]).forEach((k) => (next[k] = l[k]!.map((x) => (x.id === f.id ? { ...x, following } : x))));
+        return next;
+      });
+      onChanged();
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+
+  const list = lists[tab];
+  const text = q.trim().toLowerCase();
+  const shown = (list || []).filter((f) => !text || f.name.toLowerCase().includes(text) || (f.email || "").toLowerCase().includes(text));
+  const counts: Record<ListKind, number> = { friends: stats.friends, following: stats.following, followers: stats.followers };
+
   return (
     <Modal onClose={onClose} wide>
       <h3 className="pr-8 text-[19px] font-bold">{ownerName ? tx("Bạn bè của {0}", [ownerName]) : tx("Bạn bè của bạn")}</h3>
-      <div className="mt-2.5 flex gap-1.5">
-        {([["friends", tx("Bạn bè · {0}", [friends.length])], ["following", tx("Đang theo dõi · {0}", [following.length])]] as const).map(([k, l]) => (
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {([["friends", "Bạn bè · {0}"], ["following", "Đang theo dõi · {0}"], ["followers", "Người theo dõi · {0}"]] as const).map(([k, l]) => (
           <button
             key={k}
             type="button"
             onClick={() => setTab(k)}
             className={`h-8 rounded-full border-[1.5px] px-3 text-[12.5px] font-bold ${tab === k ? "border-[var(--sp-purple-deep)] bg-[var(--sp-purple-deep)] text-white" : "border-[var(--sp-line)] text-[var(--sp-purple-deep)]"}`}
           >
-            {l}
+            {tx(l, [counts[k]])}
           </button>
         ))}
       </div>
       <input
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder={tx("Tìm theo tên…")}
+        placeholder={tx("Tìm theo tên hoặc Gmail…")}
         className="mt-2.5 h-[38px] w-full rounded-xl border-[1.5px] border-[var(--sp-line)] bg-[var(--sp-surface)] px-3 text-[13.5px] text-[var(--sp-ink)] outline-none focus:border-[var(--sp-peri)]"
       />
       <div className="mt-2 max-h-[52vh] overflow-y-auto">
-        {ids.length === 0 && <p className="py-8 text-center text-[14px] text-[var(--sp-muted)]">{tx("Không tìm thấy ai.")}</p>}
-        {ids.map((fid) => {
-          if (fid === "me") {
-            return (
-              <div key="me" className="flex items-center gap-3 rounded-2xl px-1.5 py-2">
-                <Avatar p={{ name: tx("Bạn"), short: "", color: "", me: true }} size={46} />
-                <b className="text-[14.5px]">{tx("Bạn")}</b>
-              </div>
-            );
-          }
-          const f = findPerson(fid) as Person;
-          const on = s.following.includes(f.name);
-          const mutual = myFriends.filter((m) => (f.friends || []).includes(m)).length;
+        {error && <p className="py-3 text-center text-[13.5px] text-[var(--sp-red-dark)]">{error}</p>}
+        {!list && !error && <p className="py-8 text-center text-[14px] text-[var(--sp-muted)]">{tx("Đang tải…")}</p>}
+        {list && shown.length === 0 && <p className="py-8 text-center text-[14px] text-[var(--sp-muted)]">{tx("Không tìm thấy ai.")}</p>}
+        {shown.map((f) => {
+          const href = `/profile/${f.me ? "me" : f.id}`;
           return (
-            <div key={fid} className="flex items-center gap-3 rounded-2xl px-1.5 py-2 hover:bg-[var(--sp-surface-2)]">
-              <Link href={`/profile/${fid}`} onClick={onClose}>
+            <div key={f.id} className="flex items-center gap-3 rounded-2xl px-1.5 py-2 hover:bg-[var(--sp-surface-2)]">
+              <Link href={href} onClick={onClose}>
                 <Avatar p={f} size={46} link={false} />
               </Link>
-              <Link href={`/profile/${fid}`} onClick={onClose} className="min-w-0 flex-1">
-                <b className="text-[14.5px] text-[var(--sp-ink)]">{f.name}</b>
+              <Link href={href} onClick={onClose} className="min-w-0 flex-1">
+                <b className="text-[14.5px] text-[var(--sp-ink)]">{f.me ? tx("Bạn") : f.name}</b>
                 <small className="block truncate text-[12.5px] text-[var(--sp-muted)]">
-                  {f.school} · {f.major}
-                  {mutual > 0 && ` · ${tx("{0} bạn chung", [mutual])}`}
+                  {f.email}
+                  {f.school ? ` · ${f.school}` : ""}
                 </small>
               </Link>
-              <Link href={`/profile/${fid}`} onClick={onClose} className="hidden h-[34px] items-center rounded-xl border-[1.5px] border-[var(--sp-line)] px-3 text-[12.5px] font-bold text-[var(--sp-text-2)] sm:inline-flex">
-                {tx("Xem trang")}
-              </Link>
-              <button
-                type="button"
-                onClick={() => toggleFollow(f.name)}
-                className={`h-[34px] shrink-0 rounded-xl border-[1.5px] border-[var(--sp-purple-deep)] px-3 text-[12.5px] font-bold ${on ? "bg-[var(--sp-purple-deep)] text-white" : "text-[var(--sp-purple-deep)]"}`}
-              >
-                {on ? tx("Đang theo dõi") : tx("＋ Theo dõi")}
-              </button>
+              {!f.me && (
+                <button
+                  type="button"
+                  onClick={() => void follow(f)}
+                  className={`h-[34px] shrink-0 rounded-xl border-[1.5px] border-[var(--sp-purple-deep)] px-3 text-[12.5px] font-bold ${f.following ? "bg-[var(--sp-purple-deep)] text-white" : "text-[var(--sp-purple-deep)]"}`}
+                >
+                  {f.following ? tx("Đang theo dõi") : tx("＋ Theo dõi")}
+                </button>
+              )}
             </div>
           );
         })}

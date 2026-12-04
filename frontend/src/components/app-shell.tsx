@@ -638,13 +638,13 @@ function SignedInShell({
   const closeHouse = useCallback(() => setHouseOpen(false), []);
   const packsSeen = usePackStore().seen;
   const personalLocked = usePersonalLocked();
-  const { seen: communitySeen, posts } = useCommunity();
+  const { seen: communitySeen, subjects: communitySubjects } = useCommunity();
   const [tab, setTab] = useState<FeedTab>("all");
   const [subject, setSubject] = useState("");
   const [expanded, setExpanded] = useState(false);
   const communityPage = pathname === "/community";
   const showFilters = COMMUNITY_ENABLED && communityPage && expanded;
-  const subjects = [...new Set(posts.map(p => p.subject).filter(s => s && s !== "Chung"))];
+  const subjects = communitySubjects;
   function communityTrigger(mobile: boolean) {
     const style = mobile
       ? `flex shrink-0 items-center gap-1.5 rounded-xl border-2 px-3 py-2 text-xs font-semibold ${communityPage ? "border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-white" : "border-[var(--sp-line)] bg-[var(--sp-surface)]"}`

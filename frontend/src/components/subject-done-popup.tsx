@@ -12,7 +12,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { tx } from "@/lib/i18n";
-import { COMMUNITY_ENABLED, addPost, initials } from "@/lib/community";
+import { COMMUNITY_ENABLED, addPost } from "@/lib/community";
 import { useCurrentUserName } from "@/lib/current-user";
 import { OPEN_SUBJECT_SHARE_EVENT, claimStar, useStars, type StarTask } from "@/lib/stars";
 import UserAvatar from "@/components/user-avatar";
@@ -172,14 +172,13 @@ function SubjectShare({ task, streak, onClose }: { task: StarTask; streak: numbe
     setBusy(true);
     setError("");
     try {
-      await claimStar(task.claim_key);
-      addPost({
-        by: { name: userName, short: initials(userName), color: "#5b7fe3", me: true },
+      await addPost({
         type: "progress",
         subject: s.name,
         text: text.trim(),
         progress: { done: s.sessions, total: s.sessions, streak, label: `Hoàn thành môn ${s.name}${showScore && score ? ` · bài cuối ${score}` : ""}` },
       });
+      await claimStar(task.claim_key);
       setStep("done");
       confetti(1600);
     } catch (e) {

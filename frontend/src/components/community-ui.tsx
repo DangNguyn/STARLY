@@ -3,6 +3,7 @@
 /* Khối giao diện dùng chung giữa trang Cộng đồng và Trang cá nhân */
 
 import Link from "next/link";
+import { useState } from "react";
 import { tx } from "@/lib/i18n";
 import UserAvatar from "@/components/user-avatar";
 import { mini, miniGhost } from "@/components/study-pack-ui";
@@ -15,18 +16,35 @@ export const TYPE_LABEL: Partial<Record<PostType, [string, string]>> = {
   progress: ["Tiến độ", "bg-emerald-50 text-emerald-800"],
 };
 
+/* Ảnh hoặc chữ viết tắt của một người (không kèm liên kết) */
+export function PersonFace({ p, size = 42, rounded = "rounded-xl" }: { p: Person; size?: number; rounded?: string }) {
+  const [broken, setBroken] = useState("");
+  if (p.me) return <UserAvatar size={size} rounded={rounded} className="h-full w-full" />;
+  if (p.avatar && broken !== p.avatar) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={p.avatar}
+        alt=""
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(p.avatar || "")}
+        className={`h-full w-full bg-[var(--sp-lav)] object-cover ${rounded}`}
+        style={{ width: size, height: size }}
+      />
+    );
+  }
+  return (
+    <span className={`flex h-full w-full items-center justify-center font-extrabold text-white ${rounded}`} style={{ background: p.color, fontSize: size * 0.34 }}>
+      {p.short}
+    </span>
+  );
+}
+
 /* Ảnh đại diện; bấm vào mở trang cá nhân của người đó */
 export function Avatar({ p, size = 42, link = true }: { p: Person; size?: number; link?: boolean }) {
-  const inner = p.me ? (
+  const inner = (
     <span className="block shrink-0 overflow-hidden rounded-xl border-2 border-[var(--sp-purple-deep)]" style={{ width: size, height: size }}>
-      <UserAvatar size={size - 4} rounded="rounded-[9px]" />
-    </span>
-  ) : (
-    <span
-      className="flex shrink-0 items-center justify-center rounded-xl border-2 border-[var(--sp-purple-deep)] font-extrabold text-white"
-      style={{ width: size, height: size, background: p.color, fontSize: size * 0.34 }}
-    >
-      {p.short}
+      <PersonFace p={p} size={size - 4} rounded="rounded-[9px]" />
     </span>
   );
   const id = personId(p);
@@ -98,7 +116,7 @@ export function SnapshotCard({ item, onPreview, onSave }: { item: Snapshot; onPr
   );
 }
 
-export function PostBody({ post, onPreview, onSaveItem }: { post: Post; onPreview: (p: Post) => void; onSaveItem: (p: Post) => void }) {
+export function PostBody({ post, onPreview }: { post: Post; onPreview: (p: Post) => void; onSaveItem?: (p: Post) => void }) {
   return (
     <>
       {post.type === "review" && post.review && (
@@ -116,7 +134,7 @@ export function PostBody({ post, onPreview, onSaveItem }: { post: Post; onPrevie
       )}
       {post.text && <p className="mt-3 whitespace-pre-line text-[14.5px] leading-[1.65] text-[var(--sp-ink)]">{post.text}</p>}
       {post.type === "lesson" && post.item && (
-        <SnapshotCard item={post.item} onPreview={() => onPreview(post)} onSave={post.by.me ? undefined : () => onSaveItem(post)} />
+        <SnapshotCard item={post.item} onPreview={() => onPreview(post)} />
       )}
       {post.type === "review" && post.review && (
         <div className="mt-3 flex items-center gap-3 rounded-2xl border-2 border-[var(--sp-line)] p-3.5">

@@ -20,6 +20,7 @@ from billing import router as billing_router
 import study_packs
 from study_packs import router as study_packs_router
 from feedback import router as feedback_router
+from community import router as community_router
 from stars import STREAK_SECONDS, record_study_seconds, router as stars_router
 from groq_client import generate_text
 from ai_text import generate_light_text
@@ -351,6 +352,7 @@ app.include_router(flashcard_decks_router)
 app.include_router(billing_router)
 app.include_router(study_packs_router)
 app.include_router(feedback_router)
+app.include_router(community_router)
 app.include_router(stars_router)
 
 
