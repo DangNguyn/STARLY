@@ -11,6 +11,8 @@ Cách chạy (trong thư mục backend, đã bật .venv):
     python send_trial_codes.py form.csv --gui-lai    gửi mã mới cho người đã có mã chưa dùng (mã cũ bị huỷ)
     python send_trial_codes.py --email a@gmail.com --ten "Nguyên"   gửi cho một người, không cần file
     python send_trial_codes.py form.csv --web https://tenmien.vn  link và ảnh trong thư trỏ về web thật
+    python send_trial_codes.py form.csv --tai-lieu "Kinh te vi mo.pdf" "Triet hoc.pdf"
+        kèm link tải tài liệu mẫu (file đặt trong frontend/public/tai-lieu-mau, đã cho AI học bằng hoc_truoc.py)
 
 Web đã deploy: chạy ở máy nhưng .env phải trỏ đúng Supabase đang dùng cho web; thêm --web tên miền thật
 để nút "Mở Starly" và ảnh Pilot trong thư không trỏ về localhost.
@@ -110,7 +112,24 @@ def existing_state(email: str) -> str:
     return ""
 
 
-def send_one(person: dict, expires: datetime, resend: bool) -> str:
+SAMPLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "public", "tai-lieu-mau")
+
+
+def sample_links(names: list[str], app_url: str) -> list[tuple[str, str]] | None:
+    """[(tên hiển thị, link tải)]; None nếu thiếu file (web chưa có file thì người nhận bấm sẽ lỗi)."""
+    from urllib.parse import quote
+
+    links = []
+    for raw in names:
+        name = os.path.basename(raw)
+        if not os.path.isfile(os.path.join(SAMPLE_DIR, name)):
+            print(f"Không thấy frontend/public/tai-lieu-mau/{name}. Chép file vào đó, push lên web rồi chạy lại.")
+            return None
+        links.append((os.path.splitext(name)[0], f"{app_url}/tai-lieu-mau/{quote(name)}"))
+    return links
+
+
+def send_one(person: dict, expires: datetime, resend: bool, samples: list[tuple[str, str]] | None = None) -> str:
     from billing import TRIALS, hash_code
     from billing_mail import send_trial_code
     from supabase_client import supabase
@@ -130,7 +149,7 @@ def send_one(person: dict, expires: datetime, resend: bool) -> str:
         "note": "Form dùng thử", "expires_at": expires.isoformat(),
     }).execute()
     try:
-        send_trial_code(name, email, code, expires.isoformat())
+        send_trial_code(name, email, code, expires.isoformat(), samples)
     except Exception as error:
         # Không gửi được thì xoá mã để chạy lại lệnh sẽ thử lại
         supabase.table(TRIALS).delete().eq("code_hash", hash_code(code)).execute()
@@ -154,11 +173,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--email", help="gửi cho một Gmail, không cần file")
     parser.add_argument("--ten", default="", help="tên người nhận khi dùng --email")
     parser.add_argument("--web", help="địa chỉ web thật cho link và ảnh trong thư, ví dụ https://studypilot.vn")
+    parser.add_argument("--tai-lieu", nargs="+", default=[], help="tên file tài liệu mẫu trong frontend/public/tai-lieu-mau")
     args = parser.parse_args(argv)
 
     if args.web:
         os.environ["APP_URL"] = args.web.strip().rstrip("/")
     app_url = os.getenv("APP_URL") or "http://localhost:3000"
+    samples = sample_links(args.tai_lieu, app_url)
+    if samples is None:
+        return 1
 
     if args.email:
         email, note = clean_email(args.email)
@@ -182,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
     expires_vn = expires.astimezone(timezone(timedelta(hours=7))).strftime("%d/%m/%Y %H:%M")
     print(f"{len(people)} người · hạn nhập mã đến {expires_vn} (giờ VN)" + (" · XEM TRƯỚC, chưa gửi" if args.thu else ""))
     print(f"Link trong thư: {app_url}")
+    for title, url in samples:
+        print(f"Tài liệu mẫu: {title} -> {url}")
     if any(host in app_url for host in ("localhost", "127.0.0.1")):
         print("! Link trong thư đang là localhost: người nhận bấm sẽ không mở được web. Thêm --web https://<tên miền thật>")
     print("-" * 60)
@@ -194,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.thu:
             print(label)
             continue
-        result = send_one(person, expires, args.gui_lai)
+        result = send_one(person, expires, args.gui_lai, samples)
         sent += result.startswith("v")
         failed += result.startswith("x")
         print(f"{label}  {result}")

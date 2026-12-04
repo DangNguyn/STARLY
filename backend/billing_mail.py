@@ -377,7 +377,9 @@ def send_code(order: dict, activation: dict) -> None:
 # Thư gửi mã dùng thử cho người đăng ký qua form (send_trial_codes.py)
 # ============================================================
 
-def build_trial_email(name: str, email: str, code: str, expires_at: str | None) -> tuple[str, str, str]:
+def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
+                      samples: list[tuple[str, str]] | None = None) -> tuple[str, str, str]:
+    """samples: [(tên tài liệu mẫu, link tải)] cho người chưa có tài liệu (AI đã học trước, xem hoc_truoc.py)."""
     from billing import TRIAL_DAYS, TRIAL_LIMITS
 
     deadline = _date(expires_at) if expires_at else "Không giới hạn"
@@ -397,8 +399,23 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None) 
     steps = [
         ("Mở Starly và đăng nhập", f"Bằng đúng Gmail {_mask(email)} bạn đã điền khi đăng ký."),
         ("Nhập mã 6 ký tự", "Ô nhập mã hiện ngay khi vào trang chủ."),
-        ("Tạo môn đầu tiên", "Tải giáo trình lên, chọn ngày thi, AI soạn lộ trình cho bạn."),
+        ("Tạo môn đầu tiên", "Tải giáo trình lên, chọn ngày thi, AI soạn lộ trình cho bạn."
+         + (" Chưa có tài liệu? Dùng tài liệu mẫu bên dưới." if samples else "")),
     ]
+    samples_html = ""
+    if samples:
+        links = "".join(
+            f'<tr><td style="padding:5px 0"><a href="{_e(url)}" style="display:inline-block;background:#fff;border:1.5px solid {PURPLE_DEEP};'
+            f'border-radius:12px;padding:9px 14px;color:{PURPLE_DEEP};font-size:14px;font-weight:700;text-decoration:none">&#128196;&nbsp; {_e(title)}</a></td></tr>'
+            for title, url in samples
+        )
+        samples_html = f"""<tr><td style="padding:0 28px 18px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{LAV};border-radius:16px"><tr><td style="padding:14px 18px">
+<div style="font-size:13px;font-weight:700;color:{PURPLE_DEEP};text-transform:uppercase;letter-spacing:.6px">Chưa có tài liệu để thử?</div>
+<div style="font-size:13.5px;line-height:1.55;color:#4d4366;margin:4px 0 6px">Tải một file mẫu dưới đây rồi tải lên Starly khi tạo môn. Hoặc dùng giáo trình của chính bạn cũng được.</div>
+<table role="presentation" cellpadding="0" cellspacing="0">{links}</table>
+</td></tr></table></td></tr>
+"""
     steps_html = "".join(
         f'<tr><td width="40" valign="top" style="padding:8px 0"><div style="width:30px;height:30px;line-height:30px;border-radius:50%;'
         f'background:{PERI};color:#fff;text-align:center;font-weight:700;font-size:14px">{index + 1}</div></td>'
@@ -442,7 +459,7 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None) 
 <div style="font-size:13px;font-weight:700;color:{PERI};text-transform:uppercase;letter-spacing:.6px;margin-bottom:2px">Cách kích hoạt</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{steps_html}</table>
 </td></tr>
-<tr><td style="padding:0 28px 24px">
+{samples_html}<tr><td style="padding:0 28px 24px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff5d6;border:1.5px solid #f3dc9b;border-radius:14px"><tr>
 <td style="padding:12px 16px;font-size:13px;line-height:1.55;color:#7a5200"><b>Lưu ý:</b> đăng nhập Starly bằng đúng Gmail đã nhận thư này thì mới nhập được mã. Bản dùng thử có AI soạn bài, câu hỏi, làm lại phần sai và nhắc học; chưa có flashcard và mindmap.</td></tr></table>
 </td></tr>
@@ -458,9 +475,12 @@ Bạn nhận thư này vì đã đăng ký dùng thử Starly.<br>
         f"Chỉ dùng cho tài khoản {_mask(email)}, nhập trước {deadline}.\n"
         f"Mở {_app_url()} , đăng nhập bằng đúng Gmail này và nhập mã ở trang chủ.\n"
     )
+    if samples:
+        text += "Chưa có tài liệu để thử? Tải file mẫu:\n" + "".join(f"- {title}: {url}\n" for title, url in samples)
     return subject, body, text
 
 
-def send_trial_code(name: str, email: str, code: str, expires_at: str | None) -> None:
-    subject, body, text = build_trial_email(name, email, code, expires_at)
+def send_trial_code(name: str, email: str, code: str, expires_at: str | None,
+                    samples: list[tuple[str, str]] | None = None) -> None:
+    subject, body, text = build_trial_email(name, email, code, expires_at, samples)
     send_email(email, subject, body, text)

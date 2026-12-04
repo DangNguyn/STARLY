@@ -564,23 +564,16 @@ def build_outline(chunks):
     Dựng mục lục. Kết quả được lưu theo nội dung tài liệu, nên bước "AI nhận diện
     chương" lúc chọn file và bước phân tích khi tạo kế hoạch chỉ tốn một lần.
     """
-    import json as _json
+    import doc_library
 
-    cache_path = os.path.join(_OUTLINE_CACHE_DIR, _outline_cache_key(chunks) + ".json")
-    try:
-        with open(cache_path, encoding="utf-8") as cache_file:
-            return _json.load(cache_file)
-    except (OSError, ValueError):
-        pass
+    key = _outline_cache_key(chunks)
+    cache_path = os.path.join(_OUTLINE_CACHE_DIR, key + ".json")
+    cached = doc_library.get(f"outline:{key}", cache_path)
+    if cached is not None:
+        return cached
 
     outline = _build_outline_uncached(chunks)
-
-    try:
-        os.makedirs(_OUTLINE_CACHE_DIR, exist_ok=True)
-        with open(cache_path, "w", encoding="utf-8") as cache_file:
-            _json.dump(outline, cache_file, ensure_ascii=False)
-    except OSError as error:
-        print("Không lưu được mục lục tạm:", str(error))
+    doc_library.put(f"outline:{key}", outline, cache_path)
 
     return outline
 
@@ -1071,7 +1064,7 @@ def _make_unique_names(topics):
 # Thư viện tài liệu dùng chung: cùng nội dung file (cùng chữ, cùng cách chia đoạn) + cùng ngôn ngữ thì
 # chỉ cho AI đọc một lần; người tải sau dùng lại kết quả (họ đã có đúng file đó nên không lộ gì thêm).
 # Tăng ANALYSIS_VERSION khi đổi prompt/schema soạn bài để không dùng kết quả cũ.
-# shortcut: lưu trên đĩa của một máy chủ (mất khi đổi máy); nhiều máy chủ thì chuyển sang bảng Supabase.
+# Lưu ở bảng Supabase doc_library (doc_library.py), chưa có bảng thì tạm lưu trên đĩa.
 ANALYSIS_VERSION = 2  # 2: gom bài nhỏ thành buổi (group_small_lessons), thời lượng theo độ dài
 _ANALYSIS_CACHE_DIR = os.path.join(_OUTLINE_CACHE_DIR, "analysis")
 
@@ -1080,20 +1073,25 @@ def analyze_document_with_claude(chunks, document_name: str = "", language: str 
     """Như _analyze_document_uncached, nhưng tài liệu trùng nội dung thì trả kết quả đã có (không gọi AI)."""
     import copy
     import hashlib
-    import json as _json
+
+    import doc_library
 
     ordered = sorted(chunks or [], key=lambda chunk: _to_int(chunk.get("chunk_index"), -1))
     base = f"v{ANALYSIS_VERSION}:{language}:{_outline_cache_key(ordered)}"
     label = _document_label(document_name)
 
+    def digest(suffix):
+        return hashlib.sha256((base + suffix).encode()).hexdigest()
+
     def path(suffix):
-        return os.path.join(_ANALYSIS_CACHE_DIR, hashlib.sha256((base + suffix).encode()).hexdigest() + ".json")
+        return os.path.join(_ANALYSIS_CACHE_DIR, digest(suffix) + ".json")
 
     # Bản chia bình thường dùng được nếu không vượt trần; môn bị gom theo trần lưu riêng
     for suffix in [""] + ([f":m{max_sessions}"] if max_sessions else []):
         try:
-            with open(path(suffix), encoding="utf-8") as cache_file:
-                cached = _json.load(cache_file)
+            cached = doc_library.get(f"analysis:{digest(suffix)}", path(suffix))
+            if cached is None:
+                continue
             topics = copy.deepcopy(cached["topics"])
             if not suffix and max_sessions and len(topics) > max_sessions:
                 continue
@@ -1105,20 +1103,14 @@ def analyze_document_with_claude(chunks, document_name: str = "", language: str 
                     if root == old_label:
                         topic["hierarchy"] = label + sep + rest
             return topics
-        except (OSError, ValueError, KeyError, TypeError):
+        except (KeyError, TypeError):
             pass
 
     info = {}
     limits = {"max_sessions": max_sessions, "info": info} if max_sessions else {}
     topics = _analyze_document_uncached(chunks, document_name, language, **limits)
-    cache_path = path(f":m{max_sessions}" if info.get("capped") else "")
-
-    try:
-        os.makedirs(_ANALYSIS_CACHE_DIR, exist_ok=True)
-        with open(cache_path, "w", encoding="utf-8") as cache_file:
-            _json.dump({"label": label, "topics": topics}, cache_file, ensure_ascii=False)
-    except OSError as error:
-        print("Không lưu được kết quả đọc tài liệu:", str(error))
+    suffix = f":m{max_sessions}" if info.get("capped") else ""
+    doc_library.put(f"analysis:{digest(suffix)}", {"label": label, "topics": topics}, path(suffix))
 
     return topics
 

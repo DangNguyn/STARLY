@@ -108,7 +108,7 @@ billing.supabase = db
 supabase_client.supabase = db
 
 mails = []
-def fake_send(name, email, code, expires_at):
+def fake_send(name, email, code, expires_at, samples=None):
     if email == "loi@gmail.com":
         raise RuntimeError("SMTP 535")
     mails.append((name, email, code))
@@ -180,5 +180,15 @@ assert stc.main(["--email", "moi@gmail.com", "--ten", "Mới"]) == 0 and mails[-
 # 10. Thư dùng thử dựng được, có mã và Gmail đã che
 subject, html_body, text = billing_mail.build_trial_email("Nguyên", "nguyen@gmail.com", "K7QM2X", "2026-12-19T16:59:59+00:00")
 assert "K7QM2X" in subject and "K7QM2X" in html_body and "nguyen@gmail.com" not in html_body
+
+# 11. Tài liệu mẫu: thiếu file thì dừng, có file thì thư kèm link tải
+import shutil
+stc.SAMPLE_DIR = tempfile.mkdtemp()
+assert stc.sample_links(["Kinh te vi mo.pdf"], "https://web.vn") is None
+open(os.path.join(stc.SAMPLE_DIR, "Kinh te vi mo.pdf"), "wb").write(b"x")
+assert stc.sample_links(["Kinh te vi mo.pdf"], "https://web.vn") == [("Kinh te vi mo", "https://web.vn/tai-lieu-mau/Kinh%20te%20vi%20mo.pdf")]
+subject, html_body, text = billing_mail.build_trial_email("Nguyên", "nguyen@gmail.com", "K7QM2X", None, [("Kinh te vi mo", "https://web.vn/tai-lieu-mau/a.pdf")])
+assert "https://web.vn/tai-lieu-mau/a.pdf" in html_body and "Chưa có tài liệu" in html_body and "a.pdf" in text
+shutil.rmtree(stc.SAMPLE_DIR)
 
 print("OK: send trial codes")
