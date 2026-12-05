@@ -27,7 +27,7 @@ import { COMMUNITY_ENABLED, useCommunity } from "@/lib/community";
 import { COMMUNITY_FIRST, beginSignOut, consumeSignOut, homeAfterLogin, isPersonalPath, openPlans, usePersonalLocked } from "@/lib/access";
 import { resetStars } from "@/lib/stars";
 import PurchaseGate from "@/components/purchase-gate";
-import { fetchWallet, type Wallet } from "@/lib/billing";
+import { WALLET_EVENT, fetchWallet, type Wallet } from "@/lib/billing";
 import type { ComponentType, SVGProps } from "react";
 import {
   IconCalendar,
@@ -177,6 +177,20 @@ function AppShellContent({
     } finally {
       setWalletLoading(false);
     }
+  }, [userId]);
+
+  // Nơi khác vừa tải lại ví (vd nhập mã dùng thử ở bảng gói): cập nhật luôn, khỏi hiện lại màn chọn gói
+  useEffect(() => {
+    if (!userId) return;
+    const onWallet = (event: Event) => {
+      const next = (event as CustomEvent<Wallet>).detail;
+      if (!next) return;
+      setWallet(next);
+      setWalletUserId(userId);
+      setWalletError("");
+    };
+    window.addEventListener(WALLET_EVENT, onWallet);
+    return () => window.removeEventListener(WALLET_EVENT, onWallet);
   }, [userId]);
 
   // Chưa đăng nhập thì đưa về trang đăng nhập; đã đăng nhập thì không ở lại trang đăng nhập

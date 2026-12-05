@@ -32,6 +32,7 @@ import {
   type OrderRequest,
   type RedeemResult,
   type Wallet,
+  WALLET_EVENT,
 } from "@/lib/billing";
 
 /*
@@ -85,6 +86,16 @@ export default function PlanWallet() {
   useEffect(() => {
     reload();
   }, [reload]);
+
+  // Khung chính (màn nhập mã) vừa tải lại ví: nút Gói cập nhật theo
+  useEffect(() => {
+    const onWallet = (event: Event) => {
+      const next = (event as CustomEvent<Wallet>).detail;
+      if (next) setWallet(next);
+    };
+    window.addEventListener(WALLET_EVENT, onWallet);
+    return () => window.removeEventListener(WALLET_EVENT, onWallet);
+  }, []);
 
   const pathname = usePathname();
   const router = useRouter();

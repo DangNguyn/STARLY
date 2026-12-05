@@ -222,14 +222,23 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /* null = backend cũ chưa có API gói (404) và không bật chế độ demo */
+/* Ví vừa tải lại: báo cho mọi nơi đang giữ ví (khung chính, nút Gói) cập nhật cùng lúc.
+   (05/12/2026: nhập mã dùng thử ở bảng gói xong, khung chính vẫn giữ ví cũ nên lại hiện màn chọn gói) */
+export const WALLET_EVENT = "sp-wallet";
+
+function announceWallet(wallet: Wallet | null) {
+  if (wallet && typeof window !== "undefined") window.dispatchEvent(new CustomEvent<Wallet>(WALLET_EVENT, { detail: wallet }));
+  return wallet;
+}
+
 export async function fetchWallet(): Promise<Wallet | null> {
-  if (BILLING_DEMO) return demoCopy();
+  if (BILLING_DEMO) return announceWallet(demoCopy());
   try {
     const result = await call<{ data: Wallet }>("/me");
     const wallet = result.data;
     // Backend cũ chỉ trả "locked": suy ra has_access để không khoá nhầm tài khoản đã kích hoạt gói
     if (typeof wallet.has_access !== "boolean") wallet.has_access = wallet.locked !== true;
-    return wallet;
+    return announceWallet(wallet);
   } catch (error) {
     const status = (error as { status?: number }).status;
     if (status === 404) return null;
