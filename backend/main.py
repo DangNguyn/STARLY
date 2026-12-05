@@ -47,6 +47,7 @@ from practice_questions import (
 )
 from supabase_client import supabase
 from content_language import fill_blank_rule, language_rule, plan_language
+import quiz_ai
 from auth import auth_middleware, current_user_id
 from ai_usage import link_preview_usage, record_document, set_usage_document, set_usage_exam_plan
 from score_rules import PASS_SCORE, RETAKE_ONCE, RETAKE_REQUIRED, WEAK_BELOW, is_pass, mastery_for_score, review_tier
@@ -6213,76 +6214,24 @@ def _generate_quiz(request: QuizGenerateRequest):
 
 
         # Buổi học rất ít nội dung (vd. vài slide chỉ có đề mục): 5 câu, tránh câu hỏi trùng ý / bịa thêm
-        if request.study_session_id and sum(len(str(chunk.get("content") or "")) for chunk in chunks) < 1500:
-            request = request.model_copy(update={"number_of_questions": min(5, request.number_of_questions)})
+        if request.study_session_id:
+            request = request.model_copy(update={"number_of_questions": quiz_ai.question_count(chunks, request.number_of_questions)})
 
-        # 4. Chuẩn bị nội dung cho AI
-        topics_text = json.dumps(
-            topics,
-            ensure_ascii=False
-        )
+        # 4-5. Đề cho AI (quiz_ai.py, dùng chung với hoc_truoc.py)
+        quiz_language = plan_language(supabase, material.get("exam_plan_id"))
+        prompt = quiz_ai.build_prompt(topics, chunks, request.number_of_questions, quiz_language)
+        topics_text = json.dumps(topics, ensure_ascii=False)  # dùng lại ở bước gắn câu hỏi với chủ đề
 
-        chunks_text = json.dumps(
-            chunks,
-            ensure_ascii=False
-        )
-
-        # 5. Tạo prompt cho Groq AI
-        prompt = f"""
-Bạn là trợ lý AI của Starly, chuyên tạo câu hỏi
-trắc nghiệm phục vụ sinh viên ôn thi.
-
-Dựa trên các chủ đề và nội dung giáo trình sau:
-
-DANH SÁCH CHỦ ĐỀ:
-{topics_text}
-
-NỘI DUNG GIÁO TRÌNH:
-{chunks_text}
-
-Hãy tạo chính xác {request.number_of_questions} câu hỏi
-trắc nghiệm.
-
-{language_rule(plan_language(supabase, material.get("exam_plan_id")))}
-
-Yêu cầu:
-- Mỗi câu có 4 phương án A, B, C, D.
-- Chỉ có một đáp án đúng.
-- Câu hỏi phải dựa trên nội dung giáo trình.
-- Độ khó từ 1 đến 5.
-- Giải thích ngắn gọn đáp án đúng.
-- Nội dung gồm nhiều phần/mục thì chia ĐỀU câu hỏi cho các phần (phần nào cũng có câu hỏi),
-  mỗi câu hỏi một ý khác nhau, không hỏi lại cùng một ý bằng cách diễn đạt khác.
-- source_chunk_id phải là ID của đoạn tài liệu
-  thực sự được sử dụng để tạo câu hỏi.
-
-Trả về JSON hợp lệ theo cấu trúc:
-
-{{
-    "questions": [
-        {{
-            "question_text": "Nội dung câu hỏi",
-            "options": [
-                {{"key": "A", "text": "Phương án A"}},
-                {{"key": "B", "text": "Phương án B"}},
-                {{"key": "C", "text": "Phương án C"}},
-                {{"key": "D", "text": "Phương án D"}}
-            ],
-            "correct_answer": "A",
-            "explanation": "1-2 câu ngắn: vì sao đáp án đúng (không chép lại đoạn tài liệu)",
-            "difficulty_level": 2,
-            "source_chunk_id": "ID đoạn tài liệu"
-        }}
-    ]
-}}
-
-Chỉ trả về JSON, không thêm Markdown hoặc nội dung khác.
-"""
-
-        
-        # 6. Gọi Groq AI. Nếu hết quota, tạo câu hỏi dự phòng từ chunks.
+        # 6. Cùng nội dung đã có bài (tài liệu mẫu đã học trước, hay người khác tải đúng tài liệu này): dùng lại.
+        # Chưa có thì gọi AI; hết quota thì tạo câu hỏi dự phòng từ chunks.
+        reused = quiz_ai.cached_questions(chunks, request.number_of_questions, quiz_language)
+        from_ai = False
         try:
-            ai_result = generate_light_text(prompt)
+            if reused:
+                ai_result = json.dumps({"questions": reused}, ensure_ascii=False)
+            else:
+                ai_result = generate_light_text(prompt)
+                from_ai = True
         except Exception as ai_error:
             print(
                 "Không thể gọi AI tạo Quiz, dùng câu hỏi dự phòng:",
@@ -6491,6 +6440,11 @@ Chỉ trả về JSON, không thêm Markdown hoặc nội dung khác.
                     )
 
                 question["source_chunk_id"] = fallback_chunk_id
+
+        # Bài AI mới tạo cho buổi học: lưu theo nội dung để người sau tải đúng tài liệu này khỏi tạo lại
+        if from_ai and request.study_session_id:
+            quiz_ai.store_questions(chunks, request.number_of_questions, quiz_language, questions)
+
         # 10. Tạo Quiz trong Supabase
         quiz_response = (
             supabase.table("quizzes")

@@ -20,6 +20,7 @@ import contextvars
 from concurrent.futures import ThreadPoolExecutor
 
 from claude_client import generate_structured, is_claude_configured
+import ai_cache
 
 MAX_SECTIONS = 14
 QUESTIONS_PER_SECTION = 3
@@ -140,7 +141,7 @@ def _normalize_question(raw: dict) -> dict | None:
     }
 
 
-def ensure_practice_questions(topic: dict) -> tuple[list, bool]:
+def ensure_practice_questions(topic: dict, language: str | None = None) -> tuple[list, bool]:
     """
     Trả về (content_sections đã gắn câu hỏi, có_thay_đổi_hay_không).
     Chỉ gọi Claude cho các mục chưa có câu hỏi.
@@ -169,7 +170,7 @@ def ensure_practice_questions(topic: dict) -> tuple[list, bool]:
     if not is_claude_configured():
         raise RuntimeError("Chưa cấu hình ANTHROPIC_API_KEY để tạo câu hỏi ôn nhanh.")
 
-    lang = plan_language(supabase, topic.get("exam_plan_id"))
+    lang = language or plan_language(supabase, topic.get("exam_plan_id"))
 
     def generate_batch(batch: list[int]) -> list[dict]:
         blocks = [
@@ -182,14 +183,22 @@ def ensure_practice_questions(topic: dict) -> tuple[list, bool]:
             f"Viết 3 câu hỏi cho MỖI mục có số: {', '.join(str(index) for index in batch)}.\n"
             "section_index phải là đúng số MỤC tương ứng.\n\n" + "\n\n".join(blocks)
         )
+        # Cùng nội dung đã có câu hỏi (tài liệu mẫu học trước, hay người khác tải đúng tài liệu này): dùng lại
+        cache_payload = {"v": 1, "system": PRACTICE_SYSTEM, "prompt": prompt}
+        reused = ai_cache.get("practice", cache_payload)
+        if isinstance(reused, list) and reused:
+            return reused
         result = generate_structured(
-        tier="light",
+            tier="light",
             system=PRACTICE_SYSTEM,
             prompt=prompt,
             input_schema=PRACTICE_SCHEMA,
             max_tokens=9000,
         )
-        return result.get("questions") or []
+        questions = result.get("questions") or []
+        if questions:
+            ai_cache.put("practice", cache_payload, questions)
+        return questions
 
     batches = [
         missing[start:start + SECTIONS_PER_CALL]

@@ -1,7 +1,8 @@
 """
 Cho AI học trước tài liệu (04/12/2026), không cần tạo môn.
 
-AI đọc file một lần, kết quả (mục lục, chia buổi, nội dung bài) lưu vào kho dùng chung (bảng doc_library).
+AI đọc file một lần rồi soạn sẵn: mục lục, chia buổi, nội dung bài, câu hỏi ôn nhanh từng mục và bài kiểm tra
+10 câu của từng buổi. Tất cả lưu vào kho dùng chung (bảng doc_library).
 Sau đó ai tải đúng tài liệu này lên Starly (đổi tên file cũng được, miễn không sửa nội dung) thì có kết quả
 ngay, không gọi AI, không tốn credit. Dùng cho tài liệu mẫu gửi kèm mã dùng thử.
 
@@ -31,6 +32,42 @@ def chunks_of(path: str) -> tuple[list[dict], int]:
             chunks.append({"chunk_index": index, "content": content, "page_number": page["page_number"]})
             index += 1
     return chunks, count_text_pages(pages)
+
+
+def prepare_session(topic: dict, chunks: list[dict], language: str) -> tuple[str, str]:
+    """Soạn sẵn bài kiểm tra 10 câu và câu hỏi ôn nhanh cho một buổi. Trả về (kết quả quiz, kết quả câu hỏi ôn)."""
+    import quiz_ai
+    from ai_text import generate_light_text
+    from practice_questions import PRACTICE_KEY, ensure_practice_questions
+
+    by_index = {c["chunk_index"]: c for c in chunks}
+    session_chunks = [
+        {"id": str(i), "content": by_index[i]["content"], "page_number": by_index[i]["page_number"], "chunk_index": i}
+        for i in sorted({int(i) for i in topic.get("source_chunk_indices") or [] if int(i) in by_index})
+    ]
+    quiz_note = "không có nội dung"
+    if session_chunks:
+        count = quiz_ai.question_count(session_chunks, 10)
+        if quiz_ai.cached_questions(session_chunks, count, language):
+            quiz_note = "đã có sẵn"
+        else:
+            topic_info = [{"name": str(topic.get("name") or "")[:150], "description": str(topic.get("description") or ""),
+                           "difficulty_level": topic.get("difficulty_level") or 3}]
+            questions = quiz_ai.parse(generate_light_text(quiz_ai.build_prompt(topic_info, session_chunks, count, language))) or []
+            ids = {c["id"] for c in session_chunks}
+            questions = questions[:count]
+            for index, question in enumerate(questions):
+                if isinstance(question, dict) and str(question.get("source_chunk_id")) not in ids:
+                    question["source_chunk_id"] = session_chunks[index % len(session_chunks)]["id"]
+            if len(questions) >= max(1, -(-count * 4 // 5)) and all(quiz_ai.valid(q, ids) for q in questions):
+                quiz_ai.store_questions(session_chunks, count, language, questions)
+                quiz_note = f"{len(questions)} câu"
+            else:
+                quiz_note = "AI trả về chưa hợp lệ, người dùng sẽ tạo lúc học"
+    sections, _ = ensure_practice_questions(
+        {"name": str(topic.get("name") or "")[:150], "content_sections": topic.get("content_sections") or []}, language=language)
+    practice = sum(len(s.get(PRACTICE_KEY) or []) for s in sections if isinstance(s, dict))
+    return quiz_note, f"{practice} câu"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -79,9 +116,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  x [{language}] AI không đọc được: {error}")
                 failed += 1
                 continue
-            print(f"  v [{language}] Đã học xong: {len(topics)} buổi")
+            print(f"  v [{language}] Đã chia {len(topics)} buổi, đang soạn bài kiểm tra và câu hỏi ôn…")
             for topic in topics:
-                print(f"      · {topic.get('name')}")
+                try:
+                    quiz_note, practice_note = prepare_session(topic, chunks, language)
+                    print(f"      · {topic.get('name')}: bài kiểm tra {quiz_note} · câu hỏi ôn {practice_note}")
+                except Exception as error:
+                    print(f"      · {topic.get('name')}: chưa soạn được ({error}); người dùng sẽ tạo lúc học")
             if args.buoi is None and len(topics) > 4:
                 print("  ! Hơn 4 buổi: người chọn học trong 1 ngày (tối đa 4 buổi/ngày) sẽ phải để AI đọc lại. Nên dùng tài liệu ngắn hơn.")
     print("-" * 60)

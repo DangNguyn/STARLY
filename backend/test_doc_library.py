@@ -45,9 +45,37 @@ da._ANALYSIS_CACHE_DIR = disk
 calls = []
 
 
+SECTION = {"title": "Cung cầu", "content": "Khi giá tăng thì lượng cầu giảm, các yếu tố khác không đổi. " * 3}
+
+
 def fake_uncached(chunks, document_name="", language="vi", max_sessions=None, info=None):
     calls.append(language)
-    return [{"hierarchy": "Chương 1 > Mục 1", "name": f"Bài {i}", "source_chunk_indices": [i]} for i in range(3)]
+    return [{"hierarchy": "Chương 1 > Mục 1", "name": f"Bài {i}", "source_chunk_indices": [i],
+             "content_sections": [dict(SECTION)]} for i in range(3)]
+
+
+# AI giả cho bài kiểm tra và câu hỏi ôn
+import json as _json
+import ai_text
+import practice_questions as pq
+ai_calls = []
+
+
+def fake_light(prompt):
+    ai_calls.append("quiz")
+    q = {"question_text": "Câu hỏi?", "options": [{"key": k, "text": k} for k in "ABCD"], "correct_answer": "A",
+         "explanation": "Vì vậy.", "difficulty_level": 2, "source_chunk_id": "x-sai"}
+    return _json.dumps({"questions": [dict(q) for _ in range(5)]})
+
+
+def fake_structured(**kw):
+    ai_calls.append("practice")
+    return {"questions": [{"section_index": 0, "question": f"Hỏi {i}?", "options": ["a", "b", "c", "d"], "correct_index": 1} for i in range(3)]}
+
+
+ai_text.generate_light_text = fake_light
+pq.generate_structured = fake_structured
+pq.is_claude_configured = lambda: True
 
 
 da._analyze_document_uncached = fake_uncached
@@ -59,6 +87,19 @@ sample = os.path.join(disk, "Kinh te vi mo.pdf")
 open(sample, "wb").write(b"x")
 assert hoc_truoc.main([sample]) == 0 and calls == ["vi"], calls
 assert any(k.startswith("analysis:") for k in store), store.keys()
+assert ai_calls.count("quiz") == 3 and ai_calls.count("practice") == 3, ai_calls
+assert sum(k.startswith("quiz:") for k in store) == 3
+
+# Người dùng thử tải đúng file: bài kiểm tra lấy từ kho, đổi về mã đoạn của họ; câu hỏi ôn không gọi AI
+import quiz_ai
+user_chunks = [{"id": f"uuid-{i}", "content": f"đoạn {i}", "chunk_index": i, "page_number": 1} for i in range(3)]
+mine = quiz_ai.cached_questions([user_chunks[1]], 5, "vi")
+assert mine and len(mine) == 5 and all(q["source_chunk_id"] == "uuid-1" for q in mine), mine
+assert quiz_ai.cached_questions([user_chunks[1]], 5, "en") is None  # khác ngôn ngữ: chưa có
+before = len(ai_calls)
+sections, changed = pq.ensure_practice_questions({"name": "Bài 1", "content_sections": [dict(SECTION)]}, language="vi")
+assert changed and sections[0][pq.PRACTICE_KEY] and len(ai_calls) == before
+assert hoc_truoc.main([sample]) == 0 and len(ai_calls) == before  # chạy lại: không tốn gì
 
 shutil.rmtree(disk)  # push code: đĩa Render bị xoá
 os.makedirs(disk)
