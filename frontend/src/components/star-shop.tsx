@@ -39,7 +39,7 @@ export const SHOP_SECTIONS: { side: "left" | "right"; title: string; items: Shop
     side: "left",
     title: "Ưu đãi",
     items: [
-      { id: "boost.double", name: "Nhân đôi sao hôm nay", desc: "Sao từ nhiệm vụ hằng ngày được ×2 tới hết ngày.", icon: "x2", tint: "#fff1c7", ink: "#a06a00" },
+      { id: "boost.double", name: "Nhân đôi sao 24 giờ", desc: "Sao từ nhiệm vụ hằng ngày được ×2 trong 24 giờ kể từ lúc đổi.", icon: "x2", tint: "#fff1c7", ink: "#a06a00" },
       { id: "voucher.10k", name: "Phiếu giảm 10.000đ", desc: "Dùng khi mua gói môn. Mỗi tháng đổi 1 phiếu.", icon: "ticket", tint: "#e6f6ee", ink: "#1f8a5b" },
     ],
   },
@@ -214,7 +214,13 @@ function itemState(item: ShopItem, data: Data): { label: string; ready: boolean;
     if (owned.has(item.id)) return off(tx("Đã có ✓"), item.id.startsWith("house.") ? tx("Vào Nhà của Starly để bày đồ.") : tx("Vào Nhà của Starly để mặc."));
   }
   if (item.id === "streak.freeze" && clock && clock.freezes >= clock.freeze_max) return off(tx("Đã đủ {0}/{0}", [clock.freeze_max]));
-  if (item.id === "boost.double" && data.double_today) return off(tx("Đang ×2 hôm nay"));
+  if (item.id === "boost.double" && data.double_today) {
+    const until = data.double_until ? new Date(data.double_until) : null;
+    const when = until && !Number.isNaN(until.getTime())
+      ? `${String(until.getHours()).padStart(2, "0")}:${String(until.getMinutes()).padStart(2, "0")} ${until.getDate()}/${until.getMonth() + 1}`
+      : "";
+    return off(tx("Đang ×2"), when ? tx("Hiệu lực tới {0}", [when]) : undefined);
+  }
   if (item.id === "voucher.10k" && data.voucher_month) return off(tx("Đã đổi tháng này"));
   let block: string | undefined;
   return { label: `${data.balance < price ? "🔒" : "⭐"} ${tx("{0} sao", [price])}`, ready: true, price, block };
@@ -255,7 +261,7 @@ export function ShopPage({ side, data, onBack, onBought }: { side: "left" | "rig
             {section.items.map((item) => {
               const state = itemState(item, data);
               return (
-                <div key={item.id} className="flex flex-col gap-1 rounded-2xl border-[1.5px] border-[var(--sp-line)] bg-[var(--sp-surface)] p-2.5 text-center">
+                <div key={item.id} className="flex flex-col gap-1 rounded-2xl border-[1.5px] border-[var(--sp-line)] bg-[var(--sp-surface)] p-2.5">
                   <div className="flex h-[58px] items-center justify-center">
                     {item.img ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -268,13 +274,13 @@ export function ShopPage({ side, data, onBack, onBought }: { side: "left" | "rig
                       </span>
                     )}
                   </div>
-                  <b className="text-[13px] leading-snug text-[var(--sp-ink)]">{tx(item.name)}</b>
+                  <b className="text-center text-[13px] leading-snug text-[var(--sp-ink)]">{tx(item.name)}</b>
                   {(item.id === "streak.restore" || item.id === "streak.leave" || item.id === "streak.freeze") && (
                     <span className="self-center rounded-full bg-[var(--sp-lav)] px-2 py-0.5 text-[11px] font-extrabold text-[var(--sp-purple-deep)]">
                       {tx("Trong túi: {0}", [item.id === "streak.restore" ? data.streak_clock?.restores ?? 0 : item.id === "streak.leave" ? data.streak_clock?.leaves ?? 0 : data.streak_clock?.freezes ?? 0])}
                     </span>
                   )}
-                  <p className="flex-1 text-[11.5px] leading-snug text-[var(--sp-muted)]">
+                  <p className="flex-1 text-justify text-[11.5px] leading-snug text-[var(--sp-muted)] [text-align-last:left]">
                     {tx(item.desc)}
                   </p>
                   <button

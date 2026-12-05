@@ -84,7 +84,7 @@ SHOP = {
     "streak.freeze": (50, "Đóng băng chuỗi"),
     "streak.leave": (80, "Ngày nghỉ phép"),
     "streak.restore": (100, "Khôi phục chuỗi"),
-    "boost.double": (80, "Nhân đôi sao hôm nay"),
+    "boost.double": (80, "Nhân đôi sao 24 giờ"),
     "voucher.10k": (500, "Phiếu giảm 10.000đ"),
 }
 UNLOCK = "unlock:"
@@ -97,6 +97,7 @@ STREAK_WINDOW = timedelta(hours=24)
 RESTORE_WINDOW = timedelta(hours=48)
 RESTORE_EVERY = timedelta(days=30)
 VOUCHER_VALUE = 10000
+DOUBLE_WINDOW = timedelta(hours=24)  # thẻ Nhân đôi sao: hiệu lực 24 giờ kể từ lúc đổi (05/12/2026)
 
 
 def restore_price(length: int) -> int:  # noqa: ARG001 - giá cố định (2/12/2026), giữ tham số cho chỗ gọi cũ
@@ -169,6 +170,25 @@ def _rows(table: str, columns: str, user_id: str, **eq) -> list[dict]:
     except Exception as error:  # bảng chưa có thì bỏ qua phần đó
         log.warning("Không đọc được %s khi tính sao: %s", table, error)
         return []
+
+
+def double_until(ledger: list[dict] | None, now: datetime) -> datetime | None:
+    """Thẻ Nhân đôi sao còn hiệu lực đến lúc nào (None nếu không có thẻ nào đang chạy)."""
+    best = None
+    for row in ledger or []:
+        key = str(row.get("claim_key") or "")
+        if not key.startswith(f"{BUY}boost.double:"):
+            continue
+        bought = _moment(row.get("created_at"))
+        if bought is None:  # dòng cũ không có giờ: coi như đổi lúc đầu ngày ghi trong mã
+            try:
+                bought = datetime.fromisoformat(key[len(f"{BUY}boost.double:"):]).replace(tzinfo=VN)
+            except ValueError:
+                continue
+        until = bought + DOUBLE_WINDOW
+        if until > now and (best is None or until > best):
+            best = until
+    return best
 
 
 def _ledger(user_id: str) -> list[dict] | None:
@@ -589,7 +609,8 @@ def vouchers(user_id: str, ledger: list[dict] | None = None) -> list[str]:
 def _summary(user_id: str, today: date, now: datetime, ledger: list[dict] | None) -> dict:
     claimed = {str(r.get("claim_key")) for r in ledger or []}
     f = _facts(user_id, today)
-    f["double"] = f"{BUY}boost.double:{today.isoformat()}" in claimed
+    double_end = double_until(ledger, now)
+    f["double"] = double_end is not None
     st = streak_state(f["moments"], ledger, now)
     tasks, info = _tasks(f, today, claimed, st)
     milestones = []
@@ -635,6 +656,7 @@ def _summary(user_id: str, today: date, now: datetime, ledger: list[dict] | None
             },
         },
         "double_today": f["double"],
+        "double_until": _iso(double_end) if double_end else None,
         "vouchers": len(vouchers(user_id, ledger)),
         "voucher_value": VOUCHER_VALUE,
         "voucher_month": f"{BUY}voucher.10k:{today.strftime('%Y-%m')}" in claimed,
@@ -668,7 +690,7 @@ def claim(user_id: str, claim_key: str, today: date | None = None, now: datetime
         raise HTTPException(status_code=503, detail=SETUP_HINT)
     claimed = {str(r.get("claim_key")) for r in ledger}
     f = _facts(user_id, today)
-    f["double"] = f"{BUY}boost.double:{today.isoformat()}" in claimed
+    f["double"] = double_until(ledger, now) is not None
     tasks, _ = _tasks(f, today, claimed, streak_state(f["moments"], ledger, now))
     task = next((t for t in tasks if t["claim_key"] == claim_key), None)
     if not task:
@@ -716,9 +738,10 @@ def unlock(user_id: str, item: str, today: date | None = None, now: datetime | N
         if item == "streak.leave":
             label = "Đổi thẻ Ngày nghỉ phép"
         if item == "boost.double":
-            key = f"{BUY}boost.double:{today.isoformat()}"
-            if key in claimed:
-                raise HTTPException(status_code=409, detail="Hôm nay bạn đã nhân đôi sao rồi.")
+            active = double_until(ledger, now)
+            if active:
+                raise HTTPException(status_code=409, detail=f"Thẻ Nhân đôi sao đang chạy tới {active.astimezone(VN).strftime('%H:%M %d/%m')}.")
+            key = f"{BUY}boost.double:{now.astimezone(VN).strftime('%Y-%m-%dT%H:%M')}"
         if item == "voucher.10k":
             key = f"{BUY}voucher.10k:{today.strftime('%Y-%m')}"
             if key in claimed:

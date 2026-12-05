@@ -338,6 +338,11 @@ use_card("streak.leave", NOW, date(2026, 12, 4), code=400)  # hết thẻ
 r = buy_now("boost.double", date(2026, 12, 2), NOW)["summary"]
 assert r["double_today"] and task(r, "session")["reward"] == 20 and task(r, "all_done")["reward"] == 20
 fails("boost.double", 409)
+# Nhân đôi 24 giờ kể từ lúc đổi (05/12/2026): qua ngày hôm sau vẫn còn, quá 24 giờ thì hết và đổi lại được
+assert stars.double_until(stars._ledger(U), NOW + timedelta(hours=23)) is not None
+assert stars.double_until(stars._ledger(U), NOW + timedelta(hours=25)) is None
+fails("boost.double", 409, NOW + timedelta(hours=23))
+assert r["double_until"]
 r = buy_now("voucher.10k", date(2026, 12, 2), NOW)["summary"]
 assert r["vouchers"] == 1 and r["voucher_month"]
 fails("voucher.10k", 409)

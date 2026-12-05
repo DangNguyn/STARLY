@@ -67,8 +67,10 @@ export type StarSummary = {
   shop?: Record<string, number>;
   /* Chuỗi 24 giờ: hạn chót tính từ lần học gần nhất (ISO, UTC) */
   streak_clock?: StreakClock;
-  /* Đã đổi thẻ Nhân đôi sao hôm nay: sao nhiệm vụ ngày ×2 */
+  /* Thẻ Nhân đôi sao đang chạy (24 giờ kể từ lúc đổi): sao nhiệm vụ ngày ×2 */
   double_today?: boolean;
+  /* Thẻ Nhân đôi sao hết hiệu lực lúc nào (ISO) */
+  double_until?: string | null;
   /* Phiếu giảm giá còn dùng được khi mua gói môn */
   vouchers?: number;
   voucher_value?: number;
