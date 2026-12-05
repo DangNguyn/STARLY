@@ -958,6 +958,7 @@ export const EN: Record<string, string> = {
   "Nhiệm vụ một lần": "One-time tasks",
   "Nhân đôi sao hôm nay": "Double stars today",
   "Nhân đôi sao 24 giờ": "Double stars for 24 hours",
+  "Tải tài liệu lên quá lâu (có thể mạng chậm hoặc máy chủ đang khởi động lại). Hãy thử lại sau 1–2 phút.": "Uploading took too long (slow network or the server is restarting). Please try again in 1–2 minutes.",
   "Sao từ nhiệm vụ hằng ngày được ×2 trong 24 giờ kể từ lúc đổi.": "Daily task stars are doubled for 24 hours after you redeem.",
   "Đang ×2": "×2 active",
   "Hiệu lực tới {0}": "Active until {0}",

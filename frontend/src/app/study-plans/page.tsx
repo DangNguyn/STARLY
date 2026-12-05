@@ -1040,10 +1040,25 @@ export default function StudyPlansPage() {
         formData.append("material_type", "textbook");
         formData.append("file", file);
 
-        const uploadResponse = await fetch(`${API_URL}/api/study-materials/upload`, {
-          method: "POST",
-          body: formData,
-        });
+        // Chờ tối đa 3 phút: mạng rớt hoặc máy chủ đang khởi động lại thì báo lỗi để bấm thử lại, không treo mãi
+        const uploadController = new AbortController();
+        const uploadTimer = window.setTimeout(() => uploadController.abort(), 180_000);
+        let uploadResponse: Response;
+        try {
+          uploadResponse = await fetch(`${API_URL}/api/study-materials/upload`, {
+            method: "POST",
+            body: formData,
+            signal: uploadController.signal,
+          });
+        } catch (error) {
+          throw new Error(
+            uploadController.signal.aborted
+              ? tx("Tải tài liệu lên quá lâu (có thể mạng chậm hoặc máy chủ đang khởi động lại). Hãy thử lại sau 1–2 phút.")
+              : error instanceof Error ? error.message : tx("Không thể tải tài liệu lên.")
+          );
+        } finally {
+          window.clearTimeout(uploadTimer);
+        }
         const uploadResult = await readApiResponse<Record<string, unknown>>(uploadResponse, tx("Không thể tải tài liệu lên."));
         const uploadedMaterial = getDataRecord(uploadResult, tx("Không nhận được dữ liệu tài liệu từ Backend."));
         const materialId = uploadedMaterial.id;

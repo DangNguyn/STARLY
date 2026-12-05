@@ -3804,7 +3804,7 @@ def preview_material_outline(file: UploadFile = File(...), detect_chapters: bool
 
 
 @app.post("/api/study-materials/upload")
-async def upload_study_material(
+def upload_study_material(  # 05/12/2026: hàm thường (chạy ở luồng riêng) để tải file lên Storage không làm đứng cả máy chủ
     exam_plan_id: UUID = Form(...),
     material_type: Literal["textbook", "question_bank"] = Form(...),
     file: UploadFile = File(...)
@@ -3856,7 +3856,7 @@ async def upload_study_material(
         mime_type = allowed_types[extension]
 
         # 3. Đọc file (giới hạn 50 MB)
-        file_content = await file.read(
+        file_content = file.file.read(
             50 * 1024 * 1024 + 1
         )
 
