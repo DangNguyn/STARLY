@@ -7,14 +7,39 @@ import { DEFAULT_OUTFIT, normalizeOutfit, type PilotOutfit } from "@/components/
 import { useAuth } from "@/components/auth-provider";
 import { tx } from "@/lib/i18n";
 
-const SOURCE = "/mascot/starly-wardrobe.glb";
+/* ?v=2: file đã nén (05/12/2026, 12,7 → 9,6 MB). Thay file .glb thì tăng số này (và ở app/layout.tsx) */
+export const STARLY_SOURCE = "/mascot/starly-wardrobe.glb?v=2";
+const SOURCE = STARLY_SOURCE;
 type Node = { name: string; mesh?: number; extras?: { wearMesh?: number } };
 type Model = { nodes: Node[]; materials: { name: string; pbrMetallicRoughness: { baseColorFactor: number[] } }[] };
 let modelData: Promise<ArrayBuffer> | undefined;
+let plainUrl: Promise<string> | undefined;
+/* Tải file mô hình đúng một lần cho cả phiên (đồ gốc hay đồ mặc thêm đều dùng chung) */
+function sourceData() {
+  modelData ??= fetch(SOURCE).then(response => {
+    if (!response.ok) throw new Error("Could not load Starly");
+    return response.arrayBuffer();
+  }).catch(error => {
+    modelData = undefined;
+    throw error;
+  });
+  return modelData;
+}
+/** Bắt đầu tải Starly 3D sớm (trước khi biết người dùng mặc đồ gì) để lúc hiện là có 3D ngay */
+export function warmStarly() {
+  if (typeof window === "undefined") return;
+  void loadViewer().catch(() => {});
+  void sourceData().catch(() => {});
+}
 // Mỗi bộ đồ một URL dùng lại suốt phiên: model-viewer nhớ mô hình theo URL nên đổi trang không phải dựng lại.
 const dressed = new Map<string, Promise<string>>();
 function modelUrl(key: string) {
-  if (!key) return Promise.resolve(SOURCE);
+  if (!key) {
+    // Đồ gốc: dùng lại dữ liệu đã tải, khỏi để model-viewer tải file lần thứ hai
+    plainUrl ??= sourceData().then(data => URL.createObjectURL(new Blob([data], { type: "model/gltf-binary" })));
+    plainUrl.catch(() => { plainUrl = undefined; });
+    return plainUrl;
+  }
   let url = dressed.get(key);
   if (!url) {
     url = dressedModel(JSON.parse(key));
@@ -36,14 +61,7 @@ export function starlyModelUrl(outfit?: PilotOutfit | null) {
 const colors = { purple: [.33, .12, .55], blue: [.09, .31, .68], mint: [.10, .59, .40], pink: [.84, .21, .43], sun: [.91, .36, .08] };
 
 async function dressedModel(outfit: PilotOutfit) {
-  modelData ??= fetch(SOURCE).then(response => {
-    if (!response.ok) throw new Error("Could not load Starly");
-    return response.arrayBuffer();
-  }).catch(error => {
-    modelData = undefined;
-    throw error;
-  });
-  const source = await modelData;
+  const source = await sourceData();
   const length = new DataView(source).getUint32(12, true);
   const model: Model = JSON.parse(new TextDecoder().decode(new Uint8Array(source, 20, length)));
   const options: Record<string, string> = { ...outfit, gloveL: outfit.gloves, gloveR: outfit.gloves };
@@ -114,9 +132,10 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
   const pet = useRef({ x: 0, distance: 0, last: 0, sampled: 0 });
   const pointer = useRef<{ id: number; x: number; y: number; origin: number; held: boolean; timer: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const saved = user?.user_metadata?.sp_pilot_outfit;
   const outfitKey = outfit ? JSON.stringify(outfit) : saved ? JSON.stringify(normalizeOutfit(saved)) : "";
+  const waitAuth = !outfit && authLoading;
 
   useEffect(() => {
     const query = matchMedia("(prefers-reduced-motion: reduce)");
@@ -126,12 +145,15 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
     return () => query.removeEventListener("change", update);
   }, []);
 
+  useEffect(() => { if (!still) warmStarly(); }, [still]);
+
   useEffect(() => {
     const box = host.current;
-    if (!box || still) return;
+    // Chờ biết bộ đồ đã lưu (đang tải sẵn file ở warmStarly) rồi mới dựng, tránh dựng đồ gốc xong lại dựng lại
+    if (!box || still || waitAuth) return;
     let disposed = false;
     let model: Viewer | undefined;
-    Promise.all([loadViewer(), modelUrl(outfitKey)]).then(([, url]) => {
+    Promise.all([loadViewer(), modelUrl(outfitKey === JSON.stringify(DEFAULT_OUTFIT) ? "" : outfitKey)]).then(([, url]) => {
       if (disposed) return;
       model = document.createElement("model-viewer") as Viewer;
       for (const [key, value] of Object.entries({
@@ -156,7 +178,7 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
       viewer.current = null;
       setReady(false);
     };
-  }, [outfitKey, still]);
+  }, [outfitKey, still, waitAuth]);
 
   useEffect(() => {
     const model = viewer.current;

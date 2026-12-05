@@ -119,7 +119,8 @@ export function StarlyHouseArt({ className }: { className?: string }) {
   );
 }
 
-const MODEL_SRC = "/mascot/starly.glb";
+/* ?v=2: file đã nén (05/12/2026). Thay file .glb thì tăng số này để trình duyệt tải bản mới */
+const MODEL_SRC = "/mascot/starly.glb?v=2";
 /* Ảnh tĩnh cùng khung hình với khỉ 3D (dùng khi 3D chưa sẵn sàng) */
 type PeekStill = "idle" | "wave" | "dizzy" | "eatopen" | "eatshut" | "wink" | "yawn" | "love";
 const PEEK_STILL = (name: PeekStill) => `/mascot/peek/${name}.png`;

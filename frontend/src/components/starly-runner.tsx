@@ -16,7 +16,7 @@ import { loadViewer } from "@/components/starly-house";
 import { IconPlay } from "@/components/icons";
 import { BUSH_SVG, COCONUT_SVG, FAT_BANANA_SVG, LOG_SVG, ROCK_SVG } from "@/components/jungle-assets";
 
-const MODEL_SRC = "/mascot/starly.glb";
+const MODEL_SRC = "/mascot/starly.glb?v=2";
 const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 export const FAT_BANANA_URL = svgUrl(FAT_BANANA_SVG);
 
