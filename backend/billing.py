@@ -524,18 +524,37 @@ def _again(order: dict) -> str:
     return f"đơn {order['code']} đã ghi nhận trước đó"
 
 
+def _note_duplicate(order: dict, transaction_id, amount: int) -> None:
+    """Đơn đã trả rồi mà lại nhận thêm một giao dịch khác (người mua chuyển 2 lần): ghi chú để hoàn tiền."""
+    note = str(order.get("note") or "")
+    mark = f"chuyển trùng {amount}đ (giao dịch {transaction_id})"
+    if mark in note:
+        return
+    log.warning("Đơn %s nhận thêm giao dịch trùng %s, %sđ: cần hoàn tiền", order["code"], transaction_id, amount)
+    try:
+        supabase.table(ORDERS).update({"note": (note + "; " if note else "") + mark + ", cần hoàn tiền"}).eq("code", order["code"]).execute()
+    except Exception as error:
+        log.warning("Không ghi được chú thích chuyển trùng cho đơn %s: %s", order["code"], error)
+
+
 def apply_billing_payment(order: dict, payload: dict) -> str:
     code = order["code"]
-    if order["status"] == "paid":
-        return _again(order)
     amount = int(payload.get("transferAmount") or 0)
     transaction_id = payload.get("id")
+    if order["status"] == "paid":
+        if transaction_id and str(transaction_id) != str(order.get("sepay_transaction_id") or ""):
+            _note_duplicate(order, transaction_id, amount)
+        return _again(order)
     expires = _parse_time(order.get("expires_at"))
+    late = order["status"] == "expired" or bool(expires and expires < _now() - timedelta(minutes=5))
     problem = ""
     if amount != int(order["amount"]):
         problem = f"sai số tiền {amount}/{order['amount']}"
-    elif order["status"] == "expired" or (expires and expires < _now() - timedelta(minutes=5)):
-        problem = "tiền đến sau khi đơn hết hạn"
+    elif order["status"] not in ("pending", "expired"):
+        problem = f"đơn đang ở trạng thái {order['status']}"
+    elif late and order.get("voucher"):
+        # Đơn hết hạn đã trả phiếu giảm giá về cho người mua (có thể đã dùng ở đơn khác): để nhóm xem tay
+        problem = "tiền đến sau khi đơn hết hạn, đơn có dùng phiếu giảm giá"
     if problem:
         # Không cấp tự động: để nhóm kiểm tra tay rồi cấp hoặc hoàn tiền
         supabase.table(ORDERS).update({
@@ -546,12 +565,16 @@ def apply_billing_payment(order: dict, payload: dict) -> str:
         }).eq("code", code).in_("status", ["pending", "expired"]).execute()
         return f"đơn {code} cần kiểm tra: {problem}"
 
-    # Chỉ đơn còn pending mới được chuyển sang paid: SePay gửi trùng thì chỉ một lần cấp quyền
+    # Chỉ đơn còn pending (hoặc hết hạn nhưng tiền đến đủ, đúng mã: webhook trễ, người mua chuyển chậm)
+    # mới được chuyển sang paid. Điều kiện trạng thái nằm trong câu update nên SePay gửi trùng chỉ cấp một lần.
+    change_row = {"status": "paid", "sepay_transaction_id": transaction_id, "paid_amount": amount, "paid_at": _now().isoformat()}
+    if late:
+        change_row["note"] = "tiền đến sau khi đơn hết hạn, đủ tiền đúng mã nên cấp tự động"
     updated = (
         supabase.table(ORDERS)
-        .update({"status": "paid", "sepay_transaction_id": transaction_id, "paid_amount": amount, "paid_at": _now().isoformat()})
+        .update(change_row)
         .eq("code", code)
-        .eq("status", "pending")
+        .eq("status", order["status"])
         .execute()
         .data
     )

@@ -200,7 +200,16 @@ fails(lambda: billing.create_order(billing.OrderRequest(product="vip_999")), 400
 late = billing.create_order(billing.OrderRequest(product="course_1"))["data"]
 db.tables["billing_orders"][-1]["expires_at"] = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
 assert billing.order_status(late["code"])["data"]["status"] == "expired"
-assert "cần kiểm tra" in pay(late, txn=4)
+assert "đã thanh toán" in pay(late, txn=4)  # webhook trễ, đủ tiền đúng mã: vẫn cấp, gửi mã
+late_row = billing.find_order(late["code"])
+assert late_row["status"] == "paid" and "hết hạn" in late_row["note"]
+assert [r for r in db.tables["activation_codes"] if r["order_code"] == late["code"]]
+pay(late, txn=5)  # chuyển trùng lần 2: không cấp thêm mã, ghi chú để hoàn tiền
+assert "chuyển trùng" in billing.find_order(late["code"])["note"]
+assert len([r for r in db.tables["activation_codes"] if r["order_code"] == late["code"]]) == 1
+late2 = billing.create_order(billing.OrderRequest(product="course_1"))["data"]
+db.tables["billing_orders"][-1]["expires_at"] = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+assert "cần kiểm tra" in pay(late2, txn=6, amount=1000)  # trễ mà sai số tiền: vẫn để xem tay
 
 # 9. Mặc định luôn QR thật (kể cả localhost); chỉ BILLING_ALLOW_SIMULATE=true mới có nút chạy thử, Render luôn tắt
 os.environ["APP_URL"] = "http://localhost:3000"
