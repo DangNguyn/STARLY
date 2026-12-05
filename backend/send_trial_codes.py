@@ -11,7 +11,8 @@ Cách chạy (trong thư mục backend, đã bật .venv):
     python send_trial_codes.py form.csv --gui-lai    gửi mã mới cho người đã có mã chưa dùng (mã cũ bị huỷ)
     python send_trial_codes.py --email a@gmail.com --ten "Nguyên"   gửi cho một người, không cần file
     python send_trial_codes.py form.csv --web https://tenmien.vn  link và ảnh trong thư trỏ về web thật
-    python send_trial_codes.py form.csv --tai-lieu "Kinh te vi mo.pdf" "Triet hoc.pdf"
+    python send_trial_codes.py form.csv --tai-lieu "c1.pdf=Pháp luật đại cương – Chương 1" "c2.pdf=Chương 2"
+    python send_trial_codes.py --xem-thu thu-mau.html --tai-lieu ... --huong-dan "https://..."   lưu thư mẫu để xem
         kèm link tải tài liệu mẫu (file đặt trong frontend/public/tailieumau, đã cho AI học bằng hoc_truoc.py)
 
 Web đã deploy: chạy ở máy nhưng .env phải trỏ đúng Supabase đang dùng cho web; thêm --web tên miền thật
@@ -121,15 +122,17 @@ def sample_links(names: list[str], app_url: str) -> list[tuple[str, str]] | None
 
     links = []
     for raw in names:
-        name = os.path.basename(raw)
+        # "file.pdf=Tên hiển thị" để thư hiện tên dễ đọc thay cho tên file
+        raw, _, title = raw.partition("=")
+        name = os.path.basename(raw.strip())
         if not os.path.isfile(os.path.join(SAMPLE_DIR, name)):
             print(f"Không thấy frontend/public/tailieumau/{name}. Chép file vào đó, push lên web rồi chạy lại.")
             return None
-        links.append((os.path.splitext(name)[0], f"{app_url}/tailieumau/{quote(name)}"))
+        links.append((title.strip() or os.path.splitext(name)[0], f"{app_url}/tailieumau/{quote(name)}"))
     return links
 
 
-def send_one(person: dict, expires: datetime, resend: bool, samples: list[tuple[str, str]] | None = None) -> str:
+def send_one(person: dict, expires: datetime, resend: bool, samples: list[tuple[str, str]] | None = None, guide: str | None = None) -> str:
     from billing import TRIALS, hash_code
     from billing_mail import send_trial_code
     from supabase_client import supabase
@@ -149,7 +152,7 @@ def send_one(person: dict, expires: datetime, resend: bool, samples: list[tuple[
         "note": "Form dùng thử", "expires_at": expires.isoformat(),
     }).execute()
     try:
-        send_trial_code(name, email, code, expires.isoformat(), samples)
+        send_trial_code(name, email, code, expires.isoformat(), samples, guide)
     except Exception as error:
         # Không gửi được thì xoá mã để chạy lại lệnh sẽ thử lại
         supabase.table(TRIALS).delete().eq("code_hash", hash_code(code)).execute()
@@ -174,6 +177,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ten", default="", help="tên người nhận khi dùng --email")
     parser.add_argument("--web", help="địa chỉ web thật cho link và ảnh trong thư, ví dụ https://studypilot.vn")
     parser.add_argument("--tai-lieu", nargs="+", default=[], help="tên file tài liệu mẫu trong frontend/public/tailieumau")
+    parser.add_argument("--huong-dan", help="link bài viết hướng dẫn nhập mã (bắt đầu bằng https://)")
+    parser.add_argument("--xem-thu", help="chỉ lưu thư mẫu ra file .html để xem, không tạo mã, không gửi")
     args = parser.parse_args(argv)
 
     if args.web:
@@ -182,6 +187,20 @@ def main(argv: list[str] | None = None) -> int:
     samples = sample_links(args.tai_lieu, app_url)
     if samples is None:
         return 1
+    if args.huong_dan and not args.huong_dan.startswith(("https://", "http://")):
+        print("Link hướng dẫn phải bắt đầu bằng https:// (dán nguyên link bài viết, để trong dấu ngoặc kép).")
+        return 1
+
+    if args.xem_thu:
+        # Thư mẫu để xem trước giao diện: mã và người nhận giả, không đụng tới cơ sở dữ liệu
+        from billing_mail import build_trial_email
+
+        until = (datetime.now(timezone.utc) + timedelta(days=args.ngay)).isoformat()
+        subject, body, _ = build_trial_email("Nguyễn Văn A", "nguyenvana@gmail.com", "K7QM2X", until, samples, args.huong_dan)
+        with open(args.xem_thu, "w", encoding="utf-8") as handle:
+            handle.write(body)
+        print(f"Đã lưu thư mẫu vào {args.xem_thu} (tiêu đề: {subject}). Mở file bằng trình duyệt để xem.")
+        return 0
 
     if args.email:
         email, note = clean_email(args.email)
@@ -207,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Link trong thư: {app_url}")
     for title, url in samples:
         print(f"Tài liệu mẫu: {title} -> {url}")
+    if args.huong_dan:
+        print(f"Hướng dẫn nhập mã: {args.huong_dan}")
     if any(host in app_url for host in ("localhost", "127.0.0.1")):
         print("! Link trong thư đang là localhost: người nhận bấm sẽ không mở được web. Thêm --web https://<tên miền thật>")
     print("-" * 60)
@@ -219,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.thu:
             print(label)
             continue
-        result = send_one(person, expires, args.gui_lai, samples)
+        result = send_one(person, expires, args.gui_lai, samples, args.huong_dan)
         sent += result.startswith("v")
         failed += result.startswith("x")
         print(f"{label}  {result}")

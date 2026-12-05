@@ -378,8 +378,9 @@ def send_code(order: dict, activation: dict) -> None:
 # ============================================================
 
 def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
-                      samples: list[tuple[str, str]] | None = None) -> tuple[str, str, str]:
-    """samples: [(tên tài liệu mẫu, link tải)] cho người chưa có tài liệu (AI đã học trước, xem hoc_truoc.py)."""
+                      samples: list[tuple[str, str]] | None = None, guide: str | None = None) -> tuple[str, str, str]:
+    """samples: [(tên tài liệu mẫu, link tải)] cho người chưa có tài liệu (AI đã học trước, xem hoc_truoc.py).
+    guide: link bài viết hướng dẫn nhập mã (05/12/2026)."""
     from billing import TRIAL_DAYS, TRIAL_LIMITS
 
     deadline = _date(expires_at) if expires_at else "Không giới hạn"
@@ -398,10 +399,19 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
     )
     steps = [
         ("Mở Starly và đăng nhập", f"Bằng đúng Gmail {_mask(email)} bạn đã điền khi đăng ký."),
-        ("Nhập mã 6 ký tự", "Ô nhập mã hiện ngay khi vào trang chủ."),
+        ("Nhập mã 6 ký tự", "Ô nhập mã hiện ngay khi vào trang chủ." + (" Xem hướng dẫn có hình bên dưới." if guide else "")),
         ("Tạo môn đầu tiên", "Tải giáo trình lên, chọn ngày thi, AI soạn lộ trình cho bạn."
          + (" Chưa có tài liệu? Dùng tài liệu mẫu bên dưới." if samples else "")),
     ]
+    guide_html = ""
+    if guide:
+        guide_html = f"""<tr><td style="padding:0 28px 18px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1.5px dashed {PERI};border-radius:16px"><tr><td style="padding:14px 18px">
+<div style="font-size:13px;font-weight:700;color:{PERI};text-transform:uppercase;letter-spacing:.6px">Lần đầu dùng Starly?</div>
+<div style="font-size:13.5px;line-height:1.55;color:#4d4366;margin:4px 0 10px">Xem bài hướng dẫn có hình từng bước: đăng nhập, nhập mã và tạo môn đầu tiên.</div>
+<a href="{_e(guide)}" style="display:inline-block;background:{PERI};border:2px solid {PURPLE_DEEP};border-radius:12px;padding:9px 16px;color:#fff;font-size:14px;font-weight:700;text-decoration:none">&#128214;&nbsp; Xem hướng dẫn nhập mã</a>
+</td></tr></table></td></tr>
+"""
     samples_html = ""
     if samples:
         links = "".join(
@@ -459,7 +469,7 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
 <div style="font-size:13px;font-weight:700;color:{PERI};text-transform:uppercase;letter-spacing:.6px;margin-bottom:2px">Cách kích hoạt</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{steps_html}</table>
 </td></tr>
-{samples_html}<tr><td style="padding:0 28px 24px">
+{guide_html}{samples_html}<tr><td style="padding:0 28px 24px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff5d6;border:1.5px solid #f3dc9b;border-radius:14px"><tr>
 <td style="padding:12px 16px;font-size:13px;line-height:1.55;color:#7a5200"><b>Lưu ý:</b> đăng nhập Starly bằng đúng Gmail đã nhận thư này thì mới nhập được mã. Bản dùng thử có AI soạn bài, câu hỏi, làm lại phần sai và nhắc học; chưa có flashcard và mindmap.</td></tr></table>
 </td></tr>
@@ -475,12 +485,14 @@ Bạn nhận thư này vì đã đăng ký dùng thử Starly.<br>
         f"Chỉ dùng cho tài khoản {_mask(email)}, nhập trước {deadline}.\n"
         f"Mở {_app_url()} , đăng nhập bằng đúng Gmail này và nhập mã ở trang chủ.\n"
     )
+    if guide:
+        text += f"Hướng dẫn nhập mã từng bước: {guide}\n"
     if samples:
         text += "Chưa có tài liệu để thử? Tải file mẫu:\n" + "".join(f"- {title}: {url}\n" for title, url in samples)
     return subject, body, text
 
 
 def send_trial_code(name: str, email: str, code: str, expires_at: str | None,
-                    samples: list[tuple[str, str]] | None = None) -> None:
-    subject, body, text = build_trial_email(name, email, code, expires_at, samples)
+                    samples: list[tuple[str, str]] | None = None, guide: str | None = None) -> None:
+    subject, body, text = build_trial_email(name, email, code, expires_at, samples, guide)
     send_email(email, subject, body, text)

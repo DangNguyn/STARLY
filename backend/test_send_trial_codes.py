@@ -108,7 +108,7 @@ billing.supabase = db
 supabase_client.supabase = db
 
 mails = []
-def fake_send(name, email, code, expires_at, samples=None):
+def fake_send(name, email, code, expires_at, samples=None, guide=None):
     if email == "loi@gmail.com":
         raise RuntimeError("SMTP 535")
     mails.append((name, email, code))
@@ -189,6 +189,13 @@ open(os.path.join(stc.SAMPLE_DIR, "Kinh te vi mo.pdf"), "wb").write(b"x")
 assert stc.sample_links(["Kinh te vi mo.pdf"], "https://web.vn") == [("Kinh te vi mo", "https://web.vn/tailieumau/Kinh%20te%20vi%20mo.pdf")]
 subject, html_body, text = billing_mail.build_trial_email("Nguyên", "nguyen@gmail.com", "K7QM2X", None, [("Kinh te vi mo", "https://web.vn/tailieumau/a.pdf")])
 assert "https://web.vn/tailieumau/a.pdf" in html_body and "Chưa có tài liệu" in html_body and "a.pdf" in text
+# 12. Link hướng dẫn nhập mã: có nút trong thư và dòng trong bản chữ; link sai thì dừng
+subject, html_body, text = billing_mail.build_trial_email("Nguyên", "nguyen@gmail.com", "K7QM2X", None, None, "https://web.vn/huong-dan")
+assert "https://web.vn/huong-dan" in html_body and "Xem hướng dẫn nhập mã" in html_body and "huong-dan" in text
+assert stc.main(["--email", "a@gmail.com", "--huong-dan", "web.vn/huong-dan"]) == 1
+preview = os.path.join(stc.SAMPLE_DIR, "mau.html")
+assert stc.main(["--xem-thu", preview, "--huong-dan", "https://web.vn/huong-dan", "--tai-lieu", "Kinh te vi mo.pdf"]) == 0
+assert "K7QM2X" in open(preview, encoding="utf-8").read()
 shutil.rmtree(stc.SAMPLE_DIR)
 
 print("OK: send trial codes")

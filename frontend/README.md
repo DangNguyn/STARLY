@@ -55,3 +55,7 @@ Cho AI học trước tài liệu
 cd D:\STARLY\backend
 .venv\Scripts\activate
 python hoc_truoc.py "..\frontend\public\tailieumau\tentailieu.pdf" "..\frontend\public\tailieumau\tentaileu.pdf"
+
+
+GỬi mã dùng thử
+python send_trial_codes.py form.csv --web https://starlyweb.onrender.com --tai-lieu "phapluatdaicuongc1.pdf=Pháp luật đại cương – Chương 1" "phapluatdaicuongc2.pdf=Pháp luật đại cương – Chương 2" --huong-dan "LINK-BÀI-HƯỚNG-DẪN"
