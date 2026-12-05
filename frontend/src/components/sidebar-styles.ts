@@ -1,7 +1,8 @@
+/* Mục đang chọn: nền tím xanh, chữ tối (05/12/2026: chữ trắng khó đọc). Tên dài thì xuống dòng trong khung */
 export function sidebarRow(active: boolean) {
-  return `group flex h-[46px] items-center gap-3 rounded-2xl border-2 px-2.5 text-[14.5px] font-semibold transition ${
+  return `group flex min-h-[46px] items-center gap-3 rounded-2xl border-2 px-2.5 py-1.5 text-[14.5px] font-semibold leading-snug transition ${
         active
-          ? "border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-white shadow-[3px_3px_0_var(--sp-purple-deep)]"
+          ? "border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] text-[#1d1838] shadow-[3px_3px_0_var(--sp-purple-deep)]"
           : "border-transparent text-[var(--sp-text-2)] hover:border-[var(--sp-line)] hover:bg-[var(--sp-surface)]"
       }`;
 }
@@ -9,7 +10,7 @@ export function sidebarRow(active: boolean) {
 export function sidebarIcon(active: boolean) {
   return `flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] transition ${
           active
-            ? "bg-white/20 text-white"
+            ? "bg-white/45 text-[#1d1838]"
             : "border border-[var(--sp-line)] bg-[var(--sp-surface)] text-[var(--sp-muted)] group-hover:text-[var(--sp-peri-dark)]"
         }`;
 }

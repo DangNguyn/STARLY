@@ -12,7 +12,7 @@ Cách chạy (trong thư mục backend, đã bật .venv):
     python send_trial_codes.py --email a@gmail.com --ten "Nguyên"   gửi cho một người, không cần file
     python send_trial_codes.py form.csv --web https://tenmien.vn  link và ảnh trong thư trỏ về web thật
     python send_trial_codes.py form.csv --tai-lieu "Kinh te vi mo.pdf" "Triet hoc.pdf"
-        kèm link tải tài liệu mẫu (file đặt trong frontend/public/tai-lieu-mau, đã cho AI học bằng hoc_truoc.py)
+        kèm link tải tài liệu mẫu (file đặt trong frontend/public/tailieumau, đã cho AI học bằng hoc_truoc.py)
 
 Web đã deploy: chạy ở máy nhưng .env phải trỏ đúng Supabase đang dùng cho web; thêm --web tên miền thật
 để nút "Mở Starly" và ảnh Pilot trong thư không trỏ về localhost.
@@ -112,7 +112,7 @@ def existing_state(email: str) -> str:
     return ""
 
 
-SAMPLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "public", "tai-lieu-mau")
+SAMPLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "public", "tailieumau")
 
 
 def sample_links(names: list[str], app_url: str) -> list[tuple[str, str]] | None:
@@ -123,9 +123,9 @@ def sample_links(names: list[str], app_url: str) -> list[tuple[str, str]] | None
     for raw in names:
         name = os.path.basename(raw)
         if not os.path.isfile(os.path.join(SAMPLE_DIR, name)):
-            print(f"Không thấy frontend/public/tai-lieu-mau/{name}. Chép file vào đó, push lên web rồi chạy lại.")
+            print(f"Không thấy frontend/public/tailieumau/{name}. Chép file vào đó, push lên web rồi chạy lại.")
             return None
-        links.append((os.path.splitext(name)[0], f"{app_url}/tai-lieu-mau/{quote(name)}"))
+        links.append((os.path.splitext(name)[0], f"{app_url}/tailieumau/{quote(name)}"))
     return links
 
 
@@ -173,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--email", help="gửi cho một Gmail, không cần file")
     parser.add_argument("--ten", default="", help="tên người nhận khi dùng --email")
     parser.add_argument("--web", help="địa chỉ web thật cho link và ảnh trong thư, ví dụ https://studypilot.vn")
-    parser.add_argument("--tai-lieu", nargs="+", default=[], help="tên file tài liệu mẫu trong frontend/public/tai-lieu-mau")
+    parser.add_argument("--tai-lieu", nargs="+", default=[], help="tên file tài liệu mẫu trong frontend/public/tailieumau")
     args = parser.parse_args(argv)
 
     if args.web:

@@ -186,9 +186,9 @@ import shutil
 stc.SAMPLE_DIR = tempfile.mkdtemp()
 assert stc.sample_links(["Kinh te vi mo.pdf"], "https://web.vn") is None
 open(os.path.join(stc.SAMPLE_DIR, "Kinh te vi mo.pdf"), "wb").write(b"x")
-assert stc.sample_links(["Kinh te vi mo.pdf"], "https://web.vn") == [("Kinh te vi mo", "https://web.vn/tai-lieu-mau/Kinh%20te%20vi%20mo.pdf")]
-subject, html_body, text = billing_mail.build_trial_email("Nguyên", "nguyen@gmail.com", "K7QM2X", None, [("Kinh te vi mo", "https://web.vn/tai-lieu-mau/a.pdf")])
-assert "https://web.vn/tai-lieu-mau/a.pdf" in html_body and "Chưa có tài liệu" in html_body and "a.pdf" in text
+assert stc.sample_links(["Kinh te vi mo.pdf"], "https://web.vn") == [("Kinh te vi mo", "https://web.vn/tailieumau/Kinh%20te%20vi%20mo.pdf")]
+subject, html_body, text = billing_mail.build_trial_email("Nguyên", "nguyen@gmail.com", "K7QM2X", None, [("Kinh te vi mo", "https://web.vn/tailieumau/a.pdf")])
+assert "https://web.vn/tailieumau/a.pdf" in html_body and "Chưa có tài liệu" in html_body and "a.pdf" in text
 shutil.rmtree(stc.SAMPLE_DIR)
 
 print("OK: send trial codes")

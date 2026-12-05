@@ -50,3 +50,8 @@ python send_trial_codes.py form.csv
 WEB DEPLOY 
 https://starly-8eso.onrender.com (backend)
 https://starlyweb.onrender.com (frontend - gửi user)
+
+Cho AI học trước tài liệu 
+cd D:\STARLY\backend
+.venv\Scripts\activate
+python hoc_truoc.py "..\frontend\public\tailieumau\tentailieu.pdf" "..\frontend\public\tailieumau\tentaileu.pdf"
