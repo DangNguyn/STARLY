@@ -21,6 +21,7 @@ import {
   type Order,
   type ProductCode,
   type PurchaseIntent,
+  type RedeemResult,
 } from "@/lib/billing";
 
 /*
@@ -58,10 +59,15 @@ const CODE_PATTERN = /^[A-Z0-9]{6}$/;
 export default function PurchaseGate({
   onAccessGranted,
   onSignOut,
+  onClose,
 }: {
   onAccessGranted: () => void | Promise<void>;
   onSignOut: () => void;
+  /* Có thì hiện nút ✕ để thoát (bật Cộng đồng: quay về Cộng đồng, không bắt buộc mua) */
+  onClose?: () => void;
 }) {
+  // Nhập mã thành công: hiện thông báo trước, bấm nút mới vào học (06/12/2026)
+  const [redeemOk, setRedeemOk] = useState<RedeemResult | null>(null);
   const [pack, setPack] = useState<Pack>("course_3");
   const [code, setCode] = useState("");
   const [codeError, setCodeError] = useState("");
@@ -168,10 +174,11 @@ export default function PurchaseGate({
     setBusy(true);
     setCodeError("");
     try {
-      await redeemCode(value);
+      const result = await redeemCode(value);
       const wallet = await fetchWallet();
       if (!wallet?.has_access) throw new Error(tx("Mã đã nhận nhưng chưa mở được quyền truy cập. Hãy tải lại gói."));
-      await onAccessGranted();
+      setCode("");
+      setRedeemOk(result);
     } catch (error) {
       // Mã đã kích hoạt ở lần trước (vd lần trước bị kẹt ở màn này): tài khoản đã có quyền thì vào luôn
       const wallet = await fetchWallet().catch(() => null);
@@ -189,6 +196,22 @@ export default function PurchaseGate({
 
   return (
     <>
+        {redeemOk && (
+          <PaymentThanks
+            badge={tx("Kích hoạt thành công")}
+            heading={redeemOk.kind === "trial" ? [tx("Bản dùng thử"), tx("đã được mở!")] : [tx("Gói của bạn"), tx("đã được mở!")]}
+            detail={
+              redeemOk.kind === "trial"
+                ? tx("Bạn có {0} lượt tạo môn, dùng trong {1} ngày. Tạo môn đầu tiên để AI soạn lộ trình cho bạn nhé.", [redeemOk.credits, TRIAL_DAYS])
+                : tx("Đã cộng {0} lượt tạo môn, bạn đang có {1} lượt.", [redeemOk.added, redeemOk.credits])
+            }
+            cta={tx("Bắt đầu học")}
+            onClose={() => {
+              setRedeemOk(null);
+              void onAccessGranted();
+            }}
+          />
+        )}
         {thanks && (
           <PaymentThanks
             detail={
@@ -205,6 +228,16 @@ export default function PurchaseGate({
           />
         )}
         <div className="fixed inset-0 z-[70] overflow-y-auto bg-[rgba(61,63,143,0.42)] backdrop-blur-[7px]">
+          {onClose && (
+            <button
+              type="button"
+              aria-label={tx("Đóng")}
+              onClick={onClose}
+              className="fixed right-4 top-4 z-[71] flex h-11 w-11 items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-white text-[22px] font-bold leading-none text-[var(--sp-purple-deep)] shadow-[3px_3px_0_var(--sp-purple-deep)] hover:bg-[var(--sp-lav)]"
+            >
+              ✕
+            </button>
+          )}
           <div role="dialog" aria-modal="true" aria-labelledby="gate-title" className="mx-auto flex min-h-full w-full max-w-[1180px] flex-col justify-center gap-4 px-4 py-8">
             <div className="text-center text-white">
               <h1 id="gate-title" className="font-[family-name:var(--font-sp-display)] text-[30px] leading-tight sm:text-[34px]">

@@ -12,7 +12,14 @@ import { tx } from "@/lib/i18n";
  */
 const HAPPY = ["Cheer", "Jump", "Dance", "Cheer", "Spin"];
 
-export default function PaymentThanks({ detail, cta, onClose }: { detail: string; cta: string; onClose: () => void }) {
+export default function PaymentThanks({ detail, cta, onClose, badge, heading }: {
+  detail: string;
+  cta: string;
+  onClose: () => void;
+  /* Dùng lại cho "nhập mã thành công" (06/12/2026): đổi nhãn và tiêu đề */
+  badge?: string;
+  heading?: [string, string];
+}) {
   const [mounted, setMounted] = useState(false);
   const [step, setStep] = useState(0);
 
@@ -38,12 +45,12 @@ export default function PaymentThanks({ detail, cta, onClose }: { detail: string
         className="sp-pop-in flex w-full max-w-[440px] flex-col items-center gap-2.5 rounded-[28px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-surface)] px-6 pb-6 pt-7 text-center shadow-[8px_8px_0_var(--sp-purple-deep)]"
       >
         <span className="rounded-full border-[1.5px] border-emerald-200 bg-emerald-50 px-3 py-1 text-[12.5px] font-bold text-emerald-800">
-          ✓ {tx("Thanh toán thành công")}
+          ✓ {badge ?? tx("Thanh toán thành công")}
         </span>
         <h2 id="pay-thanks-title" className="mt-1 text-[26px] font-extrabold leading-tight text-[var(--sp-purple-deep)]">
-          {tx("Starly cảm ơn bạn")}
+          {heading ? heading[0] : tx("Starly cảm ơn bạn")}
           <br />
-          {tx("đã thanh toán!")}
+          {heading ? heading[1] : tx("đã thanh toán!")}
         </h2>
         <p className="text-[14.5px] leading-relaxed text-[var(--sp-text-2)]">{detail}</p>
         <div className="h-[220px] w-[220px]" aria-label={tx("Starly đang nhảy mừng")}>

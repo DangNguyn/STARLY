@@ -28,6 +28,7 @@ import { COMMUNITY_FIRST, beginSignOut, consumeSignOut, homeAfterLogin, isPerson
 import { resetStars } from "@/lib/stars";
 import PurchaseGate from "@/components/purchase-gate";
 import { WALLET_EVENT, fetchWallet, type Wallet } from "@/lib/billing";
+import { startClickTracking, track } from "@/lib/track";
 import type { ComponentType, SVGProps } from "react";
 import {
   IconCalendar,
@@ -179,6 +180,14 @@ function AppShellContent({
     }
   }, [userId]);
 
+  // Đo lượt dùng: mỗi lần mở trang và bấm nút / liên kết (lib/track.ts), chỉ khi đã đăng nhập
+  useEffect(() => {
+    if (userId) startClickTracking();
+  }, [userId]);
+  useEffect(() => {
+    if (userId && !onAuthPage) track("page_view");
+  }, [userId, pathname, onAuthPage]);
+
   // Nơi khác vừa tải lại ví (vd nhập mã dùng thử ở bảng gói): cập nhật luôn, khỏi hiện lại màn chọn gói
   useEffect(() => {
     if (!userId) return;
@@ -317,7 +326,14 @@ function AppShellContent({
   }
 
   if ((!COMMUNITY_FIRST || isPersonalPath(pathname)) && (!wallet?.has_access)) {
-    return <PurchaseGate onAccessGranted={loadWallet} onSignOut={() => void signOut()} />;
+    // Bật Cộng đồng: bảng gói có nút ✕ quay về Cộng đồng (chưa mua vẫn dùng Cộng đồng, Gói ôn sẵn được)
+    return (
+      <PurchaseGate
+        onAccessGranted={loadWallet}
+        onSignOut={() => void signOut()}
+        onClose={COMMUNITY_FIRST ? () => router.push("/community") : undefined}
+      />
+    );
   }
 
   async function signOut() {
