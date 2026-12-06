@@ -191,7 +191,7 @@ subject, html_body, text = billing_mail.build_trial_email("Nguyên", "nguyen@gma
 assert "https://web.vn/tailieumau/a.pdf" in html_body and "Chưa có tài liệu" in html_body and "a.pdf" in text
 # 12. Link hướng dẫn nhập mã: có nút trong thư và dòng trong bản chữ; link sai thì dừng
 subject, html_body, text = billing_mail.build_trial_email("Nguyên", "nguyen@gmail.com", "K7QM2X", None, None, "https://web.vn/huong-dan")
-assert "https://web.vn/huong-dan" in html_body and "Xem hướng dẫn nhập mã" in html_body and "huong-dan" in text
+assert "https://web.vn/huong-dan" in html_body and "Xem bài viết hướng dẫn trên Facebook" in html_body and "huong-dan" in text
 assert stc.main(["--email", "a@gmail.com", "--huong-dan", "web.vn/huong-dan"]) == 1
 preview = os.path.join(stc.SAMPLE_DIR, "mau.html")
 assert stc.main(["--xem-thu", preview, "--huong-dan", "https://web.vn/huong-dan", "--tai-lieu", "Kinh te vi mo.pdf"]) == 0

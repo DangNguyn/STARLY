@@ -385,7 +385,8 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
 
     deadline = _date(expires_at) if expires_at else "Không giới hạn"
     greeting = f"Chào {name}," if name else "Chào bạn,"
-    subject = f"Mã dùng thử Starly {TRIAL_DAYS} ngày của bạn: {code}"
+    # 06/12/2026: tiêu đề báo Starly ra mắt (nội dung thư giữ nguyên)
+    subject = f"🎉 Starly chính thức ra mắt! Tặng bạn mã dùng thử {TRIAL_DAYS} ngày: {code}"
     rows_html = "".join(
         _row(key, value)
         for key, value in [
@@ -399,7 +400,7 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
     )
     steps = [
         ("Mở Starly và đăng nhập", f"Bằng đúng Gmail {_mask(email)} bạn đã điền khi đăng ký."),
-        ("Nhập mã 6 ký tự", "Ô nhập mã hiện ngay khi vào trang chủ." + (" Xem hướng dẫn có hình bên dưới." if guide else "")),
+        ("Nhập mã 6 ký tự", "Ô nhập mã hiện ngay khi vào trang chủ." + (" Có bài hướng dẫn trên Facebook bên dưới." if guide else "")),
         ("Tạo môn đầu tiên", "Tải giáo trình lên, chọn ngày thi, AI soạn lộ trình cho bạn."
          + (" Chưa có tài liệu? Dùng tài liệu mẫu bên dưới." if samples else "")),
     ]
@@ -407,9 +408,9 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
     if guide:
         guide_html = f"""<tr><td style="padding:0 28px 18px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1.5px dashed {PERI};border-radius:16px"><tr><td style="padding:14px 18px">
-<div style="font-size:13px;font-weight:700;color:{PERI};text-transform:uppercase;letter-spacing:.6px">Lần đầu dùng Starly?</div>
-<div style="font-size:13.5px;line-height:1.55;color:#4d4366;margin:4px 0 10px">Xem bài hướng dẫn có hình từng bước: đăng nhập, nhập mã và tạo môn đầu tiên.</div>
-<a href="{_e(guide)}" style="display:inline-block;background:{PERI};border:2px solid {PURPLE_DEEP};border-radius:12px;padding:9px 16px;color:#fff;font-size:14px;font-weight:700;text-decoration:none">&#128214;&nbsp; Xem hướng dẫn nhập mã</a>
+<div style="font-size:13px;font-weight:700;color:{PERI};text-transform:uppercase;letter-spacing:.6px">&#128214;&nbsp; Hướng dẫn nhập mã</div>
+<div style="font-size:13.5px;line-height:1.55;color:#4d4366;margin:4px 0 10px">Bạn có thể xem bài viết hướng dẫn nhập mã từng bước trên Facebook. Nếu thấy hay, đừng ngại chia sẻ cho bạn bè cùng học nhé! &#128153;</div>
+<a href="{_e(guide)}" style="display:inline-block;background:#1877f2;border:2px solid {PURPLE_DEEP};border-radius:12px;padding:9px 16px;color:#fff;font-size:14px;font-weight:700;text-decoration:none">Xem bài viết hướng dẫn trên Facebook &rarr;</a>
 </td></tr></table></td></tr>
 """
     samples_html = ""
@@ -486,7 +487,7 @@ Bạn nhận thư này vì đã đăng ký dùng thử Starly.<br>
         f"Mở {_app_url()} , đăng nhập bằng đúng Gmail này và nhập mã ở trang chủ.\n"
     )
     if guide:
-        text += f"Hướng dẫn nhập mã từng bước: {guide}\n"
+        text += f"Bạn có thể xem bài viết hướng dẫn nhập mã trên Facebook: {guide}\nNếu thấy hay, đừng ngại chia sẻ cho bạn bè cùng học nhé!\n"
     if samples:
         text += "Chưa có tài liệu để thử? Tải file mẫu:\n" + "".join(f"- {title}: {url}\n" for title, url in samples)
     return subject, body, text

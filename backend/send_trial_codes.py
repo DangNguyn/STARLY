@@ -177,7 +177,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ten", default="", help="tên người nhận khi dùng --email")
     parser.add_argument("--web", help="địa chỉ web thật cho link và ảnh trong thư, ví dụ https://studypilot.vn")
     parser.add_argument("--tai-lieu", nargs="+", default=[], help="tên file tài liệu mẫu trong frontend/public/tailieumau")
-    parser.add_argument("--huong-dan", help="link bài viết hướng dẫn nhập mã (bắt đầu bằng https://)")
+    parser.add_argument("--huong-dan", "--facebook", dest="huong_dan",
+                        help="link bài viết Facebook ra mắt / hướng dẫn nhập mã (bắt đầu bằng https://)")
     parser.add_argument("--xem-thu", help="chỉ lưu thư mẫu ra file .html để xem, không tạo mã, không gửi")
     args = parser.parse_args(argv)
 
