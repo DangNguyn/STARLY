@@ -6,6 +6,7 @@ import Link from "next/link";
 import { LoadingMascot } from "@/components/loading-play";
 import { getMainTopicTitle } from "@/lib/content-titles";
 import { refreshStarsAfterActivity } from "@/lib/stars";
+import { OPEN_PLANS_EVENT } from "@/lib/access";
 import {
   IconBook,
   IconCheck,
@@ -294,6 +295,8 @@ export default function FlashcardsPage() {
         }),
       });
       const result = await response.json().catch(() => ({}));
+      // Bản dùng thử chưa có flashcard: mở bảng gói để nâng cấp
+      if (response.status === 402) window.dispatchEvent(new Event(OPEN_PLANS_EVENT));
       if (!response.ok) throw new Error(result.detail || tx("Không thể tạo Flashcard bằng AI."));
       setGenerationMessage(tx("Đã tạo {0} thẻ mới, xếp vào bộ thẻ bên trái.", [result.created_cards]));
       setShowDueOnly(false);

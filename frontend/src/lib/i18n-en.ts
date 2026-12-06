@@ -958,6 +958,7 @@ export const EN: Record<string, string> = {
   "Nhiệm vụ một lần": "One-time tasks",
   "Nhân đôi sao hôm nay": "Double stars today",
   "Nhân đôi sao 24 giờ": "Double stars for 24 hours",
+  "Bản dùng thử chưa có flashcard. Mua gói môn (nút gói cạnh chuông thông báo) để dùng flashcard.": "The free trial doesn't include flashcards. Buy a subject pack (the pack button next to notifications) to use flashcards.",
   "Kích hoạt thành công": "Activated",
   "đã được mở!": "is now open!",
   "Bạn có {0} lượt tạo môn, dùng trong {1} ngày. Tạo môn đầu tiên để AI soạn lộ trình cho bạn nhé.": "You have {0} subject credit(s) for {1} days. Create your first subject and let AI build your study path.",

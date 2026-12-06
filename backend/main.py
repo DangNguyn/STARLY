@@ -4300,7 +4300,7 @@ def generate_flashcards(request: FlashcardGenerateRequest):
         # 1. Kiểm tra tài liệu
         material_response = (
             supabase.table("study_materials")
-            .select("id, material_type, processing_status")
+            .select("id, material_type, processing_status, exam_plan_id")
             .eq("id", str(request.material_id))
             .eq("user_id", current_user_id())
             .execute()
@@ -4313,6 +4313,15 @@ def generate_flashcards(request: FlashcardGenerateRequest):
             )
 
         material = material_response.data[0]
+
+        # Bản dùng thử không có flashcard (06/12/2026): môn tạo bằng lượt dùng thử thì chặn tạo thẻ mới
+        from billing import is_trial_plan
+
+        if is_trial_plan(current_user_id(), material.get("exam_plan_id")):
+            raise HTTPException(
+                status_code=402,
+                detail="Bản dùng thử chưa có flashcard. Mua gói môn (nút gói cạnh chuông thông báo) để dùng flashcard."
+            )
 
         if material["material_type"] != "textbook":
             raise HTTPException(
