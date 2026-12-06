@@ -63,3 +63,8 @@ python send_trial_codes.py form.csv --web https://starlyweb.onrender.com --tai-l
 cd D:\STARLY\backend
 .venv\Scripts\activate
 python send_trial_codes.py --email studywithstarly@gmail.com --ten "Starly" --web https://starlyweb.onrender.com --tai-lieu "phapluatdaicuongc1.pdf=Pháp luật đại cương – Chương 1" "phapluatdaicuongc2.pdf=Pháp luật đại cương – Chương 2" --facebook "https://www.facebook.com/share/v/153RrAwh4GJ/"
+
+
+cd D:\STARLY\backend
+.venv\Scripts\activate
+python tang_qua.py --email ban1@gmail.com ban2@gmail.com ban3@gmail.com --web https://starlyweb.onrender.com --thu

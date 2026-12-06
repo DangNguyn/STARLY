@@ -179,7 +179,7 @@ assert stc.main(["--email", "moi@gmail.com", "--ten", "Mới"]) == 0 and mails[-
 
 # 10. Thư dùng thử dựng được, có mã và Gmail đã che
 subject, html_body, text = billing_mail.build_trial_email("Nguyên", "nguyen@gmail.com", "K7QM2X", "2026-12-19T16:59:59+00:00")
-assert "K7QM2X" in subject and "K7QM2X" in html_body and "nguyen@gmail.com" not in html_body
+assert "Chào mừng bạn đến với STARLY" in subject and "K7QM2X" in html_body and "nguyen@gmail.com" not in html_body
 
 # 11. Tài liệu mẫu: thiếu file thì dừng, có file thì thư kèm link tải
 import shutil

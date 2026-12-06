@@ -282,7 +282,11 @@ def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
     amount = int(order["amount"])
     email = order.get("email") or ""
     expires = _date(activation.get("expires_at")) if activation.get("expires_at") else "Không giới hạn"
-    subject = f"Mã kích hoạt {product['name']} của bạn: {code}"
+    gift = bool(order.get("gift"))  # quà tặng (tang_qua.py, 06/12/2026): không có hoá đơn, đổi lời chào
+    subject = (
+        f"🎁 Chúc mừng bạn! Starly tặng bạn {product['name']} miễn phí – mã kích hoạt: {code}"
+        if gift else f"Mã kích hoạt {product['name']} của bạn: {code}"
+    )
     rows_html = "".join(
         _row(key, value)
         for key, value in [
@@ -293,7 +297,7 @@ def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
         ]
     )
     steps = [
-        ("Mở Starly và đăng nhập", "Đúng tài khoản Gmail đã mua gói."),
+        ("Mở Starly và đăng nhập", "Đúng tài khoản Gmail đã nhận thư này." if gift else "Đúng tài khoản Gmail đã mua gói."),
         ("Nhập mã 6 ký tự", "Ô nhập mã hiện ngay khi vào trang chủ, hoặc trong cửa sổ gói."),
         ("Tạo môn đầu tiên", "Tải giáo trình lên, chọn ngày thi, AI soạn lộ trình cho bạn."),
     ]
@@ -317,9 +321,9 @@ def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
 <tr><td style="background:{LAV};border-bottom:2px solid {PURPLE_DEEP};padding:24px 28px 0">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
 <td valign="top" style="padding-bottom:22px">
-<span style="display:inline-block;background:{GREEN_BG};border:1.5px solid {GREEN};color:{GREEN};font-size:12.5px;font-weight:700;border-radius:999px;padding:5px 12px">&#10003;&nbsp; Đã thanh toán</span>
+<span style="display:inline-block;background:{GREEN_BG};border:1.5px solid {GREEN};color:{GREEN};font-size:12.5px;font-weight:700;border-radius:999px;padding:5px 12px">{"&#127873;&nbsp; Quà tặng may mắn" if gift else "&#10003;&nbsp; Đã thanh toán"}</span>
 <div style="font-size:28px;line-height:1.2;font-weight:700;color:{PURPLE_DEEP};margin-top:14px">Mã kích hoạt<br>{_e(product['name'])}</div>
-<div style="font-size:15px;line-height:1.6;color:#4d4366;margin-top:8px">Cảm ơn bạn đã mua gói. Nhập mã bên dưới lúc bạn muốn bắt đầu học.</div>
+<div style="font-size:15px;line-height:1.6;color:#4d4366;margin-top:8px">{"Chúc mừng bạn là một trong những bạn may mắn nhận quà từ Starly! Gói này hoàn toàn miễn phí, nhập mã bên dưới lúc bạn muốn bắt đầu học." if gift else "Cảm ơn bạn đã mua gói. Nhập mã bên dưới lúc bạn muốn bắt đầu học."}</div>
 </td>
 {_mascot_td(128)}
 </tr></table></td></tr>
@@ -334,12 +338,12 @@ def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
 <tr><td style="padding:18px 28px 6px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};border-radius:16px">
 <tr><td style="padding:16px 18px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-<td style="font-size:13px;font-weight:700;color:{PURPLE_DEEP};text-transform:uppercase;letter-spacing:.6px">Hoá đơn</td>
+<td style="font-size:13px;font-weight:700;color:{PURPLE_DEEP};text-transform:uppercase;letter-spacing:.6px">{"Quà tặng" if gift else "Hoá đơn"}</td>
 <td align="right" style="font-size:13px;color:{MUTED}">#{_e(order['code'])}</td></tr></table></td></tr>
 <tr><td style="padding:4px 18px 6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{rows_html}
-<tr><td style="padding:12px 0 4px;font-size:15px;font-weight:700;color:{INK}">Đã thanh toán</td><td align="right" style="padding:12px 0 4px;font-size:22px;font-weight:700;color:{PINK}">{_vnd(amount)}</td></tr>
+<tr><td style="padding:12px 0 4px;font-size:15px;font-weight:700;color:{INK}">{"Bạn trả" if gift else "Đã thanh toán"}</td><td align="right" style="padding:12px 0 4px;font-size:22px;font-weight:700;color:{PINK}">{"0đ" if gift else _vnd(amount)}{f' <span style="font-size:13px;color:{MUTED};text-decoration:line-through;font-weight:600">{_vnd(product["price"])}</span>' if gift and product.get("price") else ""}</td></tr>
 </table></td></tr>
-<tr><td style="padding:0 18px 14px;font-size:12px;color:{MUTED}">Chuyển khoản ngân hàng · {_now_text()}</td></tr>
+<tr><td style="padding:0 18px 14px;font-size:12px;color:{MUTED}">{"Quà tặng từ Starly" if gift else "Chuyển khoản ngân hàng"} · {_now_text()}</td></tr>
 </table></td></tr>
 <tr><td style="padding:16px 28px 20px">
 <div style="font-size:13px;font-weight:700;color:{PERI};text-transform:uppercase;letter-spacing:.6px;margin-bottom:2px">Cách kích hoạt</div>
@@ -351,11 +355,18 @@ def build_code_email(order: dict, activation: dict) -> tuple[str, str, str]:
 </td></tr>
 </table></td></tr>
 <tr><td style="padding:18px 8px 0;font-size:12px;line-height:1.7;color:{MUTED};text-align:center">
-Thư gửi tự động sau khi thanh toán, kể cả khi bạn đã tắt thông báo học tập.<br>
+{"Thư quà tặng từ Starly." if gift else "Thư gửi tự động sau khi thanh toán, kể cả khi bạn đã tắt thông báo học tập."}<br>
 Cần hỗ trợ? Trả lời thư này kèm mã đơn <b style="color:{INK}">{_e(order['code'])}</b>.<br>
 <span style="color:#a39db3">STARLY · Học đúng cách hơn mỗi ngày</span>
 </td></tr>
 </table></td></tr></table></body></html>"""
+    if gift:
+        text = (
+            f"Chúc mừng bạn! Starly tặng bạn {product['name']} miễn phí.\n"
+            f"Mã kích hoạt: {code} (chỉ dùng cho tài khoản {_mask(email)}, hạn nhập: {expires}).\n"
+            f"Mở {_app_url()} , đăng nhập và nhập mã để nhận {product['credits']} lượt tạo môn (dùng 6 tháng từ lúc kích hoạt).\n"
+        )
+        return subject, body, text
     text = (
         f"Cảm ơn bạn đã mua {product['name']}.\n"
         f"Mã kích hoạt: {code} (chỉ dùng cho tài khoản {_mask(email)}, hạn nhập: {expires}).\n"
@@ -386,7 +397,7 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
     deadline = _date(expires_at) if expires_at else "Không giới hạn"
     greeting = f"Chào {name}," if name else "Chào bạn,"
     # 06/12/2026: tiêu đề báo Starly ra mắt (nội dung thư giữ nguyên)
-    subject = f"🎉 Chào mừng bạn! Starly chính thức ra mắt – đây là mã {TRIAL_DAYS} ngày dùng thử Starly tặng cho bạn: {code}"
+    subject = f"🎉 Chào mừng bạn đến với STARLY: Mã trải nghiệm miễn phí {TRIAL_DAYS} ngày đã sẵn sàng!"
     rows_html = "".join(
         _row(key, value)
         for key, value in [
