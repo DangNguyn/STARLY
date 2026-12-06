@@ -2,8 +2,8 @@
 Tặng gói môn miễn phí (06/12/2026), ví dụ quay số chọn 3 bạn may mắn tặng Gói 1 môn (59.000đ).
 
 Tạo mã kích hoạt gắn với đúng tài khoản người nhận rồi gửi thư "Quà tặng" có mã (không thu tiền).
-Người nhận phải đã đăng nhập Starly ít nhất một lần (để có tài khoản). Mỗi người chỉ nhận một lần
-cho mỗi gói, trừ khi thêm --cho-lai.
+Người chưa có tài khoản vẫn nhận được: mã gắn với Gmail, đăng nhập Starly bằng đúng Gmail đó là nhập
+được (06/12/2026). Mỗi người chỉ nhận một lần cho mỗi gói, trừ khi thêm --cho-lai.
 
 Cách chạy (trong thư mục backend, đã bật .venv):
     python tang_qua.py --email a@gmail.com b@gmail.com c@gmail.com --thu    xem trước, chưa tạo mã
@@ -138,20 +138,21 @@ def main(argv: list[str] | None = None) -> int:
     sent = failed = skipped = 0
     for index, email in enumerate(emails, 1):
         user_id = users.get(email)
+        note = ""
         if not user_id:
-            print(f" {index}. {email}  - chưa có tài khoản Starly (nhờ bạn ấy đăng nhập 1 lần rồi chạy lại)")
-            skipped += 1
-            continue
-        if not args.cho_lai and already_gifted(user_id, args.goi):
+            # Chưa có tài khoản: gắn mã với Gmail, đăng nhập đúng Gmail đó là nhập được
+            user_id = f"email:{email}"
+            note = " (chưa có tài khoản: mã gắn với Gmail)"
+        if not args.cho_lai and (already_gifted(user_id, args.goi) or already_gifted(f"email:{email}", args.goi)):
             print(f" {index}. {email}  - đã nhận quà {name} rồi, bỏ qua (thêm --cho-lai nếu muốn tặng tiếp)")
             skipped += 1
             continue
         if args.thu:
-            print(f" {index}. {email}  - sẽ tặng")
+            print(f" {index}. {email}  - sẽ tặng{note}")
             continue
         try:
             row = gift_one(email, user_id, args.goi)
-            print(f" {index}. {email}  - đã tặng, mã {row['code']}, đã gửi thư")
+            print(f" {index}. {email}  - đã tặng, mã {row['code']}, đã gửi thư{note}")
             sent += 1
         except Exception as error:
             print(f" {index}. {email}  - lỗi: {error}")

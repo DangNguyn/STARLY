@@ -178,6 +178,14 @@ _current_user.set({"id": "user-x", "email": "x@gmail.com"})
 fails(lambda: redeem(code2), 403, "tài khoản khác")
 _current_user.set({"id": U1, "email": "nguyen.test@gmail.com"})
 assert redeem(code2)["added"] == 1 and me()["credits"] == 4
+# 5b. Mã quà tặng gắn với Gmail (người nhận chưa có tài khoản lúc tặng): chỉ đúng Gmail mới nhập được
+db.tables["activation_codes"].append({"code": "QUA234", "user_id": "email:nguyen.test@gmail.com", "product": "course_1",
+                                      "credits": 1, "order_code": "QUA-QUA234", "expires_at": None, "used_at": None})
+_current_user.set({"id": "user-x", "email": "x@gmail.com"})
+fails(lambda: redeem("QUA234"), 403, "Gmail khác")
+_current_user.set({"id": U1, "email": "Nguyen.Test@gmail.com"})
+assert redeem("QUA234")["added"] == 1 and me()["credits"] == 5
+_current_user.set({"id": U1, "email": "nguyen.test@gmail.com"})
 
 # 6. Chuyển sai số tiền: không sinh mã, đơn vào review
 wrong = billing.create_order(billing.OrderRequest(product="course_1"))["data"]

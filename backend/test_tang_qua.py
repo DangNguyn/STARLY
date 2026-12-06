@@ -59,10 +59,15 @@ billing.supabase = fake
 billing_mail.send_email = lambda to, subject, body, text: mails.append((to, subject, body))
 
 assert tang_qua.main(["--email", "a@gmail.com", "b@gmail.com", "c@gmail.com"]) == 0
+assert len(codes) == 3 and codes[2]["user_id"] == "email:c@gmail.com" and len(mails) == 3  # chưa có tài khoản: gắn Gmail
+del codes[2], mails[2]
 assert len(codes) == 2 and codes[0]["user_id"] == "u1" and codes[0]["product"] == "course_1" and codes[0]["order_code"].startswith("QUA-")
 assert len(mails) == 2 and "Chúc mừng" in mails[0][1] and "Gói 1 môn" in mails[0][1] and codes[0]["code"] in mails[0][1]
 assert "0đ" in mails[0][2] and "Quà tặng" in mails[0][2] and "Đã thanh toán" not in mails[0][2]
 assert tang_qua.main(["--email", "a@gmail.com"]) == 0 and len(codes) == 2  # không tặng trùng
+codes.append({"code": "ZZZ999", "user_id": "email:c@gmail.com", "product": "course_1", "order_code": "QUA-ZZZ999"})
+assert tang_qua.main(["--email", "c@gmail.com"]) == 0 and len(codes) == 3  # mã gắn Gmail cũng không tặng trùng
+codes.pop()
 assert tang_qua.main(["--email", "a@gmail.com", "--cho-lai"]) == 0 and len(codes) == 3
 assert tang_qua.main(["--email", "b@gmail.com", "--goi", "course_3", "--thu"]) == 0 and len(codes) == 3  # xem trước
 # thư mua gói bình thường không đổi
