@@ -386,7 +386,7 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
     deadline = _date(expires_at) if expires_at else "Không giới hạn"
     greeting = f"Chào {name}," if name else "Chào bạn,"
     # 06/12/2026: tiêu đề báo Starly ra mắt (nội dung thư giữ nguyên)
-    subject = f"🎉 Starly chính thức ra mắt! Tặng bạn mã dùng thử {TRIAL_DAYS} ngày: {code}"
+    subject = f"🎉 Chào mừng bạn! Starly chính thức ra mắt – đây là mã {TRIAL_DAYS} ngày dùng thử Starly tặng cho bạn: {code}"
     rows_html = "".join(
         _row(key, value)
         for key, value in [

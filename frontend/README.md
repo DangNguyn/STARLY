@@ -59,3 +59,7 @@ python hoc_truoc.py "..\frontend\public\tailieumau\tentailieu.pdf" "..\frontend\
 
 GỬi mã dùng thử
 python send_trial_codes.py form.csv --web https://starlyweb.onrender.com --tai-lieu "phapluatdaicuongc1.pdf=Pháp luật đại cương – Chương 1" "phapluatdaicuongc2.pdf=Pháp luật đại cương – Chương 2" --huong-dan "LINK-BÀI-HƯỚNG-DẪN"
+
+cd D:\STARLY\backend
+.venv\Scripts\activate
+python send_trial_codes.py --email studywithstarly@gmail.com --ten "Starly" --web https://starlyweb.onrender.com --tai-lieu "phapluatdaicuongc1.pdf=Pháp luật đại cương – Chương 1" "phapluatdaicuongc2.pdf=Pháp luật đại cương – Chương 2" --facebook "https://www.facebook.com/share/v/153RrAwh4GJ/"
