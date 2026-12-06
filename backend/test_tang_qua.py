@@ -19,6 +19,9 @@ class Q:
         self.f[k] = v
         return self
 
+    def in_(self, k, v):
+        return self
+
     def like(self, k, v):
         self.f[k + "~"] = v.rstrip("%")
         return self
@@ -45,7 +48,7 @@ class User:
 
 
 class Admin:
-    def list_users(self, page=1, per_page=1000):
+    def list_users(self, page=1, per_page=100):
         return [User("a@gmail.com", "u1"), User("B@gmail.com", "u2")] if page == 1 else []
 
 

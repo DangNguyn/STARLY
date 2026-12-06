@@ -19,24 +19,46 @@ import sys
 
 
 def find_users(emails: list[str]) -> dict[str, str]:
-    """{email: user_id} cho các email đã có tài khoản Starly."""
+    """{email: user_id} cho các email đã có tài khoản Starly.
+
+    06/12/2026: tìm nhanh qua bảng mã dùng thử trước (người đã nhập mã), rồi mới hỏi danh sách tài khoản
+    theo trang nhỏ, có thử lại khi mạng chậm (trang 1000 người từng bị quá giờ chờ)."""
+    import time
+
     from supabase_client import supabase
 
     wanted = {e.lower() for e in emails}
     found: dict[str, str] = {}
+    try:
+        rows = supabase.table("trial_codes").select("email, used_by").in_("email", sorted(wanted)).execute().data or []
+        for row in rows:
+            if row.get("used_by") and str(row.get("email") or "").lower() in wanted:
+                found[str(row["email"]).lower()] = str(row["used_by"])
+    except Exception as error:
+        print(f"(Không đọc được bảng mã dùng thử, tìm trong danh sách tài khoản: {error})")
     page = 1
     while wanted - set(found):
-        try:
-            result = supabase.auth.admin.list_users(page=page, per_page=1000)
-        except TypeError:  # thư viện cũ không có phân trang
-            result = supabase.auth.admin.list_users()
-            page = None
-        users = getattr(result, "users", result) or []
-        for user in users:
+        users = None
+        for attempt in range(4):
+            try:
+                result = supabase.auth.admin.list_users(page=page, per_page=100)
+                users = getattr(result, "users", result) or []
+                break
+            except TypeError:  # thư viện cũ không có phân trang
+                result = supabase.auth.admin.list_users()
+                users = getattr(result, "users", result) or []
+                page = None
+                break
+            except Exception as error:
+                if attempt == 3:
+                    raise RuntimeError(f"Supabase trả lời chậm, thử lại sau 1 phút ({error})")
+                print(f"  Supabase chậm, thử lại lần {attempt + 2}…")
+                time.sleep(3 * (attempt + 1))
+        for user in users or []:
             email = str(getattr(user, "email", "") or "").lower()
             if email in wanted:
                 found[email] = str(user.id)
-        if page is None or len(users) < 1000:
+        if page is None or len(users or []) < 100:
             break
         page += 1
     return found
