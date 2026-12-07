@@ -36,9 +36,11 @@ assert r.media_type == "image/gif" and events[-1] == {"token": token, "kind": "o
 r = mt.clicked(token, "https://www.facebook.com/share/v/153RrAwh4GJ/")
 assert r.status_code == 302 and r.headers["location"].startswith("https://www.facebook.com/") and events[-1]["kind"] == "click"
 r = mt.clicked(token, "https://evil.example/phish")  # không cho chuyển tới trang lạ
-assert r.headers["location"] == "https://starlyweb.onrender.com"
+assert r.headers["location"].startswith("https://starlyweb.onrender.com?src=email")
 r = mt.clicked(token, "javascript:alert(1)")
-assert r.headers["location"] == "https://starlyweb.onrender.com"
+assert r.headers["location"].startswith("https://starlyweb.onrender.com?src=email")
+r = mt.clicked(token, "https://starlyweb.onrender.com/study-plans?ref=lan")  # đã có nguồn: giữ nguyên
+assert r.headers["location"] == "https://starlyweb.onrender.com/study-plans?ref=lan"
 n = len(events)
 mt.opened("bad token!")  # mã sai: không ghi
 assert len(events) == n

@@ -16,10 +16,11 @@ import logging
 import os
 import re
 import secrets
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 
 from fastapi import APIRouter
 from fastapi.responses import RedirectResponse, Response
+from pydantic import BaseModel, Field
 
 from supabase_client import supabase
 
@@ -70,11 +71,75 @@ def opened(token: str):
     return Response(content=PIXEL, media_type="image/gif", headers=NO_CACHE)
 
 
+def _campaign(token: str) -> str:
+    try:
+        rows = supabase.table(SENDS).select("campaign").eq("token", token).limit(1).execute().data
+        return (rows[0].get("campaign") or "") if rows else ""
+    except Exception:
+        return ""
+
+
+def tag_email_source(target: str, token: str) -> str:
+    """Link vào web Starly từ thư: thêm ?src=email&c=<đợt> để web ghi nguồn tài khoản (07/12/2026).
+    Link đã có src / ref thì giữ nguyên. Link Facebook không đổi."""
+    parts = urlparse(target)
+    app_host = (urlparse(_app_url()).hostname or "").lower()
+    if (parts.hostname or "").lower() != app_host:
+        return target
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    if "src" in query or "ref" in query:
+        return target
+    query["src"] = "email"
+    campaign = SAFE_TAG.sub("", _campaign(token).lower())[:40] if TOKEN_RE.match(token) else ""
+    if campaign:
+        query["c"] = campaign
+    return urlunparse(parts._replace(query=urlencode(query)))
+
+
 @router.get("/c/{token}")
 def clicked(token: str, u: str = ""):
     target = u if allowed(u) else _app_url()
     _log(token, "click", target)
-    return RedirectResponse(target, status_code=302, headers=NO_CACHE)
+    return RedirectResponse(tag_email_source(target, token), status_code=302, headers=NO_CACHE)
+
+
+# ---------- Mở web bằng link có đuôi ?src=... / ?ref=... (07/12/2026) ----------
+# Ghi lượt mở trước khi đăng nhập, để đếm "số người bấm link riêng" theo từng nguồn
+# (nhóm lớp, gặp trực tiếp, mã giới thiệu...). Báo cáo: view report_nguon (supabase_do_nguon.sql).
+
+SAFE_TAG = re.compile(r"[^a-z0-9_.-]")
+VISITS = "link_visits"
+
+
+def clean_tag(value: str | None) -> str | None:
+    tag = SAFE_TAG.sub("", (value or "").strip().lower())[:40]
+    return tag or None
+
+
+class Visit(BaseModel):
+    visitor: str = Field(default="", max_length=40)
+    src: str | None = Field(default=None, max_length=60)
+    ref: str | None = Field(default=None, max_length=60)
+    path: str = Field(default="/", max_length=200)
+
+
+@router.post("/v")
+def visited(visit: Visit):
+    src, ref = clean_tag(visit.src), clean_tag(visit.ref)
+    if not src and not ref:
+        return {"saved": 0}
+    try:
+        supabase.table(VISITS).insert({
+            "visitor": re.sub(r"[^A-Za-z0-9_-]", "", visit.visitor)[:40] or None,
+            "src": src, "ref": ref, "path": (visit.path or "/").split("?")[0][:200],
+        }).execute()
+    except Exception as error:
+        global _warned
+        if not _warned:
+            _warned = True
+            log.warning("Chưa ghi được lượt mở link (chạy supabase_do_nguon.sql?): %s", error)
+        return {"saved": 0}
+    return {"saved": 1}
 
 
 # ---------- Dùng khi gửi thư (chạy trên máy, send_trial_codes.py) ----------

@@ -29,6 +29,7 @@ import { resetStars } from "@/lib/stars";
 import PurchaseGate from "@/components/purchase-gate";
 import { WALLET_EVENT, fetchWallet, type Wallet } from "@/lib/billing";
 import { startClickTracking, track } from "@/lib/track";
+import { captureSource, claimSource } from "@/lib/source";
 import type { ComponentType, SVGProps } from "react";
 import {
   IconCalendar,
@@ -187,6 +188,18 @@ function AppShellContent({
   useEffect(() => {
     if (userId && !onAuthPage) track("page_view");
   }, [userId, pathname, onAuthPage]);
+
+  // Nguồn người dùng (?src=... / ?ref=...): nhớ ngay khi mở web, trước khi bị chuyển sang trang đăng nhập
+  useEffect(() => {
+    captureSource();
+  }, []);
+  // Đăng nhập xong: gửi nguồn về máy chủ; nếu được mở dùng thử từ link thì tải lại ví (ẩn bảng chọn gói)
+  useEffect(() => {
+    if (!userId) return;
+    void claimSource(userId).then((trialOpened) => {
+      if (trialOpened) void fetchWallet().catch(() => undefined);
+    });
+  }, [userId]);
 
   // Nơi khác vừa tải lại ví (vd nhập mã dùng thử ở bảng gói): cập nhật luôn, khỏi hiện lại màn chọn gói
   useEffect(() => {
