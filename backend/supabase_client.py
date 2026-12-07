@@ -53,37 +53,34 @@ def strip_nul(value):
     return value
 
 
-def _is_duplicate(error: Exception) -> bool:
-    text = f"{error}".lower()
-    return "23505" in text or "duplicate key" in text
+_METHODS = {"GET", "HEAD", "POST", "PATCH", "PUT", "DELETE"}
+_SAFE = {"GET", "HEAD", "PATCH", "PUT", "DELETE"}  # đọc / sửa / xoá: gửi lại không tạo dòng trùng
 
 
-def _safe_to_retry(builder) -> bool:
-    """Lệnh nào thử lại được mà không tạo dữ liệu trùng.
-    Đọc / sửa / xoá: luôn được. Thêm mới (POST): chỉ khi là upsert hoặc dòng có sẵn "id" (lần trước lỡ
-    ghi rồi thì lần sau báo trùng khoá -> coi là đã ghi xong). Thêm mới không có id: không thử lại,
-    vì Supabase có thể đã ghi mà chỉ mất câu trả lời (07/12/2026: lỗi trùng quiz_attempts_pkey)."""
-    method = str(getattr(builder, "http_method", "GET") or "GET").upper()
-    if method != "POST":
-        return True
-    headers = getattr(builder, "headers", None) or {}
+def _inspect(builder, args) -> tuple[str | None, object, str | None]:
+    """Tìm phương thức HTTP và dữ liệu gửi đi của một lệnh Supabase, không phụ thuộc phiên bản thư viện.
+    Trả về (method, nơi chứa dữ liệu, tên thuộc tính dữ liệu)."""
+    # Kho file: _request(self, method, url, ...)
+    if len(args) > 1 and isinstance(args[1], str) and args[1].upper() in _METHODS:
+        return args[1].upper(), None, None
+    method, holder, key = None, None, None
+    objects = [builder]
     try:
-        prefer = str(headers.get("Prefer", "") or headers.get("prefer", ""))
-    except Exception:
-        prefer = ""
-    if "resolution=" in prefer:
-        return True
-    payload = getattr(builder, "json", None)
-    rows = payload if isinstance(payload, list) else [payload]
-    return bool(rows) and all(isinstance(row, dict) and row.get("id") for row in rows)
-
-
-class _Done:
-    """Câu trả lời thay thế khi lần thử trước đã ghi được (trùng khoá ở lần thử lại)."""
-
-    def __init__(self, data):
-        self.data = data
-        self.count = None
+        objects += [v for v in vars(builder).values() if hasattr(v, "__dict__") and not callable(v)][:8]
+    except TypeError:
+        pass
+    for obj in objects:
+        try:
+            items = vars(obj).items()
+        except TypeError:
+            continue
+        for name, value in items:
+            lname = name.lower()
+            if method is None and "method" in lname and isinstance(value, str) and value.upper() in _METHODS:
+                method = value.upper()
+            if holder is None and lname in ("json", "body", "payload") and isinstance(value, (dict, list)):
+                holder, key = obj, name
+    return method, holder, key
 
 
 def _with_retry(func):
@@ -93,26 +90,21 @@ def _with_retry(func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         builder = args[0] if args else None
-        if builder is not None and getattr(builder, "json", None) is not None:
+        method, holder, key = _inspect(builder, args) if builder is not None else (None, None, None)
+        if holder is not None and key:
             try:
-                builder.json = strip_nul(builder.json)
+                setattr(holder, key, strip_nul(getattr(holder, key)))
             except Exception:
                 pass
-        retried = False
         for attempt in range(4):
             try:
                 return func(*args, **kwargs)
             except Exception as error:
-                if retried and _is_duplicate(error) and builder is not None:
-                    payload = getattr(builder, "json", None)
-                    _log.info("Lần thử trước đã ghi vào Supabase, bỏ qua lỗi trùng khoá")
-                    return _Done(payload if isinstance(payload, list) else [payload])
-                if attempt == 3 or not is_transient(error):
-                    raise
-                if builder is not None and hasattr(builder, "http_method") and not _safe_to_retry(builder):
+                # Chỉ gửi lại lệnh đọc / sửa / xoá. Lệnh thêm mới (POST) không gửi lại: Supabase có thể đã ghi
+                # mà chỉ mất câu trả lời (07/12/2026: lỗi trùng quiz_attempts_pkey, rồi 'NoneType' ... 'get').
+                if attempt == 3 or not is_transient(error) or method not in _SAFE:
                     raise
                 _log.info("Supabase ngắt kết nối (%s), thử lại lần %s", type(error).__name__, attempt + 1)
-                retried = True
                 time.sleep(0.3 * (attempt + 1))
 
     wrapper._sp_retry = True

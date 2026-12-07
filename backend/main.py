@@ -4878,10 +4878,22 @@ def start_quiz(quiz_id: UUID):
                 .execute()
             )
 
-            if not attempt_response.data:
-                raise Exception("Không thể tạo lượt làm bài.")
-
-            attempt = attempt_response.data[0]
+            attempt = (attempt_response.data or [None])[0]
+            if not isinstance(attempt, dict) or not attempt.get("started_at"):
+                # Mất câu trả lời từ Supabase (dòng có thể đã ghi): đọc lại lượt đang làm thay vì báo lỗi
+                again = (
+                    supabase.table("quiz_attempts")
+                    .select("id, started_at, status")
+                    .eq("user_id", current_user_id())
+                    .eq("quiz_id", str(quiz_id))
+                    .eq("status", "in_progress")
+                    .order("started_at", desc=True)
+                    .limit(1)
+                    .execute()
+                ).data or []
+                if not again:
+                    raise Exception("Không thể tạo lượt làm bài.")
+                attempt = again[0]
 
         attempt_id = attempt.get("id")
 
@@ -4901,8 +4913,8 @@ def start_quiz(quiz_id: UUID):
             "title": quiz["title"],
             "time_limit_minutes": quiz["time_limit_minutes"],
             "total_questions": len(questions),
-            "status": attempt["status"],
-            "started_at": attempt["started_at"]
+            "status": attempt.get("status") or "in_progress",
+            "started_at": attempt.get("started_at")
         }
 
     except HTTPException:
