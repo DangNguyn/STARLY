@@ -389,9 +389,18 @@ def send_code(order: dict, activation: dict) -> None:
 # ============================================================
 
 def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
-                      samples: list[tuple[str, str]] | None = None, guide: str | None = None) -> tuple[str, str, str]:
+                      samples: list[tuple[str, str]] | None = None, guide: str | None = None,
+                      track: str | None = None) -> tuple[str, str, str]:
     """samples: [(tên tài liệu mẫu, link tải)] cho người chưa có tài liệu (AI đã học trước, xem hoc_truoc.py).
     guide: link bài viết hướng dẫn nhập mã (05/12/2026)."""
+    # Đo thư (07/12/2026): link đi qua máy chủ để đếm lượt bấm, ảnh 1x1 để đếm lượt mở (mail_tracking.py)
+    from mail_tracking import link as _track_link, pixel as _track_pixel
+
+    def go(url: str) -> str:
+        return _track_link(track, url)
+
+    tracking_pixel = _track_pixel(track)
+
     from billing import TRIAL_DAYS, TRIAL_LIMITS
 
     deadline = _date(expires_at) if expires_at else "Không giới hạn"
@@ -421,13 +430,13 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1.5px dashed {PERI};border-radius:16px"><tr><td style="padding:14px 18px">
 <div style="font-size:13px;font-weight:700;color:{PERI};text-transform:uppercase;letter-spacing:.6px">&#128214;&nbsp; Hướng dẫn nhập mã</div>
 <div style="font-size:13.5px;line-height:1.55;color:#4d4366;margin:4px 0 10px">Bạn có thể xem bài viết hướng dẫn nhập mã từng bước trên Facebook. Nếu thấy hay, đừng ngại chia sẻ cho bạn bè cùng học nhé! &#128153;</div>
-<a href="{_e(guide)}" style="display:inline-block;background:#1877f2;border:2px solid {PURPLE_DEEP};border-radius:12px;padding:9px 16px;color:#fff;font-size:14px;font-weight:700;text-decoration:none">Xem bài viết hướng dẫn trên Facebook &rarr;</a>
+<a href="{_e(go(guide))}" style="display:inline-block;background:#1877f2;border:2px solid {PURPLE_DEEP};border-radius:12px;padding:9px 16px;color:#fff;font-size:14px;font-weight:700;text-decoration:none">Xem bài viết hướng dẫn trên Facebook &rarr;</a>
 </td></tr></table></td></tr>
 """
     samples_html = ""
     if samples:
         links = "".join(
-            f'<tr><td style="padding:5px 0"><a href="{_e(url)}" style="display:inline-block;background:#fff;border:1.5px solid {PURPLE_DEEP};'
+            f'<tr><td style="padding:5px 0"><a href="{_e(go(url))}" style="display:inline-block;background:#fff;border:1.5px solid {PURPLE_DEEP};'
             f'border-radius:12px;padding:9px 14px;color:{PURPLE_DEEP};font-size:14px;font-weight:700;text-decoration:none">&#128196;&nbsp; {_e(title)}</a></td></tr>'
             for title, url in samples
         )
@@ -470,7 +479,7 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
 <div style="font-size:13px;color:#4d4366;margin-top:12px">Chỉ dùng được cho tài khoản <b>{_e(_mask(email))}</b>. Nhập trước <b>{_e(deadline)}</b>.</div>
 </td></tr>
 <tr><td align="center" style="padding:16px 28px 6px">
-<a href="{_e(_app_url())}" style="display:inline-block;background:{PINK};color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 32px;border-radius:14px;border:2px solid {PURPLE_DEEP}">Mở Starly để nhập mã &rarr;</a>
+<a href="{_e(go(_app_url()))}" style="display:inline-block;background:{PINK};color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 32px;border-radius:14px;border:2px solid {PURPLE_DEEP}">Mở Starly để nhập mã &rarr;</a>
 </td></tr>
 <tr><td style="padding:18px 28px 6px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};border-radius:16px">
@@ -490,7 +499,7 @@ def build_trial_email(name: str, email: str, code: str, expires_at: str | None,
 Bạn nhận thư này vì đã đăng ký dùng thử Starly.<br>
 <span style="color:#a39db3">STARLY · Học đúng cách hơn mỗi ngày</span>
 </td></tr>
-</table></td></tr></table></body></html>"""
+</table></td></tr></table>{tracking_pixel}</body></html>"""
     text = (
         f"{greeting}\n"
         f"Mã dùng thử Starly {TRIAL_DAYS} ngày của bạn: {code}\n"
@@ -505,6 +514,7 @@ Bạn nhận thư này vì đã đăng ký dùng thử Starly.<br>
 
 
 def send_trial_code(name: str, email: str, code: str, expires_at: str | None,
-                    samples: list[tuple[str, str]] | None = None, guide: str | None = None) -> None:
-    subject, body, text = build_trial_email(name, email, code, expires_at, samples, guide)
+                    samples: list[tuple[str, str]] | None = None, guide: str | None = None,
+                    track: str | None = None) -> None:
+    subject, body, text = build_trial_email(name, email, code, expires_at, samples, guide, track)
     send_email(email, subject, body, text)

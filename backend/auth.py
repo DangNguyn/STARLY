@@ -125,7 +125,8 @@ async def auth_middleware(request: Request, call_next):
     path_token = _current_path.set(f"{request.method} {path}")
     state_token = _request_state.set({})
     try:
-        if request.method == "OPTIONS" or path in PUBLIC_PATHS or not path.startswith("/api"):
+        # /api/m/: ảnh đo mở thư và link đo bấm trong thư (mail_tracking.py), người đọc thư chưa chắc đã đăng nhập
+        if request.method == "OPTIONS" or path in PUBLIC_PATHS or path.startswith("/api/m/") or not path.startswith("/api"):
             return await call_next(request)
 
         header = request.headers.get("authorization") or ""

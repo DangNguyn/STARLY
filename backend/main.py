@@ -21,6 +21,7 @@ import study_packs
 from study_packs import router as study_packs_router
 from feedback import router as feedback_router
 from analytics import router as analytics_router
+from mail_tracking import router as mail_tracking_router
 from community import router as community_router
 from stars import STREAK_SECONDS, record_study_seconds, router as stars_router
 from groq_client import generate_text
@@ -357,6 +358,7 @@ app.include_router(feedback_router)
 app.include_router(community_router)
 app.include_router(stars_router)
 app.include_router(analytics_router)
+app.include_router(mail_tracking_router)
 
 
 @app.on_event("startup")

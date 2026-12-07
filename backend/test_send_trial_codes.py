@@ -108,7 +108,7 @@ billing.supabase = db
 supabase_client.supabase = db
 
 mails = []
-def fake_send(name, email, code, expires_at, samples=None, guide=None):
+def fake_send(name, email, code, expires_at, samples=None, guide=None, track=None):
     if email == "loi@gmail.com":
         raise RuntimeError("SMTP 535")
     mails.append((name, email, code))

@@ -132,7 +132,8 @@ def sample_links(names: list[str], app_url: str) -> list[tuple[str, str]] | None
     return links
 
 
-def send_one(person: dict, expires: datetime, resend: bool, samples: list[tuple[str, str]] | None = None, guide: str | None = None) -> str:
+def send_one(person: dict, expires: datetime, resend: bool, samples: list[tuple[str, str]] | None = None, guide: str | None = None,
+             campaign: str = "dung-thu") -> str:
     from billing import TRIALS, hash_code
     from billing_mail import send_trial_code
     from supabase_client import supabase
@@ -151,11 +152,15 @@ def send_one(person: dict, expires: datetime, resend: bool, samples: list[tuple[
         "code_hash": hash_code(code), "email": email, "name": name or None,
         "note": "Form dùng thử", "expires_at": expires.isoformat(),
     }).execute()
+    from mail_tracking import drop_send, new_send
+
+    track = new_send(email, campaign)  # đo mở thư / bấm link (None nếu chưa bật: thư vẫn gửi)
     try:
-        send_trial_code(name, email, code, expires.isoformat(), samples, guide)
+        send_trial_code(name, email, code, expires.isoformat(), samples, guide, track)
     except Exception as error:
         # Không gửi được thì xoá mã để chạy lại lệnh sẽ thử lại
         supabase.table(TRIALS).delete().eq("code_hash", hash_code(code)).execute()
+        drop_send(track)
         return f"x LỖI gửi thư: {error}"
     supabase.table(TRIALS).update({"sent_at": now.isoformat()}).eq("code_hash", hash_code(code)).execute()
     return "v đã gửi"
@@ -180,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--huong-dan", "--facebook", dest="huong_dan",
                         help="link bài viết Facebook ra mắt / hướng dẫn nhập mã (bắt đầu bằng https://)")
     parser.add_argument("--xem-thu", help="chỉ lưu thư mẫu ra file .html để xem, không tạo mã, không gửi")
+    parser.add_argument("--dot", default="dung-thu", help="tên đợt gửi để xem báo cáo mở thư riêng, ví dụ ra-mat-0712")
     args = parser.parse_args(argv)
 
     if args.web:
@@ -241,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.thu:
             print(label)
             continue
-        result = send_one(person, expires, args.gui_lai, samples, args.huong_dan)
+        result = send_one(person, expires, args.gui_lai, samples, args.huong_dan, args.dot)
         sent += result.startswith("v")
         failed += result.startswith("x")
         print(f"{label}  {result}")
