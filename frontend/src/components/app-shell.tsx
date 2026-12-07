@@ -19,7 +19,7 @@ import PlanWallet from "@/components/plan-wallet";
 import StarsWallet from "@/components/stars-wallet";
 import SubjectDonePopup from "@/components/subject-done-popup";
 import NpsSurvey from "@/components/nps-survey";
-import { openNps, useNps } from "@/lib/nps";
+import { openNps, refreshNps, useNps } from "@/lib/nps";
 import { STUDY_PACKS_ENABLED, usePackStore } from "@/lib/study-packs";
 import { sidebarRow, sidebarIcon, sidebarBranch, sidebarLabel, sectionRow, sectionIcon, sectionIdle, sectionActive, sectionAccent } from "@/components/sidebar-styles";
 import { CommunityFilters, FeedMenu, type FeedTab } from "@/components/community-filters";
@@ -216,6 +216,8 @@ function AppShellContent({
       setWallet(next);
       setWalletUserId(userId);
       setWalletError("");
+      // Vừa nhập mã / mua gói: hỏi lại trạng thái khảo sát để mục "Góp ý cho Starly" hiện ngay
+      void refreshNps();
     };
     window.addEventListener(WALLET_EVENT, onWallet);
     return () => window.removeEventListener(WALLET_EVENT, onWallet);
