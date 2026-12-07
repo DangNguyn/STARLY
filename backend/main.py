@@ -23,6 +23,7 @@ from feedback import router as feedback_router
 from analytics import router as analytics_router
 from mail_tracking import router as mail_tracking_router
 from attribution import router as attribution_router
+from reschedule import router as reschedule_router
 from community import router as community_router
 from stars import STREAK_SECONDS, record_study_seconds, router as stars_router
 from groq_client import generate_text
@@ -361,6 +362,7 @@ app.include_router(stars_router)
 app.include_router(analytics_router)
 app.include_router(mail_tracking_router)
 app.include_router(attribution_router)
+app.include_router(reschedule_router)
 
 
 @app.on_event("startup")
@@ -3871,6 +3873,24 @@ def upload_study_material(  # 05/12/2026: hàm thường (chạy ở luồng ri�
             raise HTTPException(
                 status_code=413,
                 detail=f"Dung lượng file không được vượt quá {size_limit // (1024 * 1024)} MB."
+            )
+
+        # Số file mỗi môn (07/12/2026): chặn ngay lúc tải lên, trước khi lưu file hay gọi AI.
+        # Bản dùng thử 1 file, gói môn 5 file (+2 mỗi gói nạp).
+        file_cap = billing.effective_limits(current_user_id(), str(exam_plan_id))["files"]
+        existing_files = (
+            supabase.table("study_materials").select("id")
+            .eq("exam_plan_id", str(exam_plan_id)).eq("user_id", current_user_id())
+            .execute().data or []
+        )
+        if len(existing_files) >= file_cap:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Bản dùng thử chỉ tải được {file_cap} file cho môn này. Mua gói môn để thêm file."
+                    if billing.is_trial_plan(current_user_id(), str(exam_plan_id))
+                    else f"Môn này tối đa {file_cap} file. Hãy bỏ bớt file hoặc mua gói nạp thêm."
+                ),
             )
 
         if not file_content:

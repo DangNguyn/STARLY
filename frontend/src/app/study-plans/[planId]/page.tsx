@@ -1,12 +1,13 @@
 "use client";
 
 import { currentLocale, tx } from "@/lib/i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { PilotMascot, SmartLoading } from "@/components/loading-play";
 import { getMainTopicTitle } from "@/lib/content-titles";
 import StudyCalendar from "@/components/study-calendar";
+import ScheduleEditor, { type RescheduleResult } from "@/components/schedule-editor";
 import type { CalendarEntry } from "@/lib/study-calendar";
 import {
   buildLessonStatuses,
@@ -347,6 +348,16 @@ export default function StudyPlanDetailPage() {
   /* ---------- Tổng hợp dữ liệu ---------- */
 
   const todayKey = toDateKey(new Date());
+  // Tên bài của buổi (dùng trong bảng đổi lịch) + cập nhật ngay sau khi đổi lịch, không cần tải lại trang
+  const topicNameOf = useCallback(
+    (topicId: string) => getTopicTitle(topics.find((topic) => topic.id === topicId)),
+    [topics]
+  );
+  const applyReschedule = useCallback((result: RescheduleResult) => {
+    setPlan((current) => (current ? { ...current, exam_date: result.exam_date } : current));
+    const moved = new Map(result.sessions.map((item) => [item.id, item.scheduled_start]));
+    setSessions((current) => current.map((session) => (moved.has(session.id) ? { ...session, scheduled_start: moved.get(session.id) as string } : session)));
+  }, []);
 
   const topicById = useMemo(
     () => new Map(topics.map((topic) => [topic.id, topic])),
@@ -1134,17 +1145,25 @@ export default function StudyPlanDetailPage() {
 
       {/* ===== Lịch tháng ===== */}
       <section id="full-schedule" className="sp-card-pop scroll-mt-24 p-5 sm:p-7">
-        <div className="mb-5 flex items-center gap-3">
+        <div className="mb-5 flex flex-wrap items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--sp-lav)] text-[var(--sp-peri-dark)]">
             <IconCalendar size={20} />
           </span>
-          <div>
+          <div className="min-w-0 flex-1">
             <h2 className="text-xl text-[var(--sp-ink)]">{tx("Toàn bộ lịch học")}</h2>
             <p className="text-sm text-[var(--sp-muted)]">
 
               {tx("Mỗi ô ghi việc của ngày đó. Bấm vào một ngày để xem đường đi của từng buổi và làm việc tiếp theo.")}
             </p>
           </div>
+          {/* Đổi ngày thi / chọn lại ngày học / đổi ngày từng buổi (07/12/2026) */}
+          <ScheduleEditor
+            planId={plan.id}
+            examDate={plan.exam_date}
+            sessions={sessions}
+            topicName={topicNameOf}
+            onSaved={applyReschedule}
+          />
         </div>
 
         {insights.length === 0 ? (
