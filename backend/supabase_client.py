@@ -41,6 +41,18 @@ def is_transient(error: Exception) -> bool:
     return any(word in text for word in _TRANSIENT)
 
 
+def strip_nul(value):
+    """Bỏ ký tự rỗng \x00 trong dữ liệu gửi lên Supabase: Postgres không lưu được ký tự này trong text/jsonb
+    (lỗi 22P05 "unsupported Unicode escape sequence"), hay gặp khi đọc PDF. Áp dụng cho mọi bảng."""
+    if isinstance(value, str):
+        return value.replace("\x00", "") if "\x00" in value else value
+    if isinstance(value, list):
+        return [strip_nul(item) for item in value]
+    if isinstance(value, dict):
+        return {key: strip_nul(item) for key, item in value.items()}
+    return value
+
+
 def _is_duplicate(error: Exception) -> bool:
     text = f"{error}".lower()
     return "23505" in text or "duplicate key" in text
@@ -81,6 +93,11 @@ def _with_retry(func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         builder = args[0] if args else None
+        if builder is not None and getattr(builder, "json", None) is not None:
+            try:
+                builder.json = strip_nul(builder.json)
+            except Exception:
+                pass
         retried = False
         for attempt in range(4):
             try:

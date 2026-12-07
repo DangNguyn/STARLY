@@ -314,3 +314,28 @@ revoke all on public.report_activity, public.report_people, public.report_email_
 grant select on public.report_activity, public.report_people, public.report_email_nhac, public.report_nhat_ky,
   public.report_h1_h5, public.report_nguon, public.report_chua_hoc_buoi_1, public.report_sap_het_thu,
   public.report_quiz_duoi_80 to service_role;
+
+-- Chi phí AI theo ngày, hiện đủ phép tính: chi_phi_usd × ty_gia = chi_phi_vnd (07/12/2026)
+create or replace view public.report_chi_phi_ai as
+with ty_gia as (select 26000::numeric as ty_gia_vnd_moi_usd),
+u as (
+  select au.*, (au.created_at at time zone 'Asia/Ho_Chi_Minh')::date as ngay,
+         (p.trial_used_at is not null and coalesce(p.purchases, 0) = 0) as la_dung_thu
+  from public.ai_usage au
+  join public.report_people p on p.user_id = au.user_id::text
+)
+select
+  u.ngay,
+  count(*) as so_lan_goi_ai,
+  sum(u.input_tokens) as token_vao,
+  sum(u.output_tokens) as token_ra,
+  round(sum(u.cost_usd), 6) as chi_phi_usd,
+  t.ty_gia_vnd_moi_usd,
+  round(sum(u.cost_usd) * t.ty_gia_vnd_moi_usd) as "chi_phi_vnd = chi_phi_usd x ty_gia",
+  round(sum(u.cost_usd) filter (where u.la_dung_thu), 6) as chi_phi_dung_thu_usd,
+  round(coalesce(sum(u.cost_usd) filter (where u.la_dung_thu), 0) * t.ty_gia_vnd_moi_usd) as "chi_phi_dung_thu_vnd = chi_phi_dung_thu_usd x ty_gia"
+from u cross join ty_gia t
+group by u.ngay, t.ty_gia_vnd_moi_usd
+order by u.ngay desc;
+revoke all on public.report_chi_phi_ai from anon, authenticated;
+grant select on public.report_chi_phi_ai to service_role;

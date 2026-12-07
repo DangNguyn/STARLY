@@ -244,6 +244,12 @@ def extract_text(file_path: str):
             "Các định dạng hiện hỗ trợ: PDF, DOC, DOCX, PPT, PPTX."
         )
 
+    # Ký tự rỗng \x00 (hay gặp trong PDF xuất từ Word / phần mềm scan) làm Supabase từ chối lưu:
+    # "unsupported Unicode escape sequence \u0000" (07/12/2026). Bỏ đi trước khi xử lý tiếp.
+    for page in pages:
+        if isinstance(page.get("content"), str):
+            page["content"] = page["content"].replace("\x00", "")
+    pages = [page for page in pages if str(page.get("content") or "").strip()]
     pages = strip_running_lines(pages)
     page_count = count_text_pages(pages)
     if page_count > MAX_TEXT_PAGES:
