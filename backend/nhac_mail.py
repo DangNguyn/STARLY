@@ -19,6 +19,20 @@ KINDS = ("chua-hoc", "lich-on", "phan-yeu")
 
 def _content(kind: str, info: dict) -> dict:
     app = _app_url()
+    if kind == "chua-hoc" and info.get("nhom") == "co_ma":
+        return {
+            "subject": "🔑 Mã dùng thử Starly của bạn vẫn đang chờ, nhập mã để bắt đầu",
+            "pill": "Chưa nhập mã",
+            "title": "Mã dùng thử vẫn đang chờ bạn",
+            "lead": "Bạn đã đăng ký dùng thử Starly và mã 7 ngày vẫn còn hạn. Mã nằm trong thư "
+                    "\"Chào mừng bạn đến với STARLY\" đã gửi vào Gmail này. Chỉ mất 1 phút để bắt đầu.",
+            "cta": ("Mở Starly để nhập mã", app),
+            "steps": [
+                ("Tìm thư có mã", "Trong Gmail, tìm \"STARLY mã trải nghiệm\" (xem cả mục Quảng cáo, Spam)."),
+                ("Đăng nhập bằng đúng Gmail này", "Mã chỉ dùng được với Gmail đã nhận thư."),
+                ("Nhập mã rồi học buổi 1", "Dán mã vào ô \"Nhập mã kích hoạt\", tải 1 file giáo trình hoặc dùng tài liệu mẫu, làm quiz cuối buổi."),
+            ],
+        }
     if kind == "chua-hoc" and not info.get("so_mon"):
         return {
             "subject": "⏰ Mã dùng thử Starly của bạn đang chạy, tạo môn đầu tiên chỉ mất 2 phút",
@@ -101,7 +115,7 @@ def build_reminder(kind: str, name: str, info: dict, track: str | None = None) -
 <td valign="top" style="padding-bottom:22px">
 <span style="display:inline-block;background:{GREEN_BG};border:1.5px solid {GREEN};color:{GREEN};font-size:12.5px;font-weight:700;border-radius:999px;padding:5px 12px">{_e(c["pill"])}</span>
 <div style="font-size:28px;line-height:1.2;font-weight:700;color:{PURPLE_DEEP};margin-top:14px">{_e(c["title"])}</div>
-<div style="font-size:15px;line-height:1.6;color:#4d4366;margin-top:8px">{_e(greeting)} {_e(c["lead"])}</div>
+<div style="font-size:15px;line-height:1.6;color:#4d4366;margin-top:8px"><b style="color:{INK}">{_e(greeting)}</b><br>{_e(c["lead"])}</div>
 </td>
 {_mascot_td(120)}
 </tr></table></td></tr>

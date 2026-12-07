@@ -6,3 +6,7 @@
 
 # Video demo: công cụ, phiên đăng nhập Chrome, file quay
 demo-video/
+backend/form.csv
+backend/form.xlsx
+backend/*.csv
+backend/.env

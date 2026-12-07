@@ -11,7 +11,10 @@ Cách chạy (trong thư mục backend, đã bật .venv):
     python gui_nhac.py chua-hoc --chi-gui a@gmail.com --web ...          chỉ gửi cho 1 người trong danh sách (thử)
 
 Loại thư:
-    chua-hoc  đã dùng thử mà chưa học xong buổi 1 (ai chưa tạo môn thì thư nhắc tạo môn)
+    chua-hoc  mọi tài khoản chưa học xong buổi 1 (chưa mua gói):
+              đang dùng thử -> nhắc tạo môn / học buổi 1; có mã chưa nhập -> nhắc nhập mã;
+              chưa có mã -> gửi thư mời kèm mã dùng thử mới. Thêm --bo "a@gmail.com,b@gmail.com" để bỏ tài khoản nhóm.
+              Thêm --form form.csv để nhắc cả người đăng ký form chưa tạo tài khoản
     lich-on   hôm nay (giờ VN) có buổi ôn theo lịch mà chưa xong
     phan-yeu  bài quiz gần nhất trong 7 ngày dưới 80%
 Chạy lại cùng ngày không gửi trùng (mỗi người một thư mỗi loại mỗi ngày). Gmail trong bảng report_exclude
@@ -29,14 +32,46 @@ from datetime import datetime, timedelta, timezone
 VN = timezone(timedelta(hours=7))
 
 
-def recipients(kind: str) -> list[dict]:
+def recipients(kind: str, form_csv: str | None = None) -> list[dict]:
     from supabase_client import supabase
 
     if kind == "chua-hoc":
-        rows = supabase.table("report_chua_hoc_buoi_1").select("email,so_mon,so_gio_tu_luc_nhan").execute().data or []
-        return [{"email": r["email"], "so_mon": r.get("so_mon") or 0,
-                 "note": f"{'chưa tạo môn' if not r.get('so_mon') else 'có môn, chưa xong buổi 1'}, nhận thử {r.get('so_gio_tu_luc_nhan')} giờ trước"}
-                for r in rows if r.get("email")]
+        # Mọi tài khoản chưa học xong buổi 1 (chưa mua gói, không tính nhóm / test trong report_exclude), chia 3 nhóm:
+        #   dung_thu  đang dùng thử        -> thư nhắc tạo môn / học buổi 1
+        #   co_ma     có mã thử chưa nhập  -> thư nhắc nhập mã (mã nằm trong thư cũ, không tạo mã mới)
+        #   chua_co_ma chưa có mã nào      -> gửi thư mời kèm mã dùng thử (vì không có mã thì không học được)
+        people = (
+            supabase.table("report_people").select("user_id,email,trial_used_at,purchases")
+            .is_("buoi1_xong_at", "null").execute().data or []
+        )
+        people = [p for p in people if p.get("email") and not (p.get("purchases") or 0)]
+        emails = [p["email"] for p in people]
+        pending = set()
+        if emails:
+            codes = (
+                supabase.table("trial_codes").select("email,expires_at").in_("email", emails)
+                .is_("used_by", "null").execute().data or []
+            )
+            now = datetime.now(timezone.utc).isoformat()
+            pending = {(c.get("email") or "").lower() for c in codes if (c.get("expires_at") or "") > now}
+        plans = Counter()
+        ids = [p["user_id"] for p in people]
+        if ids:
+            for row in supabase.table("exam_plans").select("user_id").in_("user_id", ids).execute().data or []:
+                plans[str(row["user_id"])] += 1
+        out = []
+        for p in people:
+            email = p["email"].lower()
+            if p.get("trial_used_at"):
+                group, note = "dung_thu", ("chưa tạo môn" if not plans[p["user_id"]] else "có môn, chưa xong buổi 1")
+            elif email in pending:
+                group, note = "co_ma", "có mã thử nhưng chưa nhập"
+            else:
+                group, note = "chua_co_ma", "chưa có mã thử, sẽ gửi kèm mã mới"
+            out.append({"email": email, "so_mon": plans[p["user_id"]], "nhom": group, "note": note})
+        if form_csv:
+            out += form_people(form_csv, {p["email"].lower() for p in people})
+        return out
     if kind == "phan-yeu":
         rows = supabase.table("report_quiz_duoi_80").select("email,diem_phan_tram,mon").execute().data or []
         return [{"email": r["email"], "diem_phan_tram": r.get("diem_phan_tram"),
@@ -54,6 +89,41 @@ def recipients(kind: str) -> list[dict]:
     people = supabase.table("report_people").select("user_id,email").in_("user_id", list(counts)).execute().data or []
     return [{"email": p["email"], "so_buoi": counts[p["user_id"]], "note": f"{counts[p['user_id']]} buổi hôm nay"}
             for p in people if p.get("email")]
+
+
+def form_people(path: str, listed: set[str]) -> list[dict]:
+    """Người trong file form chưa có tài khoản (07/12/2026): còn mã thì nhắc nhập mã, chưa có / hết hạn thì gửi mã mới.
+    Người đã có tài khoản thì đã nằm trong danh sách phía trên (hoặc đã học xong buổi 1 / đã mua gói: bỏ qua)."""
+    from send_trial_codes import read_people
+    from supabase_client import supabase
+
+    rows, _ = read_people(path, None, None)
+    emails = sorted({(r.get("email") or "").lower() for r in rows if r.get("email")} - listed)
+    if not emails:
+        return []
+    have_account = set()
+    for chunk in range(0, len(emails), 100):
+        part = emails[chunk:chunk + 100]
+        for row in supabase.table("profiles").select("email").in_("email", part).execute().data or []:
+            have_account.add((row.get("email") or "").lower())
+        try:
+            for row in supabase.table("report_exclude").select("email").in_("email", part).execute().data or []:
+                have_account.add((row.get("email") or "").lower())  # nhóm / test: bỏ qua
+        except Exception:
+            pass
+    codes = supabase.table("trial_codes").select("email,expires_at,used_by").in_("email", emails).execute().data or []
+    now = datetime.now(timezone.utc).isoformat()
+    pending = {(c.get("email") or "").lower() for c in codes if not c.get("used_by") and (c.get("expires_at") or "") > now}
+    used = {(c.get("email") or "").lower() for c in codes if c.get("used_by")}
+    out = []
+    for email in emails:
+        if email in have_account or email in used:
+            continue
+        if email in pending:
+            out.append({"email": email, "so_mon": 0, "nhom": "co_ma", "note": "form, chưa tạo tài khoản, mã còn hạn"})
+        else:
+            out.append({"email": email, "so_mon": 0, "nhom": "chua_co_ma", "note": "form, chưa có mã, sẽ gửi mã mới"})
+    return out
 
 
 def names_for(emails: list[str]) -> dict[str, str]:
@@ -91,6 +161,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--web", help="địa chỉ web thật cho link trong thư, ví dụ https://starlyweb.onrender.com")
     parser.add_argument("--xem-thu", help="lưu thư mẫu ra file .html để xem, không gửi")
     parser.add_argument("--chi-gui", help="chỉ gửi cho Gmail này (phải có trong danh sách), để thử")
+    parser.add_argument("--form", help="file CSV form đăng ký: nhắc cả người trong form chưa tạo tài khoản (chỉ với chua-hoc)")
+    parser.add_argument("--chi-form", action="store_true", help="chỉ gửi cho người có trong file --form (bỏ các tài khoản ngoài form)")
+    parser.add_argument("--bo", default="", help="bỏ qua các Gmail này, cách nhau bằng dấu phẩy (ví dụ tài khoản của nhóm)")
     args = parser.parse_args(argv)
 
     if args.web:
@@ -105,9 +178,20 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     campaign = f"nhac-{args.loai}-{datetime.now(VN):%d%m}"  # bắt đầu bằng "nhac" để tính H4
-    people = recipients(args.loai)
+    people = recipients(args.loai, args.form if args.loai == "chua-hoc" else None)
     if args.chi_gui:
         people = [p for p in people if p["email"].lower() == args.chi_gui.strip().lower()]
+    if args.chi_form:
+        if not args.form:
+            print("! --chi-form cần đi kèm --form form.csv")
+            return 1
+        from send_trial_codes import read_people
+
+        form_emails = {(r.get("email") or "").lower() for r in read_people(args.form, None, None)[0]}
+        people = [p for p in people if p["email"].lower() in form_emails]
+    skip = {item.strip().lower() for item in (args.bo or "").split(",") if item.strip()}
+    if skip:
+        people = [p for p in people if p["email"].lower() not in skip]
     sent_before = already_sent(campaign)
     names = names_for([p["email"] for p in people])
 
@@ -131,6 +215,22 @@ def main(argv: list[str] | None = None) -> int:
             continue
         if args.thu:
             print(label)
+            continue
+        if person.get("nhom") == "chua_co_ma":
+            # Chưa có mã: gửi thư mời kèm mã dùng thử 14 ngày (giống send_trial_codes), tính vào đợt nhắc này
+            from send_trial_codes import deadline, sample_links, send_one
+
+            samples = sample_links(["phapluatdaicuongc1.pdf=Pháp luật đại cương – Chương 1",
+                                    "phapluatdaicuongc2.pdf=Pháp luật đại cương – Chương 2"], app_url)
+            result = send_one({"email": email, "name": names.get(email, "")}, deadline(14), False, samples,
+                              "https://www.facebook.com/share/v/153RrAwh4GJ/", campaign)
+            if result.startswith("v"):
+                sent += 1
+            elif result.startswith("x"):
+                failed += 1
+            else:
+                skipped += 1
+            print(f"{label}  {result}")
             continue
         track = new_send(email, campaign)
         try:
