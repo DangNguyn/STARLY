@@ -16,6 +16,7 @@ import { getMainTopicTitle } from "@/lib/content-titles";
 import StudyDayPicker from "@/components/study-day-picker";
 import PlanOverviewCards from "@/components/plan-overview-cards";
 import MaterialDropzone, { fileKey } from "@/components/material-dropzone";
+import { TRIAL_LIMITS, WALLET_EVENT, fetchWallet, type Wallet } from "@/lib/billing";
 import {
   CreatePlanHero,
   FocusChapterChips,
@@ -114,7 +115,6 @@ type ApiResponse<T> = {
 };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
-const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [
   ".pdf",
   ".doc",
@@ -269,6 +269,30 @@ export default function StudyPlansPage() {
   const [isScheduleConfirmed, setIsScheduleConfirmed] = useState(false);
   // Tài liệu của môn: thứ tự trong danh sách = thứ tự học
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  // Bản dùng thử (07/12/2026): môn mới chỉ 1 file, tối đa 20 MB và 30 trang, tối đa 5 buổi (khớp backend billing.TRIAL_LIMITS)
+  const [wallet, setWallet] = useState<Wallet | null>(null);
+  useEffect(() => {
+    let active = true;
+    fetchWallet()
+      .then((current) => {
+        if (active && current) setWallet(current);
+      })
+      .catch(() => undefined);
+    const onWallet = (event: Event) => {
+      const next = (event as CustomEvent<Wallet>).detail;
+      if (next) setWallet(next);
+    };
+    window.addEventListener(WALLET_EVENT, onWallet);
+    return () => {
+      active = false;
+      window.removeEventListener(WALLET_EVENT, onWallet);
+    };
+  }, []);
+  const onTrial = Boolean(wallet?.trial);
+  const trialLimits = wallet?.trial_limits || TRIAL_LIMITS;
+  const fileLimits = onTrial
+    ? { files: trialLimits.files, mb: trialLimits.file_mb, pages: trialLimits.pages, filePages: trialLimits.pages, sessions: trialLimits.sessions }
+    : { files: 5, mb: 50, pages: 300, filePages: 100, sessions: Infinity };
   const [fileInputKey, setFileInputKey] = useState(0);
 
   // Cách chia kế hoạch + AI nhận diện chương (chỉ chạy khi bấm "Xem kế hoạch dự kiến")
@@ -638,8 +662,10 @@ export default function StudyPlansPage() {
       return tx("Định dạng tài liệu không được hỗ trợ. Vui lòng chọn PDF, DOC, DOCX, PPT hoặc PPTX.");
     }
 
-    if (file.size > MAX_FILE_SIZE) {
-      return tx("Tài liệu vượt quá giới hạn 50 MB.");
+    if (file.size > fileLimits.mb * 1024 * 1024) {
+      return onTrial
+        ? tx("Bản dùng thử chỉ nhận file tối đa {0} MB.", [fileLimits.mb])
+        : tx("Tài liệu vượt quá giới hạn 50 MB.");
     }
 
     if (file.size === 0) {
@@ -884,8 +910,13 @@ export default function StudyPlansPage() {
       setFeedback(tx("Tài liệu chưa vừa lịch học. Hãy bỏ bớt file hoặc chọn thêm ngày."), "error");
       return;
     }
-    if (totalPages !== null && totalPages > 300) {
-      setFeedback(tx("Môn này có {0} trang có chữ, vượt mức 300 trang. Hãy bỏ bớt file.", [totalPages]), "error");
+    if (totalPages !== null && totalPages > fileLimits.pages) {
+      setFeedback(
+        onTrial
+          ? tx("Bản dùng thử tối đa {0} trang, file này có {1} trang có chữ. Hãy chọn file ngắn hơn hoặc mua gói môn.", [fileLimits.pages, totalPages])
+          : tx("Môn này có {0} trang có chữ, vượt mức 300 trang. Hãy bỏ bớt file.", [totalPages]),
+        "error",
+      );
       return;
     }
 
@@ -1344,7 +1375,7 @@ export default function StudyPlansPage() {
     return Math.round(diff / 86_400_000);
   }, [today, examDate]);
   const fit = isScheduleConfirmed
-    ? checkFit(totalChars, selectedStudyDates.length, Number(dailyHours), daysToExam ?? Infinity)
+    ? checkFit(totalChars, selectedStudyDates.length, Number(dailyHours), daysToExam ?? Infinity, onTrial ? fileLimits.sessions : undefined)
     : null;
 
   const estimatedStudyDays = useMemo(() => {
@@ -1654,6 +1685,10 @@ export default function StudyPlansPage() {
                 validate={validateFile}
                 fileStatus={fileOutlineStatus}
                 totalPages={totalPages}
+                maxFiles={fileLimits.files}
+                maxTotalPages={fileLimits.pages}
+                maxMb={fileLimits.mb}
+                maxFilePages={fileLimits.filePages}
                 showTips={false}
                 onChange={changeFiles}
                 // Lỗi file đã hiện ngay dưới khu tải lên, chỉ xóa thông báo cũ ở cuối form
@@ -1780,7 +1815,7 @@ export default function StudyPlansPage() {
         reviewDayCount={reviewDayCount}
         dailyHours={Number(dailyHours)}
         outline={outline}
-        maxSessions={sessionCap(selectedStudyDates.length)}
+        maxSessions={Math.min(fileLimits.sessions, sessionCap(selectedStudyDates.length))}
         focus={focusChapters}
         capacity={capacityCheck}
         onRaiseHours={(hours) => setDailyHours(String(hours))}
