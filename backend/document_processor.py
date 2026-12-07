@@ -208,7 +208,26 @@ def _extract_pptx_content(file_path: str):
     return pages
 
 
+# Máy chủ Render chỉ có 512 MB RAM (07/12/2026: báo "exceeded its memory limit" lúc 21:05 khi vài người cùng
+# chọn file). Đọc PDF / Word / PowerPoint nhiều ảnh tốn bộ nhớ, nên chỉ cho đọc lần lượt từng file một,
+# đọc xong dọn bộ nhớ ngay. Người đến sau chờ vài giây thay vì làm sập máy chủ của mọi người.
+import gc
+import threading
+
+_EXTRACT_SLOT = threading.BoundedSemaphore(int(os.getenv("DOC_PARSE_CONCURRENCY", "1")))
+
+
 def extract_text(file_path: str):
+    acquired = _EXTRACT_SLOT.acquire(timeout=180)
+    try:
+        return _extract_text(file_path)
+    finally:
+        if acquired:
+            _EXTRACT_SLOT.release()
+        gc.collect()
+
+
+def _extract_text(file_path: str):
     """
     Trích xuất văn bản từ PDF, DOC, DOCX, PPT và PPTX.
     Trả về danh sách nội dung kèm số trang hoặc số slide.

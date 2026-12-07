@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IconX } from "@/components/icons";
 import { tx } from "@/lib/i18n";
-import { closeNps, dismissNps, npsGroup, openNps, refreshNps, shareUrl, submitNps, useNps, type NpsSubject } from "@/lib/nps";
+import { closeNps, dismissNps, npsGroup, openNps, refreshNps, shareUrl, submitNps, submitShare, useNps, type NpsSubject } from "@/lib/nps";
 
 /*
  * Popup khi HOÀN THÀNH MÔN (demo duyệt 02/12/2026): đánh giá môn + NPS + "đóng góp tài liệu cho cộng đồng STARLY".
@@ -128,6 +128,8 @@ function SurveyModal({ subject: initialSubject, onLater, onDone }: { subject: Np
   // Giữ môn lúc mở: gửi xong máy chủ có thể chuyển sang môn khác, popup vẫn nói về môn này
   const [subject] = useState(initialSubject);
   const askShare = Boolean(subject?.can_share);
+  // Đã đánh giá ở môn trước: môn này chỉ hỏi có đóng góp tài liệu không
+  const shareOnly = Boolean(subject?.share_only);
   const [share, setShare] = useState<boolean | null>(null);
   const [contributed, setContributed] = useState(false);
   const [csat, setCsat] = useState(0);
@@ -157,12 +159,18 @@ function SurveyModal({ subject: initialSubject, onLater, onDone }: { subject: Np
     setScore(value);
   };
 
-  const ready = Boolean(csat) && score >= 0 && (!askShare || share !== null);
+  const ready = shareOnly ? share !== null : Boolean(csat) && score >= 0 && (!askShare || share !== null);
   const send = async () => {
     if (!ready) return;
     setBusy(true);
     setError("");
     try {
+      if (shareOnly && subject) {
+        const result = await submitShare(subject.exam_plan_id, Boolean(share));
+        setContributed(Boolean(result?.contributed));
+        setSent(-1);
+        return;
+      }
       const result = await submitNps({
         csat,
         score,
@@ -187,7 +195,7 @@ function SurveyModal({ subject: initialSubject, onLater, onDone }: { subject: Np
     window.setTimeout(() => setHint(false), 1800);
   };
 
-  const sentGroup = sent === null ? null : npsGroup(sent);
+  const sentGroup = sent === null || sent < 0 ? null : npsGroup(sent);
   const link = shareUrl();
 
   return (
@@ -234,12 +242,18 @@ function SurveyModal({ subject: initialSubject, onLater, onDone }: { subject: Np
                       : tx("Xong môn {0} rồi!", [subject.name])}
                 </h2>
                 <p className="text-[13.5px] text-[var(--sp-text-2)]">
-                  {askShare ? tx("3 câu hỏi nhanh, chưa tới 1 phút.") : tx("2 câu hỏi nhanh, chưa tới 30 giây. Góp ý của bạn giúp app tốt hơn.")}
+                  {shareOnly
+                    ? tx("1 câu hỏi nhanh.")
+                    : askShare
+                      ? tx("3 câu hỏi nhanh, chưa tới 1 phút.")
+                      : tx("2 câu hỏi nhanh, chưa tới 30 giây. Góp ý của bạn giúp app tốt hơn.")}
                 </p>
               </div>
             </div>
 
             <div className="flex flex-col gap-[18px] px-5 pb-5 pt-[18px]">
+              {!shareOnly && (
+              <>
               <section>
                 <p id="nps-q1" className="mb-2.5 text-[15px] font-bold text-[var(--sp-ink)]">
                   {subject ? tx("1. Bạn thấy học môn {0} với Starly thế nào?", [subject.name]) : tx("1. Bạn thấy học với Starly thế nào?")}
@@ -336,10 +350,13 @@ function SurveyModal({ subject: initialSubject, onLater, onDone }: { subject: Np
                 </section>
               )}
 
+              </>
+              )}
+
               {askShare && subject && (
                 <section className="rounded-[18px] border-2 border-dashed border-[var(--sp-pink)] bg-[var(--sp-pink-bg)] p-3.5">
                   <p id="nps-q3" className="text-[15px] font-bold text-[var(--sp-ink)]">
-                    {tx("3. Bạn có muốn đóng góp tài liệu cho cộng đồng STARLY không?")}
+                    {shareOnly ? tx("Bạn có muốn đóng góp tài liệu cho cộng đồng STARLY không?") : tx("3. Bạn có muốn đóng góp tài liệu cho cộng đồng STARLY không?")}
                   </p>
                   <p className="mb-2.5 mt-0.5 text-[13px] leading-snug text-[var(--sp-text-2)]">
                     {tx("Nhóm Starly dùng phần đã soạn của môn {0} để làm gói ôn sẵn cho các bạn học sau.", [subject.name])}
@@ -398,10 +415,10 @@ function SurveyModal({ subject: initialSubject, onLater, onDone }: { subject: Np
                   onClick={send}
                   className="flex h-12 flex-1 items-center justify-center rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] text-[15px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
                 >
-                  {busy ? tx("Đang gửi...") : tx("Gửi đánh giá")}
+                  {busy ? tx("Đang gửi...") : shareOnly ? tx("Gửi") : tx("Gửi đánh giá")}
                 </button>
               </div>
-              <p className="-mt-1.5 text-center text-[12px] text-[var(--sp-muted)]">{askShare ? tx("Trả lời đủ 3 câu để gửi. Câu trả lời chỉ dùng để cải thiện Starly.") : tx("Chọn đủ 2 câu để gửi. Câu trả lời chỉ dùng để cải thiện Starly.")}</p>
+              <p className="-mt-1.5 text-center text-[12px] text-[var(--sp-muted)]">{shareOnly ? tx("Chọn Có hoặc Không để gửi.") : askShare ? tx("Trả lời đủ 3 câu để gửi. Câu trả lời chỉ dùng để cải thiện Starly.") : tx("Chọn đủ 2 câu để gửi. Câu trả lời chỉ dùng để cải thiện Starly.")}</p>
             </div>
           </>
         ) : (
@@ -415,6 +432,7 @@ function SurveyModal({ subject: initialSubject, onLater, onDone }: { subject: Np
                 {tx("Tài liệu môn {0} đã được lưu để nhóm Starly làm gói ôn sẵn cho các bạn học sau.", [subject.name])}
               </p>
             )}
+            {sentGroup && (
             <p className="max-w-[420px] text-[14.5px] leading-relaxed text-[var(--sp-text-2)]">
               {sentGroup === "promoter"
                   ? tx("Rất vui vì bạn thích Starly. Nếu có bạn bè đang ôn thi, rủ họ học cùng nhé!")
@@ -422,6 +440,7 @@ function SurveyModal({ subject: initialSubject, onLater, onDone }: { subject: Np
                     ? tx("Góp ý của bạn đã được ghi lại. Mình sẽ cải thiện để môn học sau tốt hơn.")
                     : tx("Xin lỗi vì trải nghiệm chưa như mong đợi. Mình sẽ đọc kỹ góp ý của bạn và sửa sớm.")}
             </p>
+            )}
             {sentGroup === "promoter" && link && (
               <div className="mt-1.5 w-full max-w-[420px] rounded-2xl border-2 border-dashed border-[var(--sp-pink)] bg-[var(--sp-pink-bg)] px-3.5 py-3 text-left">
                 <b className="text-[14px] text-[var(--sp-pink-dark)]">{tx("Rủ bạn cùng học")}</b>

@@ -127,6 +127,16 @@ def status_for(user_id: str) -> dict:
     # Mỗi tài khoản chỉ trả lời khảo sát một lần (07/12/2026): đã gửi rồi thì không hỏi lại,
     # kể cả góp ý chung hay môn khác. NPS trong báo cáo vì vậy đếm theo người, không trùng.
     if submitted_any:
+        # Đã đánh giá rồi: môn học xong sau đó chỉ hỏi câu đóng góp tài liệu (không hỏi lại điểm số)
+        ask = [(i, item) for i, item in pending if item.get("source") != "study_pack"]
+        if ask and not locked:
+            index, subject = ask[-1]
+            row = rows.get(subject["exam_plan_id"]) or {}
+            dismissed = int(row.get("dismiss_count") or 0)
+            next_ask = _parse_time(row.get("next_ask_at"))
+            due = dismissed < MAX_DISMISS and (next_ask is None or next_ask <= _now())
+            view = {**_subject_view(subject, index == 0), "share_only": True}
+            return {"eligible": True, "submitted": True, "due": due, "subject": view}
         return {"eligible": False, "submitted": True, "due": False, "subject": None}
     if pending and not locked:
         index, subject = pending[-1]
@@ -204,6 +214,8 @@ def nps_submit(answer: NpsAnswer):
     if any(item.get("submitted_at") for item in all_rows.values()):
         return {"data": status_for(user_id)}  # đã trả lời (môn này, môn khác hoặc góp ý chung): giữ câu trả lời đầu
     share = bool(answer.share) if subject and subject.get("source") != "study_pack" and answer.share is not None else None
+    if share is None and row and row.get("share") is not None:
+        share = row.get("share")  # đã đồng ý / từ chối lúc tạo môn: khảo sát không hỏi lại thì giữ nguyên
     tags = [tag.strip()[:60] for tag in answer.tags if tag and tag.strip()]
     payload = {
         "user_id": user_id,
@@ -311,8 +323,25 @@ def collect_materials(user_id: str, exam_plan_id: str) -> dict:
             "sessions": len(sessions),
             "flashcards": len(flashcards),
             "mindmap_chapters": len(mindmap),
+            # File gốc vẫn nằm trên Supabase Storage (kho study-materials); ghi lại đường dẫn để soạn gói ôn
+            "files": _plan_files(user_id, exam_plan_id),
         },
     }
+
+
+def _plan_files(user_id: str, exam_plan_id: str) -> list[dict]:
+    try:
+        rows = (
+            supabase.table("study_materials").select("file_name, storage_path, file_size_bytes")
+            .eq("exam_plan_id", exam_plan_id).eq("user_id", user_id).execute().data or []
+        )
+    except Exception:
+        return []
+    return [
+        {"name": row.get("file_name"), "storage_path": row.get("storage_path"), "bytes": row.get("file_size_bytes")}
+        for row in rows
+        if row.get("storage_path") and not str(row.get("storage_path")).startswith("study-packs/")
+    ]
 
 
 def save_contribution(user_id: str, exam_plan_id: str) -> dict:
@@ -327,6 +356,50 @@ def save_contribution(user_id: str, exam_plan_id: str) -> dict:
     }
     supabase.table(CONTRIB).upsert(row, on_conflict="user_id,exam_plan_id").execute()
     return row
+
+
+# ============================================================
+# Hỏi đóng góp tài liệu cho môn học xong sau này (07/12/2026)
+# ============================================================
+# Khảo sát đánh giá chỉ hỏi 1 lần mỗi tài khoản. Môn học xong sau đó vẫn hiện popup ngắn chỉ hỏi câu
+# "Bạn có muốn đóng góp tài liệu cho cộng đồng STARLY không?" (share_only).
+
+class ShareAnswer(BaseModel):
+    exam_plan_id: str = Field(max_length=64)
+    share: bool = False
+
+
+@router.post("/share")
+def share_submit(answer: ShareAnswer):
+    user_id = current_user_id()
+    done = completed_subjects(user_id)
+    subject = next((item for item in done if item["exam_plan_id"] == answer.exam_plan_id), None)
+    if not subject:
+        raise HTTPException(status_code=400, detail="Học xong môn này rồi hãy trả lời nhé.")
+    if subject.get("source") == "study_pack":
+        return {"data": {**status_for(user_id), "contributed": False}}
+    row = _rows(user_id).get(answer.exam_plan_id)
+    if row and row.get("submitted_at"):
+        return {"data": {**status_for(user_id), "contributed": False}}  # đã trả lời rồi: giữ câu đầu
+    payload = {
+        "user_id": user_id,
+        "exam_plan_id": answer.exam_plan_id,
+        "subject": subject["name"],
+        "first_subject": False,
+        "share": bool(answer.share),
+        "dismiss_count": int((row or {}).get("dismiss_count") or 0),
+        "submitted_at": _now().isoformat(),
+        "updated_at": _now().isoformat(),
+    }
+    supabase.table(TABLE).upsert(payload, on_conflict="user_id,exam_plan_id").execute()
+    contributed = False
+    if answer.share:
+        try:
+            save_contribution(user_id, answer.exam_plan_id)
+            contributed = True
+        except Exception as error:
+            log.warning("Không lưu được tài liệu đóng góp môn %s: %s", answer.exam_plan_id, error)
+    return {"data": {**status_for(user_id), "contributed": contributed}}
 
 
 @router.get("/contributions")

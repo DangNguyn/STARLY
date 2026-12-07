@@ -76,7 +76,7 @@ export default function MaterialDropzone({
     for (const next of incoming) {
       const validationError = validate(next);
       if (validationError) problems.push(`${next.name}: ${validationError}`);
-      else if (keys.has(fileKey(next))) problems.push(tx("File trùng: {0}", [next.name]));
+      else if (keys.has(fileKey(next))) continue; // chọn lại đúng file đã có trong danh sách: bỏ qua, không báo lỗi
       else if (files.length + added.length >= maxFiles) problems.push(tx("Tối đa {0} file mỗi môn, đã bỏ {1}", [maxFiles, next.name]));
       else {
         keys.add(fileKey(next));

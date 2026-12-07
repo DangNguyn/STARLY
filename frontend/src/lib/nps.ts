@@ -7,7 +7,7 @@ import { useSyncExternalStore } from "react";
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 /* Môn vừa hoàn thành cần đánh giá; null = góp ý chung (mở từ menu tài khoản) */
-export type NpsSubject = { exam_plan_id: string; name: string; first: boolean; can_share: boolean };
+export type NpsSubject = { exam_plan_id: string; name: string; first: boolean; can_share: boolean; share_only?: boolean };
 export type NpsStatus = { eligible: boolean; submitted: boolean; due: boolean; subject?: NpsSubject | null; contributed?: boolean };
 export type NpsAnswer = { csat: number; score: number; tags: string[]; comment: string; exam_plan_id?: string; share?: boolean };
 
@@ -57,7 +57,7 @@ export async function refreshNps(): Promise<NpsStatus | null> {
 export function openNps() {
   // Hỏi lại máy chủ trước khi mở: đã gửi đánh giá rồi (ở popup môn học hay ở nơi khác) thì không mở lần nữa
   void refreshNps().then((latest) => {
-    if (latest && (latest.submitted || !latest.eligible)) return;
+    if (latest && (!latest.eligible || (latest.submitted && !latest.subject?.share_only))) return;
     set({ open: true });
   });
 }
@@ -73,6 +73,13 @@ export async function dismissNps() {
   } catch {
     // Không lưu được lần tắt: lần sau vào trang chủ có thể hỏi lại, không sao
   }
+}
+
+/* Môn học xong sau lần đánh giá đầu: chỉ hỏi có đóng góp tài liệu không */
+export async function submitShare(exam_plan_id: string, share: boolean): Promise<NpsStatus> {
+  const status = await call("/share", { exam_plan_id, share });
+  set({ status });
+  return status;
 }
 
 export async function submitNps(answer: NpsAnswer): Promise<NpsStatus> {

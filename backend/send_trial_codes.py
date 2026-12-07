@@ -133,7 +133,7 @@ def sample_links(names: list[str], app_url: str) -> list[tuple[str, str]] | None
 
 
 def send_one(person: dict, expires: datetime, resend: bool, samples: list[tuple[str, str]] | None = None, guide: str | None = None,
-             campaign: str = "dung-thu") -> str:
+             campaign: str = "dung-thu", show_code: bool = False) -> str:
     from billing import TRIALS, hash_code
     from billing_mail import send_trial_code
     from supabase_client import supabase
@@ -163,7 +163,9 @@ def send_one(person: dict, expires: datetime, resend: bool, samples: list[tuple[
         drop_send(track)
         return f"x LỖI gửi thư: {error}"
     supabase.table(TRIALS).update({"sent_at": now.isoformat()}).eq("code_hash", hash_code(code)).execute()
-    return "v đã gửi"
+    # Mã chỉ lưu dạng mã hoá trên Supabase, không xem lại được. --hien-ma in mã ra màn hình ngay lúc gửi
+    # để nhóm nhắn trực tiếp cho người cần hỗ trợ (đừng dán mã vào nhóm chat công khai).
+    return f"v đã gửi · MÃ: {code}" if show_code else "v đã gửi"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -185,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--huong-dan", "--facebook", dest="huong_dan",
                         help="link bài viết Facebook ra mắt / hướng dẫn nhập mã (bắt đầu bằng https://)")
     parser.add_argument("--xem-thu", help="chỉ lưu thư mẫu ra file .html để xem, không tạo mã, không gửi")
+    parser.add_argument("--hien-ma", action="store_true", help="in mã vừa tạo ra màn hình (để nhắn trực tiếp cho người cần hỗ trợ)")
     parser.add_argument("--dot", default="dung-thu", help="tên đợt gửi để xem báo cáo mở thư riêng, ví dụ ra-mat-0712")
     args = parser.parse_args(argv)
 
@@ -247,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.thu:
             print(label)
             continue
-        result = send_one(person, expires, args.gui_lai, samples, args.huong_dan, args.dot)
+        result = send_one(person, expires, args.gui_lai, samples, args.huong_dan, args.dot, args.hien_ma)
         sent += result.startswith("v")
         failed += result.startswith("x")
         print(f"{label}  {result}")

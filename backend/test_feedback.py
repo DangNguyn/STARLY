@@ -184,6 +184,7 @@ assert fb("p1")["score"] == 9
 # 7. Mỗi tài khoản chỉ trả lời một lần (07/12/2026): xong môn thứ 2 không hỏi lại, góp ý chung cũng không
 db.tables["study_sessions"][2].update(status="completed", completed_at="2026-11-25")
 s = status()
+# Môn thứ 2 là gói ôn soạn sẵn: không hỏi đóng góp, không hỏi lại đánh giá
 assert not s["due"] and not s["eligible"] and s["submitted"] and s["subject"] is None
 feedback.nps_submit(answer(exam_plan_id="p2", share=True))
 feedback.nps_submit(answer())  # góp ý chung

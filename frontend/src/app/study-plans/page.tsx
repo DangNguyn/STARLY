@@ -920,6 +920,15 @@ export default function StudyPlansPage() {
       return;
     }
 
+    if (selectedFiles.length > fileLimits.files) {
+      setFeedback(
+        onTrial
+          ? tx("Bản dùng thử chỉ tạo môn với {0} file. Hãy bỏ bớt file hoặc mua gói môn.", [fileLimits.files])
+          : tx("Môn này tối đa {0} file. Hãy bỏ bớt file.", [fileLimits.files]),
+        "error",
+      );
+      return;
+    }
     const fileError = selectedFiles.map(validateFile).find(Boolean);
 
     if (fileError) {

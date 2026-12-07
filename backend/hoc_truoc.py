@@ -12,6 +12,10 @@ Cách chạy (trong thư mục backend, đã bật .venv, .env trỏ đúng Supa
     python hoc_truoc.py file.pdf --buoi 50             tài liệu cho gói môn (mặc định 5 buổi = bản dùng thử)
 
 Chạy lại với file đã học thì không tốn gì (lấy luôn kết quả đã lưu).
+
+File gốc cũng được lưu lên Supabase Storage (kho study-materials, thư mục pack-sources/) để nhóm giữ lại
+tài liệu dùng soạn gói ôn sẵn (ví dụ Lịch sử Đảng). Danh sách xem ở bảng doc_library, các dòng kind = "source".
+Thêm --khong-luu-file nếu không muốn lưu file gốc.
 """
 
 from __future__ import annotations
@@ -32,6 +36,35 @@ def chunks_of(path: str) -> tuple[list[dict], int]:
             chunks.append({"chunk_index": index, "content": content, "page_number": page["page_number"]})
             index += 1
     return chunks, count_text_pages(pages)
+
+
+def save_source(path: str, pages: int, chars: int) -> str | None:
+    """Lưu file gốc lên Storage + ghi một dòng vào doc_library (kind "source"). Trả về đường dẫn trên Storage."""
+    import hashlib
+    import mimetypes
+    import re
+    import unicodedata
+    from datetime import datetime, timezone
+
+    import doc_library
+    from supabase_client import supabase
+
+    data = open(path, "rb").read()
+    digest = hashlib.sha256(data).hexdigest()
+    name = os.path.basename(path)
+    base, ext = os.path.splitext(name)
+    slug = unicodedata.normalize("NFKD", base.replace("đ", "d").replace("Đ", "D")).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", slug).strip("-")[:60] or "tai-lieu"
+    storage_path = f"pack-sources/{digest[:12]}-{slug}{ext.lower()}"
+    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    supabase.storage.from_("study-materials").upload(
+        storage_path, data, file_options={"content-type": mime, "upsert": "true"}
+    )
+    doc_library.put(f"source:{digest}", {
+        "file_name": name, "storage_path": storage_path, "bytes": len(data), "pages": pages, "chars": chars,
+        "saved_at": datetime.now(timezone.utc).isoformat(),
+    })
+    return storage_path
 
 
 def prepare_session(topic: dict, chunks: list[dict], language: str) -> tuple[str, str]:
@@ -79,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("files", nargs="+", help="đường dẫn file PDF / Word / PowerPoint")
     parser.add_argument("--ngon-ngu", nargs="+", default=["vi"], choices=["vi", "en"], help="ngôn ngữ bài soạn (mặc định vi)")
     parser.add_argument("--buoi", type=int, default=None, help="trần số buổi (mặc định = bản dùng thử)")
+    parser.add_argument("--khong-luu-file", action="store_true", help="không lưu file gốc lên Supabase Storage")
     args = parser.parse_args(argv)
 
     from billing import TRIAL_LIMITS
@@ -107,6 +141,11 @@ def main(argv: list[str] | None = None) -> int:
             continue
         chars = sum(len(c["content"]) for c in chunks)
         print(f"  {pages} trang có chữ · {chars:,} ký tự · {size_mb:.1f} MB".replace(",", "."))
+        if not args.khong_luu_file:
+            try:
+                print(f"  v Đã lưu file gốc: study-materials/{save_source(path, pages, chars)}")
+            except Exception as error:
+                print(f"  ! Chưa lưu được file gốc lên Storage ({error}); AI vẫn học bình thường")
         if args.buoi is None and (pages > TRIAL_LIMITS["pages"] or size_mb > TRIAL_LIMITS["file_mb"]):
             print(f"  ! Vượt giới hạn bản dùng thử ({TRIAL_LIMITS['pages']} trang, {TRIAL_LIMITS['file_mb']} MB): người dùng thử sẽ không tải lên được.")
         for language in args.ngon_ngu:
