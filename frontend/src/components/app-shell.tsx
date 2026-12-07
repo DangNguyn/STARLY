@@ -30,6 +30,7 @@ import PurchaseGate from "@/components/purchase-gate";
 import { WALLET_EVENT, fetchWallet, type Wallet } from "@/lib/billing";
 import { startClickTracking, track } from "@/lib/track";
 import { captureSource, claimSource } from "@/lib/source";
+import { API_URL } from "@/lib/api";
 import type { ComponentType, SVGProps } from "react";
 import {
   IconCalendar,
@@ -193,6 +194,11 @@ function AppShellContent({
   useEffect(() => {
     captureSource();
   }, []);
+  // Đăng nhập xong: tài khoản chưa có cài đặt thông báo thì máy chủ tự bật thư nhắc học về Gmail đăng nhập
+  useEffect(() => {
+    if (!userId) return;
+    void fetch(`${API_URL}/api/notifications/default-on`, { method: "POST" }).catch(() => undefined);
+  }, [userId]);
   // Đăng nhập xong: gửi nguồn về máy chủ; nếu được mở dùng thử từ link thì tải lại ví (ẩn bảng chọn gói)
   useEffect(() => {
     if (!userId) return;

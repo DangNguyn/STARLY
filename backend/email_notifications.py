@@ -1150,9 +1150,33 @@ class SettingsUpdateRequest(BaseModel):
     streak_enabled: bool | None = None
 
 
+def ensure_default_on(user_id: str | None = None) -> dict:
+    """Tài khoản chưa từng có cài đặt thông báo (07/12/2026): bật sẵn thư nhắc học, gửi về Gmail đăng nhập.
+    Gmail đăng nhập Google đã được Google xác minh nên không cần nhập mã. Ai đã tự tắt thì giữ nguyên."""
+    from auth import current_user_email
+
+    user_id = user_id or _user_id()
+    with _LOCK:
+        stored = _load_one(user_id)
+    if stored:
+        return {**DEFAULT_SETTINGS, **stored}
+    email = (current_user_email() or "").strip().lower()
+    settings = dict(DEFAULT_SETTINGS)
+    if email and EMAIL_PATTERN.match(email):
+        settings.update({"email": email, "verified": True, "enabled": True, "disabled_reason": None})
+        save_settings(settings, user_id)
+    return settings
+
+
 @router.get("/settings")
 def get_notification_settings():
-    return {"data": public_settings(load_settings())}
+    return {"data": public_settings(ensure_default_on())}
+
+
+@router.post("/default-on")
+def notifications_default_on():
+    """Web gọi một lần sau khi đăng nhập: tài khoản mới tự bật thông báo."""
+    return {"data": public_settings(ensure_default_on())}
 
 
 @router.put("/settings")

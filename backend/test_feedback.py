@@ -115,7 +115,7 @@ def answer(**kw):
 
 
 def fb(plan):
-    return next(r for r in db.tables["subject_feedback"] if r["exam_plan_id"] == plan)
+    return next((r for r in db.tables["subject_feedback"] if r["exam_plan_id"] == plan), None)
 
 
 # Đã kích hoạt gói để trang chủ không khoá
@@ -181,12 +181,13 @@ assert feedback.my_contributions()["data"][0]["subject"] == "Kinh tế vi mô"
 feedback.nps_submit(answer(exam_plan_id="p1", score=2))
 assert fb("p1")["score"] == 9
 
-# 7. Môn thứ 2 (gói ôn soạn sẵn): "Hoàn thành môn học", không hỏi đóng góp
+# 7. Mỗi tài khoản chỉ trả lời một lần (07/12/2026): xong môn thứ 2 không hỏi lại, góp ý chung cũng không
 db.tables["study_sessions"][2].update(status="completed", completed_at="2026-11-25")
 s = status()
-assert s["due"] and s["subject"]["exam_plan_id"] == "p2" and s["subject"]["first"] is False and s["subject"]["can_share"] is False
+assert not s["due"] and not s["eligible"] and s["submitted"] and s["subject"] is None
 feedback.nps_submit(answer(exam_plan_id="p2", share=True))
-assert fb("p2")["share"] is None and len(db.tables["community_materials"]) == 1
+feedback.nps_submit(answer())  # góp ý chung
+assert fb("p2") is None and fb("general") is None and len(db.tables["community_materials"]) == 1
 
 # 8. Rút lại tài liệu: xoá nội dung
 feedback.withdraw_contribution("p1")

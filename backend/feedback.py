@@ -124,6 +124,10 @@ def status_for(user_id: str) -> dict:
     submitted_any = any(row.get("submitted_at") for row in rows.values())
     # Môn hoàn thành gần nhất chưa đánh giá
     pending = [(index, subject) for index, subject in enumerate(done) if not (rows.get(subject["exam_plan_id"]) or {}).get("submitted_at")]
+    # Mỗi tài khoản chỉ trả lời khảo sát một lần (07/12/2026): đã gửi rồi thì không hỏi lại,
+    # kể cả góp ý chung hay môn khác. NPS trong báo cáo vì vậy đếm theo người, không trùng.
+    if submitted_any:
+        return {"eligible": False, "submitted": True, "due": False, "subject": None}
     if pending and not locked:
         index, subject = pending[-1]
         row = rows.get(subject["exam_plan_id"]) or {}
@@ -195,9 +199,10 @@ def nps_submit(answer: NpsAnswer):
         if index < 0:
             raise HTTPException(status_code=400, detail="Học xong môn này rồi hãy đánh giá nhé.")
         subject, first = done[index], index == 0
-    row = _rows(user_id).get(plan_id)
-    if row and row.get("submitted_at"):
-        return {"data": status_for(user_id)}  # gửi trùng (bấm 2 lần): giữ câu trả lời đầu
+    all_rows = _rows(user_id)
+    row = all_rows.get(plan_id)
+    if any(item.get("submitted_at") for item in all_rows.values()):
+        return {"data": status_for(user_id)}  # đã trả lời (môn này, môn khác hoặc góp ý chung): giữ câu trả lời đầu
     share = bool(answer.share) if subject and subject.get("source") != "study_pack" and answer.share is not None else None
     tags = [tag.strip()[:60] for tag in answer.tags if tag and tag.strip()]
     payload = {

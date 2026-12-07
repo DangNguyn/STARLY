@@ -55,7 +55,11 @@ export async function refreshNps(): Promise<NpsStatus | null> {
 }
 
 export function openNps() {
-  set({ open: true });
+  // Hỏi lại máy chủ trước khi mở: đã gửi đánh giá rồi (ở popup môn học hay ở nơi khác) thì không mở lần nữa
+  void refreshNps().then((latest) => {
+    if (latest && (latest.submitted || !latest.eligible)) return;
+    set({ open: true });
+  });
 }
 
 export function closeNps() {
