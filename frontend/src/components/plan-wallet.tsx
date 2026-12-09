@@ -4,6 +4,7 @@ import StarlyModel from "@/components/starly-model";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { clearPromo, fetchPromo, pendingPromo, promoUntilText, type PromoStatus } from "@/lib/promo";
 import { usePathname, useRouter } from "next/navigation";
 import { COMMUNITY_FIRST, OPEN_PLANS_EVENT, beginSignOut, isPersonalPath, setPersonalLocked } from "@/lib/access";
 import { IconCheck, IconChevronLeft, IconX } from "@/components/icons";
@@ -66,6 +67,7 @@ export default function PlanWallet() {
   const [open, setOpen] = useState(false);
   const [modal, setModal] = useState<ModalState>(null);
   const [gain, setGain] = useState<Gain>(null);
+  const [promo, setPromo] = useState<PromoStatus | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   const reload = useCallback(
@@ -104,6 +106,29 @@ export default function PlanWallet() {
   useEffect(() => {
     setPersonalLocked(wallet ? Boolean(wallet.locked) : null);
   }, [wallet]);
+
+  // Mở web bằng mã QR có mã dùng thử chung (?ma=STARLY): tài khoản chưa kích hoạt thì về trang chủ,
+  // mở thẳng màn nhập mã với mã điền sẵn và số lượt còn lại. Đã kích hoạt rồi thì bỏ mã đã nhớ.
+  const promoChecked = useRef(false);
+  useEffect(() => {
+    if (!wallet || promoChecked.current) return;
+    const code = pendingPromo();
+    if (!code) return;
+    promoChecked.current = true;
+    if (!wallet.locked) {
+      clearPromo();
+      return;
+    }
+    void fetchPromo(code).then((status) => {
+      if (!status) {
+        clearPromo();
+        return;
+      }
+      setPromo(status);
+      setModal({ view: "redeem" });
+      if (pathname !== "/") router.replace("/");
+    });
+  }, [wallet, pathname, router]);
 
   // Nút "Ôn tập cá nhân" khi chưa kích hoạt: mở bảng gói
   useEffect(() => {
@@ -168,12 +193,13 @@ export default function PlanWallet() {
     ? createPortal(
         // Gắn thẳng vào <body>: thanh trên cùng có backdrop-blur nên "fixed" bên trong nó bị cắt
         <PlanModal
-          key="plan-modal"
+          key={promo ? "plan-modal-promo" : "plan-modal"}
           wallet={wallet}
           locked={locked}
           closable={closable}
           initialView={modal?.view ?? "plans"}
           addonFor={modal?.addonFor}
+          promo={promo}
           onClose={() => {
             if (!closable) return;
             setModal(null);
@@ -189,6 +215,10 @@ export default function PlanWallet() {
           onDone={() => {
             setModal(null);
             setOpen(true);
+            if (promo) {
+              clearPromo();
+              setPromo(null);
+            }
           }}
         />,
         document.body,
@@ -355,6 +385,7 @@ function PlanModal({
   closable = !locked,
   initialView,
   addonFor,
+  promo,
   onClose,
   onWallet,
   onDone,
@@ -365,6 +396,8 @@ function PlanModal({
   closable?: boolean;
   initialView: "plans" | "redeem";
   addonFor?: string;
+  /* Mã dùng thử chung từ mã QR (điền sẵn + "Còn N/100 lượt") */
+  promo?: PromoStatus | null;
   onClose: () => void;
   onWallet: (wallet: Wallet, gain: Gain) => void;
   onDone: () => void;
@@ -387,8 +420,9 @@ function PlanModal({
   const [addonRows, setAddonRows] = useState<ResultRow[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(promo?.code ?? "");
   const [codeError, setCodeError] = useState("");
+  const [promoLive, setPromoLive] = useState<PromoStatus | null>(promo ?? null);
   const [redeemed, setRedeemed] = useState<RedeemResult | null>(null);
   const [leaving, setLeaving] = useState(false);
   const router = useRouter();
@@ -517,6 +551,7 @@ function PlanModal({
       if (next) onWallet(next, { credits: result.added });
     } catch (err) {
       setCodeError(err instanceof Error ? err.message : tx("Có lỗi xảy ra, vui lòng thử lại."));
+      if (promoLive && value === promoLive.code) void fetchPromo(value).then((status) => status && setPromoLive(status));
     } finally {
       setBusy(false);
     }
@@ -533,7 +568,11 @@ function PlanModal({
   const idleCard = "border-[var(--sp-purple-deep)] bg-white shadow-[3px_3px_0_var(--sp-purple-deep)]";
   const title = view === "redeem" ? tx("Nhập mã kích hoạt") : tx("Chọn gói học");
   const subtitle =
-    view === "redeem"
+    view === "redeem" && promoLive && promoUntilText(promoLive)
+      ? tx("Chào mừng bạn đến Starly! Bấm Kích hoạt để dùng thử miễn phí đến hết ngày {0}.", [promoUntilText(promoLive)])
+      : view === "redeem" && promoLive
+      ? tx("Chào mừng bạn đến Starly! Bấm Kích hoạt để nhận {0} ngày dùng thử miễn phí.", [promoLive.trial_days])
+      : view === "redeem"
       ? tx("Mã gói đã mua hoặc mã dùng thử, {0} ký tự. Mỗi mã dùng một lần cho đúng tài khoản nhận mã.", [CODE_LENGTH])
       : tx("Mua theo môn. Thanh toán xong bạn nhận mã kích hoạt qua Gmail.");
   const unusedCodes = (wallet.codes ?? []).filter((item) => !item.used);
@@ -955,10 +994,35 @@ function PlanModal({
             )}
           </div>
         ) : (
-          <div className="grid gap-6 overflow-y-auto px-6 py-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className={`grid gap-6 overflow-y-auto px-6 py-6 ${promoLive ? "mx-auto w-full max-w-[560px]" : "lg:grid-cols-[minmax(0,1fr)_340px]"}`}>
             <section className="flex flex-col gap-3.5">
               {!redeemed ? (
                 <>
+                  {promoLive && (
+                    <div className="rounded-[18px] border-2 border-dashed border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] px-4 py-3">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                        <p className="text-[14px] font-bold text-[var(--sp-amber-dark)]">
+                          {tx("Mã dùng thử chung {0}", [promoLive.code])}
+                        </p>
+                        <p className={`text-[13.5px] font-extrabold ${promoLive.open ? "text-emerald-700" : "text-[var(--sp-red-dark)]"}`}>
+                          {promoLive.open ? tx("Còn {0}/{1} lượt", [promoLive.left, promoLive.max]) : tx("Đã hết lượt")}
+                        </p>
+                      </div>
+                      <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-white" aria-hidden="true">
+                        <div
+                          className={`h-full rounded-full ${promoLive.open ? "bg-[var(--sp-pink)]" : "bg-[var(--sp-red)]"}`}
+                          style={{ width: `${Math.round(((promoLive.max - promoLive.left) / Math.max(promoLive.max, 1)) * 100)}%` }}
+                        />
+                      </div>
+                      <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--sp-amber-dark)]">
+                        {promoLive.open && promoUntilText(promoLive)
+                          ? tx("Mã đã điền sẵn từ mã QR. Chỉ {0} tài khoản đầu tiên được dùng, mỗi tài khoản 1 lần, dùng thử đến hết ngày {1}.", [promoLive.max, promoUntilText(promoLive)])
+                          : promoLive.open
+                          ? tx("Mã đã điền sẵn từ mã QR. Chỉ {0} tài khoản đầu tiên được dùng, mỗi tài khoản 1 lần, {1} ngày dùng thử.", [promoLive.max, promoLive.trial_days])
+                          : tx("Mã này đã đủ người dùng. Bạn vẫn có thể chọn gói môn để học.")}
+                      </p>
+                    </div>
+                  )}
                   <label htmlFor="activation-code" className="text-[15px] font-bold text-[var(--sp-ink)]">
                     {tx("Mã kích hoạt ({0} ký tự)", [CODE_LENGTH])}
                   </label>
@@ -989,7 +1053,9 @@ function PlanModal({
                   >
                     {busy ? tx("Đang xử lý...") : tx("Kích hoạt")}
                   </button>
-                  <p className="text-[12.5px] leading-relaxed text-[var(--sp-muted)]">{tx("Không thấy thư? Xem thêm mục Quảng cáo hoặc Spam trong Gmail. Mã chỉ dùng được cho tài khoản đã mua.")}</p>
+                  {!promoLive && (
+                    <p className="text-[12.5px] leading-relaxed text-[var(--sp-muted)]">{tx("Không thấy thư? Xem thêm mục Quảng cáo hoặc Spam trong Gmail. Mã chỉ dùng được cho tài khoản đã mua.")}</p>
+                  )}
                 </>
               ) : (
                 <>
@@ -997,16 +1063,28 @@ function PlanModal({
                     <div className="h-[90px] w-[88px] shrink-0"><StarlyModel clip="Proud" /></div>
                     <div>
                       <p className="font-[family-name:var(--font-sp-display)] text-[24px] text-emerald-900">
-                        {redeemed.kind === "trial" ? tx("Đã kích hoạt dùng thử {0} ngày", [TRIAL_DAYS]) : tx("Đã kích hoạt {0}", [tx(redeemed.name ?? "")])}
+                        {redeemed.kind === "trial" && redeemed.promo ? tx("Đã kích hoạt dùng thử") : redeemed.kind === "trial" ? tx("Đã kích hoạt dùng thử {0} ngày", [TRIAL_DAYS]) : tx("Đã kích hoạt {0}", [tx(redeemed.name ?? "")])}
                       </p>
                       <p className="mt-1 text-[14.5px] leading-relaxed text-emerald-900">
                         {tx("Cộng {0} lượt tạo môn, bạn đang có {1} lượt. Dùng đến {2}.", [redeemed.added, redeemed.credits, formatDate(redeemed.expires_at)])}
                       </p>
                     </div>
                   </div>
+                  {redeemed.promo && (
+                    <p className="rounded-2xl border-2 border-[var(--sp-pink-line)] bg-[var(--sp-pink-bg)] px-4 py-3 text-[14px] font-bold text-[var(--sp-pink-dark)]">
+                      {tx("Bạn là người thứ {0}/{1} nhận mã {2}.", [redeemed.promo.rank, redeemed.promo.max, redeemed.promo.code])}
+                    </p>
+                  )}
                   {redeemed.kind === "trial" && (
                     <p className="rounded-2xl border-[1.5px] border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] px-4 py-3 text-[13.5px] leading-relaxed text-[var(--sp-amber-dark)]">
-                      {tx("Bản dùng thử: 1 môn, 1 file ≤ {0} MB, ≤ {1} trang, tối đa {2} buổi. Có AI soạn bài, quiz, làm lại, nhắc học. Không có flashcard và mindmap. Hết {3} ngày thì mua gói môn để học tiếp.", [
+                      {redeemed.promo
+                        ? tx("Bản dùng thử: 1 môn, 1 file ≤ {0} MB, ≤ {1} trang, tối đa {2} buổi. Có AI soạn bài, quiz, làm lại, nhắc học. Không có flashcard và mindmap. Dùng thử đến hết {3}, sau đó mua gói môn để học tiếp.", [
+                            TRIAL_LIMITS.file_mb,
+                            TRIAL_LIMITS.pages,
+                            TRIAL_LIMITS.sessions,
+                            formatDate(redeemed.expires_at),
+                          ])
+                        : tx("Bản dùng thử: 1 môn, 1 file ≤ {0} MB, ≤ {1} trang, tối đa {2} buổi. Có AI soạn bài, quiz, làm lại, nhắc học. Không có flashcard và mindmap. Hết {3} ngày thì mua gói môn để học tiếp.", [
                         TRIAL_LIMITS.file_mb,
                         TRIAL_LIMITS.pages,
                         TRIAL_LIMITS.sessions,
@@ -1024,6 +1102,7 @@ function PlanModal({
                 </>
               )}
             </section>
+{!promoLive && (
             <aside className="flex flex-col gap-2.5 rounded-[20px] border border-[var(--sp-line)] bg-[var(--sp-paper)] p-4">
               <p className="text-[14.5px] font-bold text-[var(--sp-ink)]">{tx("Mã của bạn")}</p>
               {(wallet.codes ?? []).length === 0 ? (
@@ -1044,6 +1123,7 @@ function PlanModal({
               )}
               <p className="text-[12px] leading-snug text-[var(--sp-muted)]">{tx("Mã đầy đủ nằm trong Gmail, ở đây chỉ hiện 2 ký tự cuối để tránh lộ mã.")}</p>
             </aside>
+            )}
           </div>
         )}
       </div>

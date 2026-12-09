@@ -83,6 +83,8 @@ export type RedeemResult = {
   added: number;
   credits: number;
   expires_at: string;
+  /* Nhập mã dùng thử chung (vd STARLY): người thứ mấy / còn bao nhiêu lượt */
+  promo?: { code: string; rank: number; left: number; max: number };
 };
 
 /* Giá hiển thị; máy chủ vẫn tự tính lại khi tạo đơn */

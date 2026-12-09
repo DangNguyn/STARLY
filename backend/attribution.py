@@ -57,7 +57,8 @@ def _grant_trial(user_id: str, src: str | None) -> dict | None:
     if not (trial_from_link_enabled() and trial_offer_active()):
         return None
     # Link trong thư mời dùng thử (?src=email) đi kèm mã riêng: không mở thay, để họ nhập mã
-    if src == "email" or _has_pending_code(current_user_email()):
+    # Link QR in trên poster (?src=qr...) đi kèm mã dùng thử CHUNG có giới hạn lượt: không mở thay, để họ nhập mã
+    if src == "email" or (src or "").startswith("qr") or _has_pending_code(current_user_email()):
         return None
     info = account(user_id)
     if info["trial_used"] or info["purchases"] > 0:

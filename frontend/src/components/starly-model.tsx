@@ -7,8 +7,9 @@ import { DEFAULT_OUTFIT, normalizeOutfit, type PilotOutfit } from "@/components/
 import { useAuth } from "@/components/auth-provider";
 import { tx } from "@/lib/i18n";
 
-/* ?v=2: file đã nén (05/12/2026, 12,7 → 9,6 MB). Thay file .glb thì tăng số này (và ở app/layout.tsx) */
-export const STARLY_SOURCE = "/mascot/starly-wardrobe.glb?v=2";
+/* ?v=2: file đã nén (05/12/2026, 12,7 → 9,6 MB). ?v=3 (09/12/2026): thêm clip "SitUp" (gập bụng cố ngồi dậy).
+   Thay file .glb thì tăng số này (và ở app/layout.tsx) */
+export const STARLY_SOURCE = "/mascot/starly-wardrobe.glb?v=3";
 const SOURCE = STARLY_SOURCE;
 type Node = { name: string; mesh?: number; extras?: { wearMesh?: number } };
 type Model = { nodes: Node[]; materials: { name: string; pbrMetallicRoughness: { baseColorFactor: number[] } }[] };
@@ -104,8 +105,26 @@ const ambient = ["Idle", "LookAround", "Wink", "Stretch", "Eureka", "Shy", "Read
 const reactions = ["Wave", "Jump", "Cheer", "Encourage", "Spin", "Dance"];
 const poseImage: Record<string, string> = { Read: "read", Wave: "wave", Cheer: "cheer", Startle: "surprised", Doze: "sleep", Concern: "worried" };
 
-export default function StarlyModel({ clip = "Idle", action, outfit, interactive = false, active = true, still = false, onPoke, className = "", pose }: {
+/* Tư thế nằm đói (09/12/2026): xoay nằm nghiêng, mặt + bụng xanh xao, lông xỉn màu */
+export type StarlyLie = { orientation: string; cameraOrbit: string; cameraTarget: string };
+const HUNGRY_TINT: Record<string, number[]> = { Vanilla: [0.66, 0.82, 0.58, 1], Cocoa: [0.36, 0.27, 0.16, 1] };
+/* "90deg -12deg 4.7m" → [90, -12, 4.7] */
+const numbers = (text: string) => (text.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number).concat([0, 0, 0]).slice(0, 3);
+const BASE_VIEW = { orientation: "0deg 0deg 0deg", cameraOrbit: "-12deg 82deg 6.0m", cameraTarget: "0m 1.15m 0m" };
+type Material = { name: string; pbrMetallicRoughness: { baseColorFactor: number[]; setBaseColorFactor: (color: number[]) => void } };
+
+export default function StarlyModel({ clip = "Idle", action, outfit, interactive = false, active = true, still = false, onPoke, className = "", pose,
+  lie, hungry = false, ambientClips, reactionClips, fallbackSrc }: {
   clip?: string;
+  /* Nằm (vd khi đói): xoay mô hình + đổi góc máy */
+  lie?: StarlyLie;
+  /* Mặt xanh xao vì đói */
+  hungry?: boolean;
+  /* Động tác tự diễn khi rảnh (mặc định: đọc sách, ngó quanh…); bấm vào thì diễn reactionClips */
+  ambientClips?: string[];
+  reactionClips?: string[];
+  /* Ảnh tĩnh lúc chưa tải xong 3D (mặc định theo pose / clip) */
+  fallbackSrc?: string;
   /* Ảnh dự phòng cố định (khi chưa tải xong 3D); mặc định theo clip. Dùng khi clip đổi liên tục để ảnh không nhảy */
   pose?: string;
   action?: { clip: string };
@@ -120,11 +139,15 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
   const actor = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer | null>(null);
   const [ready, setReady] = useState(false);
+  const original = useRef<Map<string, number[]>>(new Map());
+  const shown = useRef<number[] | null>(null);
   const [reduced, setReduced] = useState(false);
   const [reaction, setReaction] = useState<{ clip: string }>();
   const displayClip = reaction ?? action ?? clip;
   const startClip = useRef(clip);
   useEffect(() => { startClip.current = clip; }, [clip]);
+  const startView = useRef(lie ?? BASE_VIEW);
+  useEffect(() => { startView.current = lie ?? BASE_VIEW; }, [lie]);
   const [dragging, setDragging] = useState(false);
   const suppress = useRef(false);
   const taps = useRef(0);
@@ -157,8 +180,9 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
       if (disposed) return;
       model = document.createElement("model-viewer") as Viewer;
       for (const [key, value] of Object.entries({
-        loading: "lazy", reveal: "auto", alt: "", "camera-orbit": "-12deg 82deg 6.0m",
-        "camera-target": "0m 1.15m 0m", "field-of-view": "30deg", "interaction-prompt": "none",
+        loading: "lazy", reveal: "auto", alt: "", "camera-orbit": startView.current.cameraOrbit,
+        "camera-target": startView.current.cameraTarget, orientation: startView.current.orientation,
+        "field-of-view": "30deg", "interaction-prompt": "none",
         "animation-crossfade-duration": "360", "animation-name": startClip.current,
       })) model.setAttribute(key, value);
       const progress = document.createElement("span");
@@ -177,6 +201,8 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
       model?.remove();
       viewer.current = null;
       setReady(false);
+      original.current.clear();
+      shown.current = null;
     };
   }, [outfitKey, still, waitAuth]);
 
@@ -199,16 +225,55 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
           if (displayClip === reaction) setReaction(undefined);
           else { index++; current = clip; void advance(); }
         }, Math.max(650, (model.duration - .22) * 1000));
-      } else if (clip === "Idle" && !dragging) {
+      } else if ((clip === "Idle" || ambientClips?.length) && !dragging) {
+        const list = ambientClips?.length ? ambientClips : ambient;
         timer = window.setTimeout(() => {
-          current = ambient[++index % ambient.length];
+          current = list[++index % list.length];
           void advance();
         }, Math.max(850, (model.duration - .24) * 1000));
       }
     };
     void advance();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [active, clip, displayClip, dragging, reaction, ready, reduced]);
+  }, [active, ambientClips, clip, displayClip, dragging, reaction, ready, reduced]);
+
+  /* Nằm / lật ngửa / cố ngồi dậy / đứng: xoay mô hình + góc máy, chuyển mượt (~0,8 giây) */
+  const view = lie ?? BASE_VIEW;
+  useEffect(() => {
+    const model = viewer.current;
+    if (!model || !ready) return;
+    const target = [...numbers(view.orientation), ...numbers(view.cameraOrbit), ...numbers(view.cameraTarget)];
+    const from = shown.current ?? target;
+    const apply = (values: number[]) => {
+      shown.current = values;
+      model.setAttribute("orientation", `${values[0]}deg ${values[1]}deg ${values[2]}deg`);
+      model.setAttribute("camera-orbit", `${values[3]}deg ${values[4]}deg ${values[5]}m`);
+      model.setAttribute("camera-target", `${values[6]}m ${values[7]}m ${values[8]}m`);
+    };
+    if (reduced || from.every((value, index) => value === target[index])) { apply(target); return; }
+    let frame = 0;
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / 1100);
+      const ease = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+      apply(target.map((value, index) => from[index] + (value - from[index]) * ease));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [ready, reduced, view.orientation, view.cameraOrbit, view.cameraTarget]);
+
+  /* Đói: mặt + bụng xanh xao, lông xỉn; hết đói thì trả màu gốc */
+  useEffect(() => {
+    const model = viewer.current as (Viewer & { model?: { materials: Material[] } }) | null;
+    if (!model?.model || !ready) return;
+    for (const material of model.model.materials) {
+      const key = Object.keys(HUNGRY_TINT).find((name) => material.name.startsWith(name));
+      if (!key) continue;
+      if (!original.current.has(material.name)) original.current.set(material.name, [...material.pbrMetallicRoughness.baseColorFactor]);
+      material.pbrMetallicRoughness.setBaseColorFactor(hungry ? HUNGRY_TINT[key] : original.current.get(material.name)!);
+    }
+  }, [hungry, ready]);
 
   useEffect(() => () => window.clearTimeout(pointer.current?.timer), []);
   const react = (name: string) => setReaction({ clip: name });
@@ -262,7 +327,8 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
         if (suppress.current) { suppress.current = false; return; }
         const contact = event.detail && ready ? hit(event) : null;
         if (event.detail && ready && !contact) return;
-        react((contact?.position.y ?? 0) > 1.15 ? "Wink" : reactions[taps.current++ % reactions.length]);
+        const list = reactionClips?.length ? reactionClips : reactions;
+        react(!reactionClips?.length && (contact?.position.y ?? 0) > 1.15 ? "Wink" : list[taps.current++ % list.length]);
         onPoke?.(event);
       } : undefined}
       onKeyDown={interactive ? event => {
@@ -291,7 +357,7 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
     >
       <div className="sp-model-actor" ref={actor}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={pose ? `/mascot/starly/${pose}.png` : poseImage[clip] ? `/mascot/starly/${poseImage[clip]}.png` : "/mascot/wardrobe/base.idle.png"} alt="" className={ready ? "is-ready" : ""} />
+        <img src={fallbackSrc ?? (pose ? `/mascot/starly/${pose}.png` : poseImage[clip] ? `/mascot/starly/${poseImage[clip]}.png` : "/mascot/wardrobe/base.idle.png")} alt="" className={ready ? "is-ready" : ""} />
         <div ref={host} className={`sp-model-viewer${ready ? " is-ready" : ""}`} aria-hidden="true" />
       </div>
     </div>

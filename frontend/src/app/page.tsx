@@ -7,7 +7,8 @@ import { usePilotRest } from "@/components/home-pilot";
 import { StarlyStage, type StarlyStageHandle } from "@/components/starly-stage";
 import { StarlyNook, useStarlyTeleport } from "@/components/starly-teleport";
 import { LoadingMascot } from "@/components/loading-play";
-import { KikiMood } from "@/components/kiki-mood";
+import { markKikiHungry, takeKikiFed } from "@/components/kiki-mood";
+import { useStars } from "@/lib/stars";
 import { getMainTopicTitle } from "@/lib/content-titles";
 import { useCurrentUserName } from "@/lib/current-user";
 import {
@@ -272,6 +273,16 @@ export default function Home() {
     (session) => session.status === "completed" && !!session.completed_at && toKey(session.completed_at) === todayKey
   );
   const kikiHref = openAll.find((task) => !task.locked)?.href || "/study-plans";
+  // Kiki đói: có môn, hôm nay chưa học xong buổi nào, mà còn việc hoặc đang có chuỗi
+  const { data: stars } = useStars();
+  const streakDays = stars?.streak ?? 0;
+  const kikiHungry = !loading && data.plans.length > 0 && !studiedToday && (openAll.length > 0 || streakDays > 0);
+  const [kikiFed, setKikiFed] = useState(false);
+  useEffect(() => {
+    if (loading) return;
+    if (kikiHungry) markKikiHungry(todayKey);
+    else if (studiedToday && takeKikiFed(todayKey)) setKikiFed(true);
+  }, [kikiHungry, loading, studiedToday, todayKey]);
 
   const countOf = (kind: TodayItem["kind"]) => openAll.filter((item) => item.kind === kind).length;
   const todayParts = [
@@ -346,6 +357,13 @@ export default function Home() {
 
             {tx("Tạo kế hoạch mới")}
           </Link>
+          {kikiHungry && !pilotRest && (
+            <Link href={kikiHref} className="sp-btn h-11 gap-2 whitespace-nowrap border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-4 text-[14.5px] font-extrabold text-[var(--sp-ink)] shadow-[3px_3px_0_var(--sp-purple-deep)]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/mascot/kiki/chuoi.png" alt="" width={26} height={16} className="h-auto w-[26px]" />
+              {tx("Cho Kiki ăn chuối")}
+            </Link>
+          )}
           {!pilotRest && (
             <button type="button" onClick={() => (starly.shown === "nook" ? void starly.go() : stageRef.current?.greet())} className="sp-btn sp-btn-secondary h-11 px-4 text-[14px]">
               {tx("Chào Starly 👋")}
@@ -353,20 +371,13 @@ export default function Home() {
           )}
         </div>
         </div>
-        <StarlyStage ref={stageRef} lines={starlyLines} rest={pilotRest} teleport={{
+        <StarlyStage ref={stageRef} lines={starlyLines} rest={pilotRest}
+          mood={{ hungry: kikiHungry, fed: kikiFed, streak: streakDays, deadline: stars?.streak_clock?.deadline }} teleport={{
           spotRef: starly.topRef, present: starly.shown === "top", poof: starly.poof === "top", moving: starly.moving,
           cue: starly.cue, onCallBack: () => void starly.go(),
         }} />
       </section>
 
-      <KikiMood
-        loading={loading}
-        hasPlan={data.plans.length > 0}
-        studiedToday={studiedToday}
-        openCount={openAll.length}
-        minutesText={helloMinutes}
-        href={kikiHref}
-      />
 
       {error && (
         <p role="alert" className="rounded-2xl border-2 border-[var(--sp-pink-line)] bg-[var(--sp-pink-bg)] px-4 py-3 text-sm font-medium text-[var(--sp-pink-dark)]">

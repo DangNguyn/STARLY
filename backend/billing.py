@@ -718,6 +718,87 @@ def _normalize(code: str) -> str:
     return "".join(ch for ch in code.upper() if ch.isalnum())
 
 
+PROMOS = "trial_promos"
+PROMO_REASONS = {
+    "missing": "Mã không đúng. Xem lại mã trên poster.",
+    "inactive": "Mã dùng thử chung này đã tạm dừng.",
+    "expired": "Mã dùng thử chung này đã hết hạn.",
+    "full": "Mã {label} đã đủ {max} người dùng. Bạn vẫn có thể mua gói môn để học.",
+    "already": "Tài khoản này đã nhập mã {label} rồi.",
+}
+
+
+def _promo_of(code: str) -> dict | None:
+    """Mã dùng thử chung theo mã người dùng gõ (băm giống trial_codes). Bảng chưa tạo thì coi như không có."""
+    try:
+        rows = supabase.table(PROMOS).select("*").eq("code_hash", hash_code(code)).limit(1).execute().data
+    except Exception:
+        return None
+    return rows[0] if rows else None
+
+
+def _promo_public(promo: dict) -> dict:
+    left = max(0, int(promo.get("max_uses") or 0) - int(promo.get("used_count") or 0))
+    expires = _parse_time(promo.get("expires_at"))
+    open_now = bool(promo.get("active")) and not (expires and expires < _now()) and left > 0
+    until = _parse_time(promo.get("trial_until"))
+    if until and until < _now():
+        open_now = False
+    return {"code": promo.get("label"), "left": left, "max": int(promo.get("max_uses") or 0),
+            "trial_days": int(promo.get("trial_days") or TRIAL_DAYS), "open": open_now and trial_offer_active(),
+            # Gói dùng thử từ mã này dùng tới hết ngày này (vd 15/12), kể cả khi chưa đủ số ngày
+            "trial_until": until.isoformat() if until else None}
+
+
+def _redeem_promo(user_id: str, info: dict, promo: dict) -> dict:
+    label, max_uses = promo.get("label") or "", int(promo.get("max_uses") or 0)
+    if not trial_offer_active():
+        raise HTTPException(status_code=400, detail="Đợt dùng thử đã kết thúc. Mua gói môn để học tiếp.")
+    if info["trial_used"]:
+        raise HTTPException(status_code=400, detail="Tài khoản này đã dùng thử rồi. Mua gói môn để học tiếp.")
+    if info["purchases"] > 0:
+        raise HTTPException(status_code=400, detail="Tài khoản đã kích hoạt gói nên không dùng mã thử được nữa.")
+    result = supabase.rpc("claim_trial_promo", {
+        "p_hash": promo["code_hash"], "p_user": user_id, "p_email": current_user_email().strip().lower() or None,
+    }).execute().data or {}
+    if isinstance(result, list):
+        result = result[0] if result else {}
+    if not result.get("ok"):
+        reason = result.get("reason") or "missing"
+        message = PROMO_REASONS.get(reason, PROMO_REASONS["missing"]).format(label=label, max=max_uses)
+        raise HTTPException(status_code=409 if reason == "full" else 400, detail=message)
+    days = int(result.get("trial_days") or promo.get("trial_days") or TRIAL_DAYS)
+    end = _now() + timedelta(days=days)
+    until = _parse_time(result.get("trial_until") or promo.get("trial_until"))
+    if until and until < end:
+        end = until  # vd mã STARLY: dùng thử tới hết 15/12/2026
+    expires_at = end.isoformat()
+    try:
+        supabase.table(ACCOUNTS).upsert(
+            {"user_id": user_id, "credits": 1, "expires_at": expires_at, "purchases": 0, "trial": True,
+             "trial_used_at": _now().isoformat()},
+            on_conflict="user_id",
+        ).execute()
+    except Exception:
+        # Mở dùng thử lỗi: trả lại lượt để không mất suất
+        try:
+            supabase.rpc("release_trial_promo", {"p_hash": promo["code_hash"], "p_user": user_id}).execute()
+        except Exception:
+            log.warning("Không trả lại được lượt mã chung %s cho %s", label, user_id)
+        raise
+    return {"kind": "trial", "added": 1, "credits": 1, "expires_at": expires_at, "trial_limits": TRIAL_LIMITS,
+            "promo": {"code": label, "rank": result.get("rank"), "left": result.get("left"), "max": result.get("max")}}
+
+
+@router.get("/api/billing/promo")
+def promo_status(code: str):
+    """Mã dùng thử chung còn bao nhiêu lượt (khung nhập mã hiện "Còn 63/100 lượt")."""
+    promo = _promo_of(_normalize(code)) if 4 <= len(_normalize(code)) <= 16 else None
+    if not promo:
+        raise HTTPException(status_code=404, detail="Không có mã dùng thử chung này.")
+    return {"data": _promo_public(promo)}
+
+
 @router.post("/api/billing/redeem")
 def redeem_code(request: RedeemRequest):
     """Nhập mã: mã gói đã mua (cộng lượt, gia hạn 6 tháng) hoặc mã dùng thử (1 lượt, 7 ngày)."""
@@ -759,6 +840,11 @@ def redeem_code(request: RedeemRequest):
                 "expires_at": change["after"]["expires_at"],
             }
         }
+
+    # Mã dùng thử CHUNG (09/12/2026, vd STARLY · 100 người đầu tiên): kiểm tra tài khoản trước để không tốn lượt
+    promo = _promo_of(code)
+    if promo:
+        return {"data": _redeem_promo(user_id, info, promo)}
 
     # Không phải mã gói: thử như mã dùng thử
     demo_code = _normalize(os.getenv("TRIAL_DEMO_CODE") or "")

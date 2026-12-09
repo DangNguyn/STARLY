@@ -999,13 +999,66 @@ html.dark .sp-hl { background: linear-gradient(transparent 45%, #6b5420 45%); }
 .sp-plan-hero { background: linear-gradient(135deg, var(--sp-surface) 45%, var(--sp-lav) 100%); }
 .sp-hello { background: linear-gradient(120deg, var(--sp-surface) 50%, var(--sp-amber-bg) 100%); }
 .sp-stage-wrap { position: relative; display: flex; align-items: flex-end; justify-content: center; gap: 4px; }
-.sp-stage { position: relative; width: 170px; height: 190px; cursor: pointer; outline: none; }
+.sp-stage { position: relative; width: 170px; height: 190px; cursor: pointer; outline: none; transition: width 0.9s ease, height 0.9s ease; }
 .sp-stage:focus-visible { box-shadow: 0 0 0 3px var(--sp-peri); border-radius: 20px; }
 /* Bong bóng đặt tuyệt đối phía trên Starly: câu dài/ngắn không đẩy Starly lên xuống */
 .sp-stage-col { position: relative; padding-top: 74px; }
 .sp-stage-bubble { position: absolute; left: 50%; bottom: 200px; translate: -50% 0; width: max-content; max-width: 240px; background: #fff; border: 2px solid var(--sp-purple-deep); border-radius: 18px; padding: 8px 14px; font-size: 13.5px; font-weight: 700; color: var(--sp-ink); text-align: center; box-shadow: 3px 3px 0 var(--sp-pink-line); animation: sp-stage-pop 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.4); }
 .sp-stage-bubble::after { content: ""; position: absolute; left: 50%; bottom: -10px; transform: translateX(-50%); border: 8px solid transparent; border-top-color: var(--sp-purple-deep); border-bottom: 0; }
 @keyframes sp-stage-pop { from { transform: scale(0.85); opacity: 0.4; } to { transform: none; opacity: 1; } }
+
+/* Kiki đói (09/12/2026): nằm ôm bụng, mặt xanh xao, bụng kêu "ọc ọc", đổ mồ hôi, vạch "rầu rĩ" */
+.sp-stage-wrap.is-hungry .sp-stage { width: 260px; height: 170px; }
+.sp-stage-wrap.is-hungry .sp-stage-bubble { bottom: 182px; }
+.sp-stage-bubble { transition: bottom 0.9s ease; }
+.sp-stage-wrap.is-hungry .sp-model-actor > img { object-fit: contain; }
+.sp-hungry-fx { position: absolute; inset: 0; pointer-events: none; }
+.sp-hungry-growl { position: absolute; left: 54%; top: 4%; font-family: var(--font-sp-display), system-ui, sans-serif; font-weight: 800; font-size: 19px; color: var(--sp-pink); transform-origin: 0 50%; animation: sp-growl 1.6s ease-in-out infinite; }
+.sp-hungry-growl::before { content: ""; position: absolute; right: calc(100% + 4px); top: 50%; width: 20px; height: 10px; translate: 0 -50%;
+  background: linear-gradient(135deg, transparent 35%, var(--sp-pink) 35% 55%, transparent 55%) 0 0 / 7px 10px repeat-x; }
+@keyframes sp-growl { 0%, 55%, 100% { transform: none; opacity: 0.25; } 62% { transform: rotate(-6deg) scale(1.12); opacity: 1; } 70% { transform: rotate(5deg) scale(1.06); opacity: 1; } 80% { transform: none; opacity: 0.9; } }
+.sp-hungry-drop { position: absolute; left: 14%; top: 22%; width: 9px; height: 12px; border-radius: 50% 50% 50% 50% / 62% 62% 40% 40%; background: #8cc8ff; box-shadow: inset -2px -2px 0 rgba(255,255,255,0.6); animation: sp-sweat 2.4s ease-in infinite; }
+.sp-hungry-drop.is-late { left: 30%; top: 10%; width: 7px; height: 10px; animation-delay: 1.2s; }
+@keyframes sp-sweat { 0% { transform: translateY(-6px) scale(0.6); opacity: 0; } 20% { opacity: 1; transform: none; } 80% { opacity: 1; transform: translateY(14px); } 100% { opacity: 0; transform: translateY(20px); } }
+.sp-hungry-gloom { position: absolute; left: 20%; top: 26%; display: flex; gap: 6px; animation: sp-gloom 3s ease-in-out infinite; }
+.sp-hungry-gloom i { display: block; width: 2.5px; height: 22px; border-radius: 2px; background: rgba(120, 110, 200, 0.75); }
+.sp-hungry-gloom i:nth-child(2n) { height: 15px; }
+@keyframes sp-gloom { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.9; } }
+@media (prefers-reduced-motion: reduce) { .sp-hungry-growl, .sp-hungry-drop, .sp-hungry-gloom { animation: none; opacity: 1; } }
+.sp-hungry-growl.is-loud { font-size: 24px; animation: sp-growl-loud 0.45s ease-in-out infinite; opacity: 1; }
+@keyframes sp-growl-loud { 0%, 100% { transform: rotate(-5deg) scale(1.05); } 50% { transform: rotate(5deg) scale(1.15); } }
+/* Bụng réo: cả người rung; lăn qua lăn lại; cố đứng dậy rồi ngã xuống */
+.sp-tp-actor.is-rumble { animation: sp-kiki-rumble 0.18s linear 6; }
+.sp-tp-actor.is-roll { animation: sp-kiki-roll 2.4s ease-in-out; transform-origin: 50% 80%; }
+.sp-tp-actor.is-stretch { animation: sp-kiki-tryup 2.6s ease-in-out; transform-origin: 30% 90%; }
+@keyframes sp-kiki-rumble { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-3px) rotate(-1deg); } 75% { transform: translateX(3px) rotate(1deg); } }
+@keyframes sp-kiki-roll { 0%, 100% { transform: none; } 25% { transform: translateX(-14px) rotate(-9deg); } 60% { transform: translateX(12px) rotate(8deg); } }
+@keyframes sp-kiki-tryup { 0%, 100% { transform: none; } 30% { transform: translateY(-14px) rotate(-12deg); } 45% { transform: translateY(-16px) rotate(-14deg); } 62% { transform: translateY(2px) rotate(2deg); } 72% { transform: translateY(-3px); } }
+/* Mơ thấy chuối: bong bóng suy nghĩ có trái chuối + z z */
+.sp-hungry-dream { position: absolute; left: 6%; top: -26%; width: 74px; height: 58px; border-radius: 50%; background: #fff; border: 2px solid var(--sp-purple-deep); display: flex; align-items: center; justify-content: center; animation: sp-dream 3.6s ease-in-out both; }
+.sp-hungry-dream::before, .sp-hungry-dream::after { content: ""; position: absolute; border-radius: 50%; background: #fff; border: 2px solid var(--sp-purple-deep); }
+.sp-hungry-dream::before { width: 14px; height: 14px; right: -4px; bottom: -14px; }
+.sp-hungry-dream::after { width: 8px; height: 8px; right: 6px; bottom: -26px; }
+.sp-hungry-dream img { width: 46px; height: auto; animation: sp-dream-bob 1.2s ease-in-out infinite; }
+@keyframes sp-dream { 0% { opacity: 0; transform: scale(0.6) translateY(10px); } 15%, 85% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-8px); } }
+@keyframes sp-dream-bob { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(8deg) translateY(-2px); } }
+.sp-hungry-zzz { position: absolute; left: 34%; top: 0; font-weight: 800; font-size: 15px; color: var(--sp-peri-dark); animation: sp-zzz 2.4s ease-out both; }
+@keyframes sp-zzz { from { opacity: 0; transform: translate(0, 6px); } 30% { opacity: 1; } to { opacity: 0; transform: translate(14px, -18px); } }
+/* Học xong: Kiki đứng dậy nhảy múa, sao + giấy màu bung quanh */
+.sp-party-fx { position: absolute; inset: -10px; pointer-events: none; }
+.sp-party-fx i { position: absolute; left: 50%; top: 55%; width: 10px; height: 10px; border-radius: 2px; background: var(--sp-yellow); animation: sp-party 1.4s ease-out infinite; }
+.sp-party-fx i:nth-child(2n) { background: var(--sp-pink); border-radius: 50%; width: 8px; height: 8px; }
+.sp-party-fx i:nth-child(3n) { background: var(--sp-peri); }
+.sp-party-fx i:nth-child(1) { --x: -80px; --y: -90px; }
+.sp-party-fx i:nth-child(2) { --x: 70px; --y: -100px; animation-delay: 0.15s; }
+.sp-party-fx i:nth-child(3) { --x: -100px; --y: -30px; animation-delay: 0.3s; }
+.sp-party-fx i:nth-child(4) { --x: 95px; --y: -40px; animation-delay: 0.45s; }
+.sp-party-fx i:nth-child(5) { --x: -40px; --y: -120px; animation-delay: 0.6s; }
+.sp-party-fx i:nth-child(6) { --x: 40px; --y: -125px; animation-delay: 0.75s; }
+.sp-party-fx i:nth-child(7) { --x: -110px; --y: -70px; animation-delay: 0.9s; }
+.sp-party-fx i:nth-child(8) { --x: 110px; --y: -75px; animation-delay: 1.05s; }
+@keyframes sp-party { 0% { transform: translate(-50%, 0) scale(0.4) rotate(0); opacity: 0; } 15% { opacity: 1; } 100% { transform: translate(calc(-50% + var(--x)), var(--y)) scale(1) rotate(200deg); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sp-party-fx, .sp-tp-actor.is-rumble, .sp-tp-actor.is-roll, .sp-tp-actor.is-stretch, .sp-hungry-dream, .sp-hungry-zzz { animation: none; } }
 
 /* Starly dịch chuyển ninja giữa khung chào và Góc đọc (starly-teleport.tsx, 02/12/2026) */
 .sp-tp-actor { position: absolute; inset: 0; transform-origin: 50% 85%; transition: opacity 0.22s ease, transform 0.22s ease; }
