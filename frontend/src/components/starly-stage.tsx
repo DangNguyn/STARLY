@@ -24,30 +24,31 @@ const BANANA_EVERY_MS: [number, number] = [9000, 15000];
 /* Tư thế của Kiki khi đói: nằm nghiêng, lật ngửa, cố ngồi dậy (xoay mô hình, máy quay hạ thấp) */
 type Pose = "side" | "back";
 const POSES: Record<Pose, StarlyLie> = {
-  side: { orientation: "90deg 0deg 0deg", cameraOrbit: "-20deg 66deg 4.7m", cameraTarget: "-0.8m 0.3m 0m" },
-  back: { orientation: "90deg -90deg 0deg", cameraOrbit: "-20deg 60deg 4.7m", cameraTarget: "-0.8m 0.3m 0m" },
+  /* Cùng khoảng cách máy quay (6 m) và cùng chiều cao khung với lúc đứng: Kiki nằm hay đứng dậy đều giữ nguyên cỡ */
+  side: { orientation: "90deg 0deg 0deg", cameraOrbit: "-20deg 66deg 6.0m", cameraTarget: "-0.8m 0.45m 0m" },
+  back: { orientation: "90deg -90deg 0deg", cameraOrbit: "-20deg 60deg 6.0m", cameraTarget: "-0.8m 0.45m 0m" },
 };
 /* Lật ngửa rồi gập bụng cố ngồi dậy 2 lần (clip "SitUp" trong starly-wardrobe.glb) mà không nổi:
    [mốc ms, tư thế (null: giữ nguyên), động tác (null: giữ nguyên), câu nói] */
 const FLIP_STEPS: [number, Pose | null, string | null, string | null][] = [
-  [0, "back", "Doze", tx("Lật ngửa ra… thử đứng dậy nào!")],
+  [0, "back", "HungryIdle", tx("Lật ngửa ra… thử đứng dậy nào!")],
   [1000, null, "SitUp", tx("Hự… hự… 💪")],
   [2900, null, null, tx("Cố lên… hự!")],
-  [4700, null, "Oops", tx("Không nổi… đói quá 😵")],
-  [6800, "side", "Doze", null],
+  [4700, null, "HungryOops", tx("Không nổi… đói quá 😵")],
+  [6800, "side", "HungryIdle", null],
 ];
-const HUNGRY_AMBIENT = ["Doze", "Concern", "Doze", "Unsure", "Doze", "Think"];
-const HUNGRY_REACT = ["Concern", "Oops", "Unsure", "Shy"];
+const HUNGRY_AMBIENT = ["HungryIdle", "Concern", "HungryIdle", "HungryUnsure", "HungryIdle", "HungryLook"];
+const HUNGRY_REACT = ["Concern", "HungryOops", "HungryUnsure"];
 /* Hoạt động lúc nằm đói (tự diễn mỗi 6–10 giây): động tác 3D + hiệu ứng + câu nói */
 type HungryActivity = { id: "rumble" | "dream" | "roll" | "flip" | "scratch" | "look" | "sigh"; clip: string; line: string; ms: number };
 const HUNGRY_ACTIVITIES: HungryActivity[] = [
   { id: "rumble", clip: "Concern", line: tx("Ọc ọc ọc… bụng réo dữ quá 😵"), ms: 1800 },
-  { id: "dream", clip: "Doze", line: tx("Mơ thấy chuối… 🤤"), ms: 3600 },
-  { id: "roll", clip: "Unsure", line: tx("Lăn qua lăn lại vẫn đói…"), ms: 2400 },
-  { id: "flip", clip: "Doze", line: tx("Lật ngửa ra… thử đứng dậy nào!"), ms: 7600 },
-  { id: "scratch", clip: "Scratch", line: tx("Hôm nay mình chưa được ăn gì hết…"), ms: 2400 },
-  { id: "look", clip: "LookAround", line: tx("Có ai cho mình trái chuối không…"), ms: 2600 },
-  { id: "sigh", clip: "Doze", line: tx("Haizz… học 1 buổi thôi là mình no rồi"), ms: 2400 },
+  { id: "dream", clip: "HungryIdle", line: tx("Mơ thấy chuối… 🤤"), ms: 3600 },
+  { id: "roll", clip: "HungryUnsure", line: tx("Lăn qua lăn lại vẫn đói…"), ms: 2400 },
+  { id: "flip", clip: "HungryIdle", line: tx("Lật ngửa ra… thử đứng dậy nào!"), ms: 7600 },
+  { id: "scratch", clip: "HungryScratch", line: tx("Hôm nay mình chưa được ăn gì hết…"), ms: 2400 },
+  { id: "look", clip: "HungryLook", line: tx("Có ai cho mình trái chuối không…"), ms: 2600 },
+  { id: "sigh", clip: "HungryIdle", line: tx("Haizz… học 1 buổi thôi là mình no rồi"), ms: 2400 },
 ];
 const HUNGRY_POKE = [tx("Ọc ọc… bụng mình kêu nè 😵"), tx("Đói quá, không đứng dậy nổi…"), tx("Cho mình 1 trái chuối đi mà 🥺")];
 
@@ -133,6 +134,7 @@ export const StarlyStage = forwardRef<StarlyStageHandle, { lines: string[]; rest
     let steps: number[] = [];
     let last = HUNGRY_ACTIVITIES.findIndex((item) => item.id === "flip") - 1;
     let first = true;
+    let count = 0;
     const run = (act: HungryActivity) => {
       setActivity(act.id);
       if (act.id === "flip") {
@@ -150,9 +152,12 @@ export const StarlyStage = forwardRef<StarlyStageHandle, { lines: string[]; rest
     const next = (wait: number) => {
       timer = window.setTimeout(() => {
         if (!document.hidden) {
-          let pick = first ? last + 1 : Math.floor(Math.random() * HUNGRY_ACTIVITIES.length);
-          if (!first && pick === last) pick = (pick + 1) % HUNGRY_ACTIVITIES.length;
+          // Lật ngửa cố ngồi dậy: lần đầu và cứ 3 lần lại làm một lần; còn lại chọn ngẫu nhiên (không lặp liền)
+          const flipAt = HUNGRY_ACTIVITIES.findIndex((item) => item.id === "flip");
+          let pick = first || count % 3 === 0 ? flipAt : Math.floor(Math.random() * HUNGRY_ACTIVITIES.length);
+          if (!(first || count % 3 === 0) && (pick === last || pick === flipAt)) pick = (pick + 1 + (pick + 1 === flipAt ? 1 : 0)) % HUNGRY_ACTIVITIES.length;
           first = false;
+          count += 1;
           last = pick;
           run(HUNGRY_ACTIVITIES[pick]);
           next(HUNGRY_ACTIVITIES[pick].ms + 4000 + Math.random() * 4000);
@@ -181,7 +186,7 @@ export const StarlyStage = forwardRef<StarlyStageHandle, { lines: string[]; rest
     const at = (ms: number, act: () => void) => window.setTimeout(act, ms);
     const timers = [
       at(600, () => say(tx("Ơ… có chuối rồi!"))),
-      at(1000, () => { setRising(false); play("Stretch"); }),
+      at(1000, () => { setRising(false); play("HungryUnsure"); }), // đứng dậy vẫn còn mặt mệt, ăn chuối xong mới cười
       at(2400, () => { play("Eat"); say(tx("Măm măm! Cảm ơn bạn 🍌")); }),
       at(4800, () => { play("Jump"); say(tx("Kiki đứng dậy được rồi! 🎉")); setParty(true); }),
       at(6200, () => { play("Dance"); say(tx("Yeah! No bụng rồi, vui quá!")); }),
@@ -231,7 +236,7 @@ export const StarlyStage = forwardRef<StarlyStageHandle, { lines: string[]; rest
           reactionTimer = window.setTimeout(() => {
             if (busyRef.current) return; // đang lật ngửa / diễn: không chen câu nói
             if (hungryRef.current) {
-              play("Unsure");
+              play("HungryUnsure");
               say(tx("Chuối… 🤤 nhưng mình không với tới"));
             } else {
               play("Startle");
@@ -249,7 +254,7 @@ export const StarlyStage = forwardRef<StarlyStageHandle, { lines: string[]; rest
   const eatBanana = () => {
     setBanana(null);
     if (hungry) {
-      play("Oops");
+      play("HungryOops");
       say(tx("Chuối này chưa no đâu… học xong 1 buổi mới có chuối thật 🥺"));
       return;
     }
@@ -290,11 +295,11 @@ export const StarlyStage = forwardRef<StarlyStageHandle, { lines: string[]; rest
         )}
         <div ref={teleport?.spotRef} className="sp-stage">
           <div className={`sp-tp-actor ${present ? "" : "is-gone"} ${teleport?.poof ? "is-poof" : ""} ${hungry && activity ? `is-${activity}` : ""}`}>
-            <StarlyModel clip={rest ? "Doze" : hungry ? "Doze" : "Idle"} action={rest ? undefined : action}
+            <StarlyModel clip={rest ? "Doze" : lying ? "HungryIdle" : "Idle"} action={rest ? undefined : action}
               still={rest} interactive={!rest && present} active={present} onPoke={react}
               lie={lying ? POSES[hungry ? pose : "side"] : undefined} hungry={lying}
               ambientClips={hungry ? HUNGRY_AMBIENT : undefined} reactionClips={hungry ? HUNGRY_REACT : undefined}
-              fallbackSrc={hungry ? "/mascot/kiki/kiki-nam-doi.png" : undefined} />
+              noFallback={!rest} />
           </div>
           {party && present && (
             <div className="sp-party-fx" aria-hidden="true">

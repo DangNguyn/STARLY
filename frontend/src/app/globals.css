@@ -1008,12 +1008,12 @@ html.dark .sp-hl { background: linear-gradient(transparent 45%, #6b5420 45%); }
 @keyframes sp-stage-pop { from { transform: scale(0.85); opacity: 0.4; } to { transform: none; opacity: 1; } }
 
 /* Kiki đói (09/12/2026): nằm ôm bụng, mặt xanh xao, bụng kêu "ọc ọc", đổ mồ hôi, vạch "rầu rĩ" */
-.sp-stage-wrap.is-hungry .sp-stage { width: 260px; height: 170px; }
-.sp-stage-wrap.is-hungry .sp-stage-bubble { bottom: 182px; }
+.sp-stage-wrap.is-hungry .sp-stage { width: 260px; height: 190px; }
+.sp-stage-wrap.is-hungry .sp-stage-bubble { bottom: 190px; }
 .sp-stage-bubble { transition: bottom 0.9s ease; }
 .sp-stage-wrap.is-hungry .sp-model-actor > img { object-fit: contain; }
 .sp-hungry-fx { position: absolute; inset: 0; pointer-events: none; }
-.sp-hungry-growl { position: absolute; left: 54%; top: 4%; font-family: var(--font-sp-display), system-ui, sans-serif; font-weight: 800; font-size: 19px; color: var(--sp-pink); transform-origin: 0 50%; animation: sp-growl 1.6s ease-in-out infinite; }
+.sp-hungry-growl { position: absolute; left: 54%; top: 4%; white-space: nowrap; font-family: var(--font-sp-display), system-ui, sans-serif; font-weight: 800; font-size: 19px; color: var(--sp-pink); transform-origin: 0 50%; animation: sp-growl 1.6s ease-in-out infinite; }
 .sp-hungry-growl::before { content: ""; position: absolute; right: calc(100% + 4px); top: 50%; width: 20px; height: 10px; translate: 0 -50%;
   background: linear-gradient(135deg, transparent 35%, var(--sp-pink) 35% 55%, transparent 55%) 0 0 / 7px 10px repeat-x; }
 @keyframes sp-growl { 0%, 55%, 100% { transform: none; opacity: 0.25; } 62% { transform: rotate(-6deg) scale(1.12); opacity: 1; } 70% { transform: rotate(5deg) scale(1.06); opacity: 1; } 80% { transform: none; opacity: 0.9; } }

@@ -59,7 +59,7 @@ export default function RootLayout({
         {/* Bật chế độ tối trước khi trang hiện ra */}
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         {/* Tải sẵn Starly 3D ngay khi mở web (trùng địa chỉ với STARLY_SOURCE trong starly-model.tsx) */}
-        <link rel="preload" href="/mascot/starly-wardrobe.glb?v=3" as="fetch" type="model/gltf-binary" crossOrigin="anonymous" />
+        <link rel="preload" href="/mascot/starly-wardrobe.glb?v=4" as="fetch" type="model/gltf-binary" crossOrigin="anonymous" />
         <link rel="modulepreload" href="/mascot/model-viewer.min.js" />
       </head>
       <body className="min-h-full">

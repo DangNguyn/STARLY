@@ -7,9 +7,10 @@ import { DEFAULT_OUTFIT, normalizeOutfit, type PilotOutfit } from "@/components/
 import { useAuth } from "@/components/auth-provider";
 import { tx } from "@/lib/i18n";
 
-/* ?v=2: file đã nén (05/12/2026, 12,7 → 9,6 MB). ?v=3 (09/12/2026): thêm clip "SitUp" (gập bụng cố ngồi dậy).
+/* ?v=2: file đã nén (05/12/2026, 12,7 → 9,6 MB). ?v=4 (09/12/2026): thêm clip Kiki đói (SitUp gập bụng, HungryIdle/Unsure/Oops/Scratch/Look mặt nhăn nhó;
+   tạo bằng tools/kiki_clips.py từ file gốc ?v=2).
    Thay file .glb thì tăng số này (và ở app/layout.tsx) */
-export const STARLY_SOURCE = "/mascot/starly-wardrobe.glb?v=3";
+export const STARLY_SOURCE = "/mascot/starly-wardrobe.glb?v=4";
 const SOURCE = STARLY_SOURCE;
 type Node = { name: string; mesh?: number; extras?: { wearMesh?: number } };
 type Model = { nodes: Node[]; materials: { name: string; pbrMetallicRoughness: { baseColorFactor: number[] } }[] };
@@ -114,7 +115,7 @@ const BASE_VIEW = { orientation: "0deg 0deg 0deg", cameraOrbit: "-12deg 82deg 6.
 type Material = { name: string; pbrMetallicRoughness: { baseColorFactor: number[]; setBaseColorFactor: (color: number[]) => void } };
 
 export default function StarlyModel({ clip = "Idle", action, outfit, interactive = false, active = true, still = false, onPoke, className = "", pose,
-  lie, hungry = false, ambientClips, reactionClips, fallbackSrc }: {
+  lie, hungry = false, ambientClips, reactionClips, fallbackSrc, noFallback = false }: {
   clip?: string;
   /* Nằm (vd khi đói): xoay mô hình + đổi góc máy */
   lie?: StarlyLie;
@@ -125,6 +126,8 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
   reactionClips?: string[];
   /* Ảnh tĩnh lúc chưa tải xong 3D (mặc định theo pose / clip) */
   fallbackSrc?: string;
+  /* Không hiện ảnh tĩnh: chờ 3D tải xong rồi mới hiện (khung chào trang chủ) */
+  noFallback?: boolean;
   /* Ảnh dự phòng cố định (khi chưa tải xong 3D); mặc định theo clip. Dùng khi clip đổi liên tục để ảnh không nhảy */
   pose?: string;
   action?: { clip: string };
@@ -276,7 +279,11 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
   }, [hungry, ready]);
 
   useEffect(() => () => window.clearTimeout(pointer.current?.timer), []);
-  const react = (name: string) => setReaction({ clip: name });
+  // Đói: bấm, vuốt, kéo Kiki đều chỉ ra động tác mặt nhăn nhó (không cười, không nháy mắt)
+  const react = (name: string) => {
+    if (hungry && !/^(Hungry|Concern|SitUp)/.test(name)) name = reactionClips?.length ? reactionClips[taps.current++ % reactionClips.length] : "HungryUnsure";
+    setReaction({ clip: name });
+  };
   const hit = (event: { clientX: number; clientY: number }) =>
     viewer.current?.positionAndNormalFromPoint?.(event.clientX, event.clientY);
 
@@ -356,8 +363,10 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
       onPointerLeave={interactive ? event => { pet.current.distance = 0; pet.current.x = 0; if (!pointer.current?.held) release(event, true); } : undefined}
     >
       <div className="sp-model-actor" ref={actor}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={fallbackSrc ?? (pose ? `/mascot/starly/${pose}.png` : poseImage[clip] ? `/mascot/starly/${poseImage[clip]}.png` : "/mascot/wardrobe/base.idle.png")} alt="" className={ready ? "is-ready" : ""} />
+        {!noFallback && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={fallbackSrc ?? (pose ? `/mascot/starly/${pose}.png` : poseImage[clip] ? `/mascot/starly/${poseImage[clip]}.png` : "/mascot/wardrobe/base.idle.png")} alt="" className={ready ? "is-ready" : ""} />
+        )}
         <div ref={host} className={`sp-model-viewer${ready ? " is-ready" : ""}`} aria-hidden="true" />
       </div>
     </div>
