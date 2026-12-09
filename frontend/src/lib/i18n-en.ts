@@ -2478,4 +2478,18 @@ export const EN: Record<string, string> = {
   "Nộp rồi thì không sửa được nữa.": "You can't change answers after submitting.",
   "Nộp rồi thì không sửa được nữa. Đáp án và giải thích hiện ngay sau khi nộp.": "You can't change answers after submitting. Answers and explanations show right after.",
   "Có, nộp bài": "Yes, submit",
+  // Kiki đói / no ở trang chủ (9/12/2026)
+  "Kiki vui vẻ cầm trái chuối": "Kiki happily holding a banana",
+  "Kiki no rồi, cảm ơn bạn!": "Kiki is full, thank you!",
+  "Chuỗi học của bạn đang là": "Your study streak is now",
+  ". Hẹn gặp lại ngày mai nhé.": ". See you tomorrow.",
+  "Hôm nay bạn đã học xong một buổi. Hẹn gặp lại ngày mai nhé.": "You finished a session today. See you tomorrow.",
+  "Học thêm · còn {0} việc": "Study more · {0} left",
+  "Kiki nằm ôm bụng, mặt xanh xao vì đói": "Kiki lying down holding its tummy, pale from hunger",
+  "Kiki đói lả rồi!": "Kiki is starving!",
+  "Bạn chưa học buổi nào hôm nay. Học 1 buổi để đưa trái chuối cho Kiki": "You haven't studied today. Finish 1 session to give Kiki a banana",
+  " và giữ chuỗi": " and keep your",
+  "Chuỗi sẽ mất sau {0}": "Streak ends in {0}",
+  "Cho Kiki ăn chuối · {0}": "Feed Kiki a banana · {0}",
+  "Cho Kiki ăn chuối": "Feed Kiki a banana",
 };

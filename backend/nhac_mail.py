@@ -62,15 +62,20 @@ def _content(kind: str, info: dict) -> dict:
         }
     if kind == "lich-on":
         count = int(info.get("so_buoi") or 1)
+        streak = int(info.get("chuoi") or 0)
+        keep = f" và giữ chuỗi {streak} ngày" if streak > 0 else ""
         return {
-            "subject": f"🔔 Hôm nay bạn có {count} buổi ôn trên Starly",
-            "pill": "Lịch ôn hôm nay",
-            "title": f"{count} buổi ôn đến hạn",
-            "lead": "Ôn đúng ngày giúp nhớ lâu hơn nhiều so với dồn sát ngày thi. Chỉ khoảng 15 phút mỗi buổi.",
-            "cta": ("Ôn ngay", app),
+            "subject": f"🍌 Kiki đói bụng rồi, cho Kiki ăn {count} buổi học hôm nay nhé",
+            "pill": "Kiki đang đói",
+            "title": "Kiki đang đói bụng…",
+            "lead": f"Kiki chỉ no khi bạn học, mỗi buổi học là một trái chuối cho Kiki. Hôm nay bạn có {count} buổi ôn "
+                    f"đến hạn, khoảng 15 phút mỗi buổi. Học xong trước 24h để Kiki no bụng{keep} nha.",
+            "cta": ("Cho Kiki ăn chuối ngay", app),
+            "mascot": "kikidoi",
             "steps": [
-                ("Mở Starly", "Buổi đến hạn nằm ngay trang chủ."),
-                ("Học và nộp quiz", "Nộp quiz để buổi được tính hoàn thành."),
+                ("Mở Starly", "Buổi đến hạn nằm ngay trang chủ, Kiki đang nằm chờ ở đó."),
+                ("Học và nộp quiz", "Nộp quiz là buổi được tính hoàn thành, Kiki có chuối và vui lại ngay."),
+                ("Bận hôm nay?", "Bạn có thể dời buổi này sang ngày khác trong trang lịch học của môn."),
             ],
         }
     score = info.get("diem_phan_tram")
@@ -117,7 +122,7 @@ def build_reminder(kind: str, name: str, info: dict, track: str | None = None) -
 <div style="font-size:28px;line-height:1.2;font-weight:700;color:{PURPLE_DEEP};margin-top:14px">{_e(c["title"])}</div>
 <div style="font-size:15px;line-height:1.6;color:#4d4366;margin-top:8px"><b style="color:{INK}">{_e(greeting)}</b><br>{_e(c["lead"])}</div>
 </td>
-{_mascot_td(120)}
+{_mascot_td(132 if c.get("mascot") == "kikidoi" else 120, c.get("mascot") or "starly")}
 </tr></table></td></tr>
 <tr><td align="center" style="padding:24px 28px 8px">
 <a href="{_e(href)}" style="display:inline-block;background:{PINK};color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 32px;border-radius:14px;border:2px solid {PURPLE_DEEP}">{_e(label)} &rarr;</a>

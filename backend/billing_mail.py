@@ -43,10 +43,10 @@ _BRAND = (
 )
 
 
-def _mascot_td(width: int) -> str:
-    """Starly (chú khỉ) góc phải phần đầu thư. Ảnh được gắn kèm thư khi chạy ở máy, nên lúc nào cũng hiện."""
+def _mascot_td(width: int, name: str = "starly") -> str:
+    """Kiki (chú khỉ) góc phải phần đầu thư. name: "starly" (vẫy tay) hoặc "kikidoi" (đói bụng, thư nhắc học)."""
     return (
-        f'<td width="{width + 12}" valign="bottom" align="right"><img src="{mail_img("starly")}" width="{width}" alt="Starly" '
+        f'<td width="{width + 12}" valign="bottom" align="right"><img src="{mail_img(name)}" width="{width}" alt="Kiki" '
         f'style="display:block;width:{width}px;height:auto;border:0"></td>'
     )
 

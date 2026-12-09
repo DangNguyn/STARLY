@@ -87,8 +87,19 @@ def recipients(kind: str, form_csv: str | None = None) -> list[dict]:
     if not counts:
         return []
     people = supabase.table("report_people").select("user_id,email").in_("user_id", list(counts)).execute().data or []
-    return [{"email": p["email"], "so_buoi": counts[p["user_id"]], "note": f"{counts[p['user_id']]} buổi hôm nay"}
-            for p in people if p.get("email")]
+    return [{"email": p["email"], "so_buoi": counts[p["user_id"]], "chuoi": _streak(p["user_id"]),
+             "note": f"{counts[p['user_id']]} buổi hôm nay"} for p in people if p.get("email")]
+
+
+def _streak(user_id: str) -> int:
+    """Số ngày chuỗi đang sống (để thư lich-on ghi "giữ chuỗi N ngày"); lỗi thì 0, thư vẫn gửi."""
+    try:
+        from stars import streak_status
+
+        status = streak_status(user_id)
+        return int(status.get("current") or 0) if status.get("alive") else 0
+    except Exception:
+        return 0
 
 
 def form_people(path: str, listed: set[str]) -> list[dict]:
@@ -163,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chi-gui", help="chỉ gửi cho Gmail này (phải có trong danh sách), để thử")
     parser.add_argument("--form", help="file CSV form đăng ký: nhắc cả người trong form chưa tạo tài khoản (chỉ với chua-hoc)")
     parser.add_argument("--chi-form", action="store_true", help="chỉ gửi cho người có trong file --form (bỏ các tài khoản ngoài form)")
+    parser.add_argument("--gui-mau", help="gửi 1 thư MẪU (dữ liệu giả) tới Gmail này để xem thử, không cần có trong danh sách")
     parser.add_argument("--bo", default="", help="bỏ qua các Gmail này, cách nhau bằng dấu phẩy (ví dụ tài khoản của nhóm)")
     args = parser.parse_args(argv)
 
@@ -170,8 +182,18 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["APP_URL"] = args.web.strip().rstrip("/")
     app_url = os.getenv("APP_URL") or "http://localhost:3000"
 
+    sample = {"so_mon": 0, "so_buoi": 1, "chuoi": 5, "diem_phan_tram": 60}
+    if args.gui_mau:
+        from email_notifications import send_email
+
+        to = args.gui_mau.strip()
+        subject, body, text = build_reminder(args.loai, "Minh Anh", sample)
+        send_email(to, "[THƯ MẪU] " + subject, body, text)
+        print(f"Đã gửi thư mẫu \"{subject}\" tới {to}. Link trong thư: {app_url}")
+        return 0
+
     if args.xem_thu:
-        subject, body, _ = build_reminder(args.loai, "Nguyễn Văn A", {"so_mon": 0, "so_buoi": 2, "diem_phan_tram": 60})
+        subject, body, _ = build_reminder(args.loai, "Nguyễn Văn A", sample)
         with open(args.xem_thu, "w", encoding="utf-8") as handle:
             handle.write(body)
         print(f"Đã lưu thư mẫu vào {args.xem_thu} (tiêu đề: {subject}).")

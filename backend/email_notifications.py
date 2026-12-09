@@ -313,6 +313,7 @@ SENDER_NAME = "STARLY"
 MAIL_ASSETS = {
     "logo": ("logo.png", "/brand/starly-icon.png"),
     "starly": ("starly.png", "/brand/pilot-wave.png"),
+    "kikidoi": ("kiki-doi.png", "/mascot/kiki/kiki-doi.png"),  # Kiki đói bụng: thư nhắc giữ chuỗi / lịch ôn
 }
 _IMG_TOKEN = re.compile(r"starly-img:([a-z]+)")
 _IMG_TAG = re.compile(r"<img[^>]*starly-img:[^>]*>")
@@ -556,7 +557,8 @@ PAPER = "#fbf8f1"
 LINE = "#ece6ef"
 
 
-def _layout(title: str, intro: str, blocks: list[str], button: tuple[str, str] | None = None) -> str:
+def _layout(title: str, intro: str, blocks: list[str], button: tuple[str, str] | None = None,
+            mascot: str = "starly", mascot_width: int = 92) -> str:
     button_html = ""
     if button:
         label, href = button
@@ -581,8 +583,8 @@ def _layout(title: str, intro: str, blocks: list[str], button: tuple[str, str] |
         </tr></table>
         <div style="color:#fff;font-size:22px;font-weight:800;margin-top:12px;line-height:1.3">{html.escape(title)}</div>
       </td>
-      <td valign="bottom" align="right" width="96" style="width:96px;padding-left:8px">
-        <img src="{mail_img('starly')}" width="92" alt="Starly" style="display:block;border:0;width:92px;height:auto">
+      <td valign="bottom" align="right" width="{mascot_width + 4}" style="width:{mascot_width + 4}px;padding-left:8px">
+        <img src="{mail_img(mascot)}" width="{mascot_width}" alt="Kiki" style="display:block;border:0;width:{mascot_width}px;height:auto">
       </td>
     </tr></table>
   </td></tr>
@@ -1079,10 +1081,11 @@ def build_streak_warning(status: dict, now: datetime) -> tuple[str, str, str]:
     if status.get("last_at"):
         moment = status["last_at"].astimezone(VIETNAM_TZ)
         last = moment.strftime("%H:%M") + ("" if moment.date() == now.astimezone(VIETNAM_TZ).date() else " hôm qua")
-    subject = f"🔥 Chuỗi {days} ngày của bạn sắp mất, còn {hours} giờ {minutes:02d} phút"
+    subject = f"🍌 Kiki đói bụng rồi! Chuỗi {days} ngày còn {hours} giờ {minutes:02d} phút"
     intro = (
-        f"Lần cuối bạn học là <b>{html.escape(last)}</b>. Nếu tới <b>{html.escape(when)}</b> vẫn chưa vào học, "
-        f"chuỗi <b>{days} ngày</b> sẽ về 0.<br>Chỉ cần mở một bài học từ 30 giây là chuỗi được giữ thêm 24 giờ."
+        f"Kiki chỉ no khi bạn học, mỗi buổi học là một trái chuối cho Kiki. Lần cuối bạn học là <b>{html.escape(last)}</b>. "
+        f"Nếu tới <b>{html.escape(when)}</b> vẫn chưa vào học, Kiki sẽ đói lả và chuỗi <b>{days} ngày</b> về 0.<br>"
+        "Chỉ cần mở một bài học từ 30 giây là Kiki có chuối và chuỗi được giữ thêm 24 giờ."
     )
     rows = [f"<b style=\"font-size:22px;color:{PINK}\">Còn {hours} giờ {minutes:02d} phút</b>"]
     if status.get("freezes"):
@@ -1091,10 +1094,11 @@ def build_streak_warning(status: dict, now: datetime) -> tuple[str, str, str]:
         )
     else:
         rows.append("Bận quá hôm nay? Đổi thẻ Đóng băng chuỗi (50 ⭐) ở Khu đổi sao, lỡ hẹn thẻ sẽ tự dùng.")
-    html_body = _layout(f"Chuỗi {days} ngày sắp tắt rồi!", intro, [_block("Giữ chuỗi", rows, PINK)],
-                        ("Học 30 giây để giữ chuỗi", _app_url() + "/study-materials"))
+    html_body = _layout("Kiki đang đói bụng…", intro, [_block("Giữ chuỗi", rows, PINK)],
+                        ("Cho Kiki ăn chuối (học 30 giây)", _app_url() + "/study-materials"),
+                        mascot="kikidoi", mascot_width=118)
     text_body = (
-        f"Chuỗi {days} ngày của bạn sắp mất. Lần học gần nhất: {last}. Học trước {when} để giữ chuỗi "
+        f"Kiki đói bụng rồi! Chuỗi {days} ngày của bạn sắp mất. Lần học gần nhất: {last}. Học trước {when} để giữ chuỗi "
         f"(còn {hours} giờ {minutes:02d} phút). Mở {_app_url()}/study-materials và học từ 30 giây."
     )
     return subject, html_body, text_body

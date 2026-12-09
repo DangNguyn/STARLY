@@ -7,6 +7,7 @@ import { usePilotRest } from "@/components/home-pilot";
 import { StarlyStage, type StarlyStageHandle } from "@/components/starly-stage";
 import { StarlyNook, useStarlyTeleport } from "@/components/starly-teleport";
 import { LoadingMascot } from "@/components/loading-play";
+import { KikiMood } from "@/components/kiki-mood";
 import { getMainTopicTitle } from "@/lib/content-titles";
 import { useCurrentUserName } from "@/lib/current-user";
 import {
@@ -63,6 +64,7 @@ type StudySession = {
   scheduled_start?: string;
   status?: string;
   duration_minutes?: number;
+  completed_at?: string | null;
 };
 
 type Quiz = {
@@ -265,6 +267,11 @@ export default function Home() {
   const helloMinutes = formatMinutes(openMinutes);
   const allDoneAll = views.some((item) => item.today.length > 0) && openAll.length === 0;
   const subjectsWithWork = views.filter((item) => item.today.some((task) => !task.done)).length;
+  // Kiki đói / no: hôm nay đã học xong (nộp quiz) ít nhất 1 buổi chưa
+  const studiedToday = data.sessions.some(
+    (session) => session.status === "completed" && !!session.completed_at && toKey(session.completed_at) === todayKey
+  );
+  const kikiHref = openAll.find((task) => !task.locked)?.href || "/study-plans";
 
   const countOf = (kind: TodayItem["kind"]) => openAll.filter((item) => item.kind === kind).length;
   const todayParts = [
@@ -351,6 +358,15 @@ export default function Home() {
           cue: starly.cue, onCallBack: () => void starly.go(),
         }} />
       </section>
+
+      <KikiMood
+        loading={loading}
+        hasPlan={data.plans.length > 0}
+        studiedToday={studiedToday}
+        openCount={openAll.length}
+        minutesText={helloMinutes}
+        href={kikiHref}
+      />
 
       {error && (
         <p role="alert" className="rounded-2xl border-2 border-[var(--sp-pink-line)] bg-[var(--sp-pink-bg)] px-4 py-3 text-sm font-medium text-[var(--sp-pink-dark)]">
