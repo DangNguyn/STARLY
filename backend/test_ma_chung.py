@@ -62,13 +62,19 @@ acc = next(r for r in db.tables["billing_accounts"] if r["user_id"] == "u-a")
 assert acc["trial"] and acc["credits"] == 1
 
 # 3. Người 1 nhập lại: đã dùng thử → báo lỗi, KHÔNG tốn thêm lượt
-fails(lambda: billing.redeem_code(billing.RedeemRequest(code="STARLY")), 400, "đã dùng thử")
+fails(lambda: billing.redeem_code(billing.RedeemRequest(code="STARLY")), 400, "đã kích hoạt gói dùng thử")
+assert db.tables["trial_promos"][0]["used_count"] == 1
+
+# 3b. Gói dùng thử đã hết hạn: báo hết hạn, không tốn lượt
+billing._account_or_setup_error, _real_acc = (lambda uid: {"trial_used": True, "purchases": 0, "expired": True}), billing._account_or_setup_error
+fails(lambda: billing.redeem_code(billing.RedeemRequest(code="STARLY")), 400, "đã hết hạn")
+billing._account_or_setup_error = _real_acc
 assert db.tables["trial_promos"][0]["used_count"] == 1
 
 # 4. Tài khoản đã mua gói: không nhập được, không tốn lượt
 as_user("u-paid")
 db.tables["billing_accounts"].append({"user_id": "u-paid", "credits": 3, "purchases": 1, "trial": False})
-fails(lambda: billing.redeem_code(billing.RedeemRequest(code="STARLY")), 400, "đã kích hoạt gói")
+fails(lambda: billing.redeem_code(billing.RedeemRequest(code="STARLY")), 400, "đã kích hoạt gói rồi")
 assert db.tables["trial_promos"][0]["used_count"] == 1
 
 # 5. Người 2 lấy lượt cuối, người 3 báo hết lượt (409)

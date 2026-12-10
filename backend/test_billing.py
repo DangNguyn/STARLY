@@ -247,7 +247,7 @@ trial = redeem("thu7ng")
 assert trial["kind"] == "trial" and trial["credits"] == 1 and trial["trial_limits"]["pages"] == 30
 wallet = me()
 assert wallet["trial"] and not wallet["locked"] and wallet["has_access"] and not wallet["trial_offer"]["active"]
-fails(lambda: redeem("THU7NG"), 400, "đã dùng thử")
+fails(lambda: redeem("THU7NG"), 400, "đã kích hoạt gói dùng thử")
 _current_user.set({"id": U1, "email": "nguyen.test@gmail.com"})
 db.tables["trial_codes"].append({"code_hash": billing.hash_code("THU8NG"), "used_by": None, "expires_at": None})
 fails(lambda: redeem("THU8NG"), 400, "đã kích hoạt gói")

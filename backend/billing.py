@@ -724,7 +724,7 @@ PROMO_REASONS = {
     "inactive": "Mã dùng thử chung này đã tạm dừng.",
     "expired": "Mã dùng thử chung này đã hết hạn.",
     "full": "Mã {label} đã đủ {max} người dùng. Bạn vẫn có thể mua gói môn để học.",
-    "already": "Tài khoản này đã nhập mã {label} rồi.",
+    "already": "Bạn đã kích hoạt gói dùng thử rồi. Cứ vào học bình thường nhé.",
 }
 
 
@@ -755,9 +755,11 @@ def _redeem_promo(user_id: str, info: dict, promo: dict) -> dict:
     if not trial_offer_active():
         raise HTTPException(status_code=400, detail="Đợt dùng thử đã kết thúc. Mua gói môn để học tiếp.")
     if info["trial_used"]:
-        raise HTTPException(status_code=400, detail="Tài khoản này đã dùng thử rồi. Mua gói môn để học tiếp.")
+        raise HTTPException(status_code=400, detail=(
+            "Gói dùng thử của bạn đã hết hạn nên không nhập mã dùng thử được nữa. Mua gói môn để học tiếp nhé."
+            if info.get("expired") else "Bạn đã kích hoạt gói dùng thử rồi. Cứ vào học bình thường nhé."))
     if info["purchases"] > 0:
-        raise HTTPException(status_code=400, detail="Tài khoản đã kích hoạt gói nên không dùng mã thử được nữa.")
+        raise HTTPException(status_code=400, detail="Bạn đã kích hoạt gói rồi nên không cần nhập mã dùng thử nữa. Cứ vào học bình thường nhé.")
     result = supabase.rpc("claim_trial_promo", {
         "p_hash": promo["code_hash"], "p_user": user_id, "p_email": current_user_email().strip().lower() or None,
     }).execute().data or {}
@@ -855,9 +857,11 @@ def redeem_code(request: RedeemRequest):
     if not trial_offer_active():
         raise HTTPException(status_code=400, detail="Đợt dùng thử đã kết thúc. Mua gói môn để học tiếp.")
     if info["trial_used"]:
-        raise HTTPException(status_code=400, detail="Tài khoản này đã dùng thử rồi. Mua gói môn để học tiếp.")
+        raise HTTPException(status_code=400, detail=(
+            "Gói dùng thử của bạn đã hết hạn nên không nhập mã dùng thử được nữa. Mua gói môn để học tiếp nhé."
+            if info.get("expired") else "Bạn đã kích hoạt gói dùng thử rồi. Cứ vào học bình thường nhé."))
     if info["purchases"] > 0:
-        raise HTTPException(status_code=400, detail="Tài khoản đã kích hoạt gói nên không dùng mã thử được nữa.")
+        raise HTTPException(status_code=400, detail="Bạn đã kích hoạt gói rồi nên không cần nhập mã dùng thử nữa. Cứ vào học bình thường nhé.")
     if trial:
         owner = (trial.get("email") or "").strip().lower()
         if owner and owner != current_user_email().strip().lower():

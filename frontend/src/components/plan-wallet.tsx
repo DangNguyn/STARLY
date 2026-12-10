@@ -68,6 +68,7 @@ export default function PlanWallet() {
   const [modal, setModal] = useState<ModalState>(null);
   const [gain, setGain] = useState<Gain>(null);
   const [promo, setPromo] = useState<PromoStatus | null>(null);
+  const [promoNote, setPromoNote] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   const reload = useCallback(
@@ -116,7 +117,14 @@ export default function PlanWallet() {
     if (!code) return;
     promoChecked.current = true;
     if (!wallet.locked) {
+      // Đã có gói (dùng thử hoặc đã mua): học bình thường, không nhập mã chung nữa; báo một dòng rồi tự tắt
       clearPromo();
+      setPromoNote(
+        wallet.trial
+          ? tx("Bạn đã kích hoạt gói dùng thử rồi. Cứ vào học bình thường nhé.")
+          : tx("Bạn đã có gói học rồi nên không cần nhập mã dùng thử. Cứ vào học bình thường nhé.")
+      );
+      window.setTimeout(() => setPromoNote(null), 7000);
       return;
     }
     void fetchPromo(code).then((status) => {
@@ -229,6 +237,16 @@ export default function PlanWallet() {
   // Cửa sổ gói luôn nằm cùng một chỗ trong cây để khi vừa mở khoá vẫn giữ màn "Đã kích hoạt".
   return (
     <div ref={ref} className="relative">
+      {promoNote &&
+        createPortal(
+          <div role="status" className="fixed inset-x-3 bottom-5 z-[90] mx-auto flex max-w-md items-start gap-3 rounded-2xl border-2 border-[var(--sp-purple-deep)] bg-white px-4 py-3 text-[14.5px] font-semibold text-[var(--sp-ink)] shadow-[4px_4px_0_var(--sp-purple-deep)]">
+            <span className="flex-1">{promoNote}</span>
+            <button type="button" onClick={() => setPromoNote(null)} aria-label={tx("Đóng")} className="-mr-1 grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[var(--sp-muted)] hover:bg-[var(--sp-lav-bg)]">
+              ✕
+            </button>
+          </div>,
+          document.body
+        )}
       {locked && COMMUNITY_FIRST && (
         <button
           type="button"

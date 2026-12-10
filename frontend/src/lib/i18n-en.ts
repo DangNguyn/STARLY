@@ -2536,4 +2536,7 @@ export const EN: Record<string, string> = {
   "Măm măm! Cảm ơn bạn 🍌": "Yum yum! Thank you 🍌",
   "Kiki đứng dậy được rồi! 🎉": "Kiki can stand up again! 🎉",
   "Yeah! No bụng rồi, vui quá!": "Yeah! Full tummy, so happy!",
+  // Đã có gói mà quét QR mã chung (10/12/2026)
+  "Bạn đã kích hoạt gói dùng thử rồi. Cứ vào học bình thường nhé.": "You've already activated a trial. Go ahead and study as usual.",
+  "Bạn đã có gói học rồi nên không cần nhập mã dùng thử. Cứ vào học bình thường nhé.": "You already have a study pack, so there's no need for a trial code. Go ahead and study as usual.",
 };
