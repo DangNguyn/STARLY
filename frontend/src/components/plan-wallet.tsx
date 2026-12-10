@@ -4,7 +4,7 @@ import StarlyModel from "@/components/starly-model";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { clearPromo, fetchPromo, pendingPromo, promoUntilText, type PromoStatus } from "@/lib/promo";
+import { clearPromo, fetchPromo, pendingPromo, promoUntilText, takeShop, type PromoStatus } from "@/lib/promo";
 import { usePathname, useRouter } from "next/navigation";
 import { COMMUNITY_FIRST, OPEN_PLANS_EVENT, beginSignOut, isPersonalPath, setPersonalLocked } from "@/lib/access";
 import { IconCheck, IconChevronLeft, IconX } from "@/components/icons";
@@ -17,6 +17,8 @@ import {
   ADDON_PRICE,
   CODE_LENGTH,
   PRODUCTS,
+  priceOf,
+  saleOn,
   TRIAL_DAYS,
   TRIAL_LIMITS,
   createOrder,
@@ -137,6 +139,12 @@ export default function PlanWallet() {
       if (pathname !== "/") router.replace("/");
     });
   }, [wallet, pathname, router]);
+
+  // Bấm "Mua gói" trong thư (?goi=1): ví tải xong (đã đăng nhập) thì mở bảng gói, trừ khi đang mở màn nhập mã chung
+  useEffect(() => {
+    if (!wallet || pendingPromo()) return;
+    if (takeShop()) setModal({ view: "plans" });
+  }, [wallet]);
 
   // Nút "Ôn tập cá nhân" khi chưa kích hoạt: mở bảng gói
   useEffect(() => {
@@ -438,7 +446,7 @@ function PlanModal({
   const [addonRows, setAddonRows] = useState<ResultRow[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [code, setCode] = useState(promo?.code ?? "");
+  const [code, setCode] = useState(""); // mã chung in trên poster: người dùng tự gõ, không điền sẵn
   const [codeError, setCodeError] = useState("");
   const [promoLive, setPromoLive] = useState<PromoStatus | null>(promo ?? null);
   const [redeemed, setRedeemed] = useState<RedeemResult | null>(null);
@@ -456,7 +464,7 @@ function PlanModal({
   const voucherOn = Boolean(pack) && voucherWanted && vouchers.count > 0;
   const request: OrderRequest | null =
     choice.kind === "pack" ? { product: choice.code, use_voucher: voucherOn || undefined } : subject && room > 0 ? { product: "addon_100", exam_plan_id: subject.exam_plan_id, quantity: qty } : null;
-  const amount = pack ? pack.price - (voucherOn ? vouchers.value : 0) : ADDON_PRICE * qty;
+  const amount = pack ? priceOf(pack).price - (voucherOn ? vouchers.value : 0) : ADDON_PRICE * qty;
   // Đã trả xong thì khoá lựa chọn
   const locking = Boolean(paidCourse) || Boolean(addonRows);
   // Chọn gói → bấm "Thanh toán" mới tạo đơn và hiện QR (demo duyệt 03/12/2026). Đổi gói/môn/số gói/phiếu giảm thì bỏ QR cũ.
@@ -587,9 +595,9 @@ function PlanModal({
   const title = view === "redeem" ? tx("Nhập mã kích hoạt") : tx("Chọn gói học");
   const subtitle =
     view === "redeem" && promoLive && promoUntilText(promoLive)
-      ? tx("Chào mừng bạn đến Starly! Bấm Kích hoạt để dùng thử miễn phí đến hết ngày {0}.", [promoUntilText(promoLive)])
+      ? tx("Chào mừng bạn đến Starly! Nhập mã dùng thử in trên poster để dùng thử miễn phí đến hết ngày {0}.", [promoUntilText(promoLive)])
       : view === "redeem" && promoLive
-      ? tx("Chào mừng bạn đến Starly! Bấm Kích hoạt để nhận {0} ngày dùng thử miễn phí.", [promoLive.trial_days])
+      ? tx("Chào mừng bạn đến Starly! Nhập mã dùng thử in trên poster để nhận {0} ngày dùng thử miễn phí.", [promoLive.trial_days])
       : view === "redeem"
       ? tx("Mã gói đã mua hoặc mã dùng thử, {0} ký tự. Mỗi mã dùng một lần cho đúng tài khoản nhận mã.", [CODE_LENGTH])
       : tx("Mua theo môn. Thanh toán xong bạn nhận mã kích hoạt qua Gmail.");
@@ -684,8 +692,14 @@ function PlanModal({
         {view === "plans" ? (
           <div className={`grid gap-5 overflow-y-auto px-6 py-5 ${trialOffer ? "lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" : ""}`}>
             <section className="flex flex-col gap-3.5">
+              {saleOn() && (
+                <div className="rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] px-3.5 py-2 text-[13.5px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]">
+                  {tx("🎄 Siêu sale 12.12: mọi gói môn giảm 50%, chỉ trong hôm nay")}
+                </div>
+              )}
               <div role="radiogroup" aria-label={tx("Chọn gói")} className={`grid grid-cols-1 gap-3 ${showAddon ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}>
                 {PRODUCTS.map((item) => {
+                  const priced = priceOf(item);
                   const on = choice.kind === "pack" && choice.code === item.code;
                   return (
                     <button
@@ -699,13 +713,17 @@ function PlanModal({
                     >
                       {item.badge && (
                         <span className="absolute -top-3 right-3 rounded-[10px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-2.5 py-0.5 text-[12px] font-bold text-[var(--sp-purple-deep)]">
-                          {tx(item.badge)}
+                          {priced.was !== null ? `${tx(item.badge)} · −50%` : tx(item.badge)}
                         </span>
                       )}
                       <span className="text-[15px] font-bold text-[var(--sp-ink)]">{tx(item.name)}</span>
-                      <span className={`font-[family-name:var(--font-sp-display)] text-[30px] leading-tight ${on ? "text-[var(--sp-pink)]" : "text-[var(--sp-purple)]"}`}>{formatVnd(item.price)}</span>
-                      <span className="text-[12.5px] text-[var(--sp-muted)]">{tx("{0} mỗi môn", [formatVnd(item.perCourse)])}</span>
-                      <span className="min-h-[18px] text-[12.5px] font-bold text-emerald-700">{item.save > 0 ? tx("Tiết kiệm {0}", [formatVnd(item.save)]) : ""}</span>
+                      {item.badge === undefined && priced.was !== null && (
+                        <span className="absolute -top-3 right-3 rounded-[10px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] px-2.5 py-0.5 text-[12px] font-bold text-white">12.12 −50%</span>
+                      )}
+                      {priced.was !== null && <span className="text-[13px] font-semibold text-[var(--sp-muted)] line-through">{formatVnd(priced.was)}</span>}
+                      <span className={`font-[family-name:var(--font-sp-display)] text-[30px] leading-tight ${on || priced.was !== null ? "text-[var(--sp-pink)]" : "text-[var(--sp-purple)]"}`}>{formatVnd(priced.price)}</span>
+                      <span className="text-[12.5px] text-[var(--sp-muted)]">{tx("{0} mỗi môn", [formatVnd(priced.perCourse)])}</span>
+                      <span className="min-h-[18px] text-[12.5px] font-bold text-emerald-700">{priced.was !== null ? tx("Siêu sale 12.12: giảm {0}", [formatVnd(priced.was - priced.price)]) : item.save > 0 ? tx("Tiết kiệm {0}", [formatVnd(item.save)]) : ""}</span>
                     </button>
                   );
                 })}
@@ -1020,7 +1038,7 @@ function PlanModal({
                     <div className="rounded-[18px] border-2 border-dashed border-[var(--sp-amber-line)] bg-[var(--sp-amber-bg)] px-4 py-3">
                       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                         <p className="text-[14px] font-bold text-[var(--sp-amber-dark)]">
-                          {tx("Mã dùng thử chung {0}", [promoLive.code])}
+                          {tx("Mã dùng thử chung trên poster")}
                         </p>
                         <p className={`text-[13.5px] font-extrabold ${promoLive.open ? "text-emerald-700" : "text-[var(--sp-red-dark)]"}`}>
                           {promoLive.open ? tx("Còn {0}/{1} lượt", [promoLive.left, promoLive.max]) : tx("Đã hết lượt")}
@@ -1034,9 +1052,9 @@ function PlanModal({
                       </div>
                       <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--sp-amber-dark)]">
                         {promoLive.open && promoUntilText(promoLive)
-                          ? tx("Mã đã điền sẵn từ mã QR. Chỉ {0} tài khoản đầu tiên được dùng, mỗi tài khoản 1 lần, dùng thử đến hết ngày {1}.", [promoLive.max, promoUntilText(promoLive)])
+                          ? tx("Chỉ {0} tài khoản đầu tiên được dùng, mỗi tài khoản 1 lần, dùng thử đến hết ngày {1}.", [promoLive.max, promoUntilText(promoLive)])
                           : promoLive.open
-                          ? tx("Mã đã điền sẵn từ mã QR. Chỉ {0} tài khoản đầu tiên được dùng, mỗi tài khoản 1 lần, {1} ngày dùng thử.", [promoLive.max, promoLive.trial_days])
+                          ? tx("Chỉ {0} tài khoản đầu tiên được dùng, mỗi tài khoản 1 lần, {1} ngày dùng thử.", [promoLive.max, promoLive.trial_days])
                           : tx("Mã này đã đủ người dùng. Bạn vẫn có thể chọn gói môn để học.")}
                       </p>
                     </div>
@@ -1081,7 +1099,7 @@ function PlanModal({
                     <div className="h-[90px] w-[88px] shrink-0"><StarlyModel clip="Proud" /></div>
                     <div>
                       <p className="font-[family-name:var(--font-sp-display)] text-[24px] text-emerald-900">
-                        {redeemed.kind === "trial" && redeemed.promo ? tx("Đã kích hoạt dùng thử") : redeemed.kind === "trial" ? tx("Đã kích hoạt dùng thử {0} ngày", [TRIAL_DAYS]) : tx("Đã kích hoạt {0}", [tx(redeemed.name ?? "")])}
+                        {redeemed.kind === "trial" && redeemed.promo ? tx("Kích hoạt gói dùng thử thành công!") : redeemed.kind === "trial" ? tx("Đã kích hoạt dùng thử {0} ngày", [TRIAL_DAYS]) : tx("Đã kích hoạt {0}", [tx(redeemed.name ?? "")])}
                       </p>
                       <p className="mt-1 text-[14.5px] leading-relaxed text-emerald-900">
                         {tx("Cộng {0} lượt tạo môn, bạn đang có {1} lượt. Dùng đến {2}.", [redeemed.added, redeemed.credits, formatDate(redeemed.expires_at)])}

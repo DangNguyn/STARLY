@@ -315,8 +315,9 @@ MAIL_ASSETS = {
     "starly": ("starly.png", "/brand/pilot-wave.png"),
     "kikidoi": ("kiki-doi.png", "/mascot/kiki/kiki-doi.png"),  # Kiki đói bụng: thư nhắc giữ chuỗi / lịch ôn
     "kikivui": ("kiki-vui.png", "/mascot/kiki/kiki-vui.png"),  # Kiki vui: thư khảo sát
+    "sale1212": ("sale-1212.jpg", "/mail/sale-1212.jpg"),  # poster Siêu sale 12.12 (thư gui_nhac.py sale-1212)
 }
-_IMG_TOKEN = re.compile(r"starly-img:([a-z]+)")
+_IMG_TOKEN = re.compile(r"starly-img:([a-z0-9]+)")
 _IMG_TAG = re.compile(r"<img[^>]*starly-img:[^>]*>")
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "[::1]")
 
@@ -424,7 +425,8 @@ def send_email(to: str, subject: str, html_body: str, text_body: str) -> None:
     message.add_alternative(body, subtype="html")
     html_part = message.get_payload()[-1]
     for name, data in inline.items():
-        html_part.add_related(data, "image", "png", cid=f"<{name}>", filename=MAIL_ASSETS[name][0])
+        subtype = "jpeg" if MAIL_ASSETS[name][0].endswith((".jpg", ".jpeg")) else "png"
+        html_part.add_related(data, "image", subtype, cid=f"<{name}>", filename=MAIL_ASSETS[name][0])
 
     # Thử cổng 465 (SSL) trước; nếu mạng / phần mềm diệt virus cắt kết nối thì thử cổng 587 (STARTTLS).
     # Mỗi cách thử tối đa 2 lần vì Gmail đôi khi đóng kết nối giữa chừng.

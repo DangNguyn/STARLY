@@ -45,6 +45,38 @@ PRODUCTS: dict[str, dict] = {
     "course_3": {"name": "Gói 3 môn", "price": 159000, "credits": 3},
     "course_5": {"name": "Gói 5 môn", "price": 259000, "credits": 5},
 }
+
+# Siêu sale 12.12 (11/12/2026): gói môn giảm 50% trong ngày 12/12 giờ VN (59.000 -> 29.500, 159.000 -> 79.500,
+# 259.000 -> 129.500). Đổi khung giờ / mức giảm bằng .env: SALE_START, SALE_END (ISO, có múi giờ), SALE_PERCENT.
+# Chỉ áp cho gói môn (không áp nạp thêm, gói ôn soạn sẵn). Phiếu giảm bằng sao vẫn trừ tiếp sau giá sale.
+SALE_DEFAULT = ("2026-12-12T00:00:00+07:00", "2026-12-13T00:00:00+07:00", 50)
+
+
+def sale_window() -> tuple[datetime, datetime, int] | None:
+    try:
+        start = datetime.fromisoformat(os.getenv("SALE_START") or SALE_DEFAULT[0])
+        end = datetime.fromisoformat(os.getenv("SALE_END") or SALE_DEFAULT[1])
+        percent = int(os.getenv("SALE_PERCENT") or SALE_DEFAULT[2])
+    except ValueError:
+        return None
+    if not (0 < percent < 100) or end <= start:
+        return None
+    return start, end, percent
+
+
+def sale_percent(now: datetime | None = None) -> int:
+    window = sale_window()
+    if not window:
+        return 0
+    now = now or _now()
+    return window[2] if window[0] <= now < window[1] else 0
+
+
+def course_price(code: str, now: datetime | None = None) -> int:
+    """Giá gói môn lúc này (đã tính sale). Làm tròn xuống bội 500đ."""
+    base = PRODUCTS[code]["price"]
+    percent = sale_percent(now)
+    return base if not percent else base * (100 - percent) // 100 // 500 * 500
 ADDON_CODE = "addon_100"
 ADDON_PRICE = 29000
 ADDON_STEP = {"pages": 100, "files": 2, "sessions": 25}
@@ -280,11 +312,19 @@ def _voucher_value() -> int:
     return VOUCHER_VALUE
 
 
+def _sale_public() -> dict | None:
+    window = sale_window()
+    if not window or not sale_percent():
+        return None
+    return {"percent": window[2], "until": window[1].isoformat()}
+
+
 @router.get("/api/billing/products")
 def list_products():
     return {
         "data": {
-            "courses": [{"code": code, **item} for code, item in PRODUCTS.items()],
+            "courses": [{"code": code, **item, "sale_price": course_price(code)} for code, item in PRODUCTS.items()],
+            "sale": _sale_public(),
             "addon": {"code": ADDON_CODE, "price": ADDON_PRICE, "step": ADDON_STEP, "max_per_subject": ADDON_MAX_PER_SUBJECT},
             "base_limits": BASE_LIMITS,
             "valid_months": VALID_MONTHS,
@@ -348,7 +388,7 @@ def create_order(request: OrderRequest):
     plan_id = None
     quantity = 1
     if request.product in PRODUCTS:
-        amount = PRODUCTS[request.product]["price"]
+        amount = course_price(request.product)
     elif request.product == ADDON_CODE:
         if not request.exam_plan_id:
             raise HTTPException(status_code=400, detail="Hãy chọn môn để nạp thêm.")
@@ -376,6 +416,7 @@ def create_order(request: OrderRequest):
     else:
         raise HTTPException(status_code=400, detail="Gói không hợp lệ.")
     use_voucher = bool(request.use_voucher) and request.product in PRODUCTS
+    expected = max(1000, amount - _voucher_value()) if use_voucher else amount
 
     try:
         # Dùng lại đơn đang chờ giống hệt để bấm nhiều lần không sinh nhiều mã
@@ -386,7 +427,8 @@ def create_order(request: OrderRequest):
         for order in pending:
             fresh = (_parse_time(order.get("expires_at")) or _now()) > _now() + timedelta(minutes=5)
             if (fresh and order.get("exam_plan_id") == plan_id and int(order.get("quantity") or 1) == quantity
-                    and bool(order.get("voucher")) == use_voucher):
+                    and bool(order.get("voucher")) == use_voucher
+                    and int(order.get("amount") or 0) == expected):  # giá đổi (hết / bắt đầu sale) thì tạo đơn mới
                 return {"data": _public_order(order)}
     except Exception as error:
         log.warning("Lỗi tạo đơn gói: %s", error)

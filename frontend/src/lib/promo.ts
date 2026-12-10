@@ -71,3 +71,29 @@ export async function fetchPromo(code: string): Promise<PromoStatus | null> {
     return null;
   }
 }
+
+/* Link "Mua gói" trong thư (vd thư Siêu sale 12.12): ?goi=1 -> đăng nhập xong mở thẳng bảng gói (11/12/2026).
+   Nhớ trong trình duyệt vì đuôi link mất khi bị chuyển sang trang đăng nhập. Hết hiệu lực sau 1 ngày. */
+const SHOP_KEY = "sp-open-plans";
+
+export function captureShop() {
+  if (typeof window === "undefined") return;
+  if (!new URLSearchParams(window.location.search).has("goi")) return;
+  try {
+    window.localStorage.setItem(SHOP_KEY, String(Date.now()));
+  } catch {
+    /* bỏ qua: người dùng vẫn bấm nút Gói được */
+  }
+}
+
+export function takeShop(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const at = Number(window.localStorage.getItem(SHOP_KEY) || 0);
+    if (!at) return false;
+    window.localStorage.removeItem(SHOP_KEY);
+    return Date.now() - at < 24 * 60 * 60 * 1000;
+  } catch {
+    return false;
+  }
+}

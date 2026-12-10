@@ -102,6 +102,20 @@ export const PRODUCTS: Product[] = [
   { code: "course_5", name: "Gói 5 môn", price: 259000, credits: 5, perCourse: 51800, save: 36000, badge: "Rẻ nhất" },
 ];
 
+/* Siêu sale 12.12 (11/12/2026): gói môn giảm 50% trong ngày 12/12 giờ VN. Chỉ để HIỂN THỊ:
+   số tiền thật do máy chủ tính khi tạo đơn (backend/billing.py course_price, cùng khung giờ). */
+export const SALE = { start: Date.parse("2026-12-12T00:00:00+07:00"), end: Date.parse("2026-12-13T00:00:00+07:00"), percent: 50 };
+
+export function saleOn(now: number = Date.now()): boolean {
+  return now >= SALE.start && now < SALE.end;
+}
+
+export function priceOf(item: Product, now: number = Date.now()): { price: number; was: number | null; perCourse: number } {
+  if (!saleOn(now)) return { price: item.price, was: null, perCourse: item.perCourse };
+  const price = Math.floor((item.price * (100 - SALE.percent)) / 100 / 500) * 500;
+  return { price, was: item.price, perCourse: Math.round(price / item.credits / 100) * 100 };
+}
+
 export function limitsWith(addons: number): Limits {
   return {
     pages: BASE_LIMITS.pages + ADDON_STEP.pages * addons,
@@ -252,7 +266,7 @@ export async function fetchWallet(): Promise<Wallet | null> {
 export async function createOrder(request: OrderRequest): Promise<Order> {
   if (BILLING_DEMO) {
     const code = `SP${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
-    const amount = request.product === "addon_100" ? ADDON_PRICE * request.quantity : PRODUCTS.find((p) => p.code === request.product)!.price;
+    const amount = request.product === "addon_100" ? ADDON_PRICE * request.quantity : priceOf(PRODUCTS.find((p) => p.code === request.product)!).price;
     demo.pending = { ...request, code, amount };
     return { code, amount, status: "pending", qr_url: null, expires_at: null, simulate: true };
   }

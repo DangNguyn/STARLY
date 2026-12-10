@@ -5,7 +5,7 @@ Ba loại thư (khớp lịch 10 ngày):
   chua-hoc   7/12 19h: đã dùng thử mà chưa học xong buổi 1 (chưa tạo môn thì nhắc tạo môn)
   lich-on    10/12 19h: hôm nay có buổi ôn theo lịch mà chưa xong
   phan-yeu   12/12: bài quiz gần nhất dưới 80%, mời ôn lại phần yếu
-  khao-sat   11/12: mời người đã dùng Starly điền khảo sát (Google Form). Đợt tên "khao-sat-..." (không bắt đầu
+  khao-sat   11/12: mời toàn bộ người dùng điền khảo sát (Google Form). Đợt tên "khao-sat-..." (không bắt đầu
              bằng "nhac") nên KHÔNG tính vào thư nhắc học; vẫn đo mở thư / bấm link.
 Mọi link đi qua mail_tracking để đếm mở thư / bấm link, và gắn ?src=email để đo H4.
 """
@@ -83,7 +83,7 @@ def _content(kind: str, info: dict) -> dict:
         }
     if kind == "khao-sat":
         so_buoi = int(info.get("so_buoi_xong") or 0)
-        da_hoc = f"Bạn đã học {so_buoi} buổi cùng Starly và Kiki. " if so_buoi > 0 else "Cảm ơn bạn đã dùng thử Starly. "
+        da_hoc = f"Bạn đã học {so_buoi} buổi cùng Starly và Kiki. " if so_buoi > 0 else "Cảm ơn bạn đã tạo tài khoản Starly. "
         return {
             "subject": "💬 Starly cần bạn 3 phút: góp ý để Starly học cùng bạn tốt hơn",
             "pill": "Khảo sát · khoảng 3 phút",
@@ -120,6 +120,12 @@ def build_reminder(kind: str, name: str, info: dict, track: str | None = None) -
     label, href = c["cta"]
     href = track_link(track, href)
     greeting = f"Chào {name}," if name else "Chào bạn,"
+    backup_html = ""
+    if kind == "khao-sat":  # link thẳng tới form, phòng khi nút đo lượt bấm không mở được
+        direct = c["cta"][1]
+        backup_html = (f'<tr><td align="center" style="padding:2px 28px 14px;font-size:12.5px;color:{MUTED}">'
+                       f'Nút không mở được? <a href="{_e(direct)}" style="color:{PERI};font-weight:700">Mở form khảo sát tại đây</a>'
+                       f'</td></tr>')
     steps_html = "".join(
         f'<tr><td width="40" valign="top" style="padding:8px 0"><div style="width:30px;height:30px;line-height:30px;border-radius:50%;'
         f'background:{PERI};color:#fff;text-align:center;font-weight:700;font-size:14px">{i + 1}</div></td>'
@@ -147,7 +153,7 @@ def build_reminder(kind: str, name: str, info: dict, track: str | None = None) -
 <tr><td align="center" style="padding:24px 28px 8px">
 <a href="{_e(href)}" style="display:inline-block;background:{PINK};color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 32px;border-radius:14px;border:2px solid {PURPLE_DEEP}">{_e(label)} &rarr;</a>
 </td></tr>
-<tr><td style="padding:16px 28px 22px;border-top:1px dashed {LINE}">
+{backup_html}<tr><td style="padding:16px 28px 22px;border-top:1px dashed {LINE}">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{steps_html}</table>
 </td></tr>
 </table></td></tr>

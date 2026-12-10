@@ -30,7 +30,7 @@ import PurchaseGate from "@/components/purchase-gate";
 import { WALLET_EVENT, fetchWallet, type Wallet } from "@/lib/billing";
 import { startClickTracking, track } from "@/lib/track";
 import { captureSource, claimSource } from "@/lib/source";
-import { capturePromo } from "@/lib/promo";
+import { capturePromo, captureShop } from "@/lib/promo";
 import { API_URL } from "@/lib/api";
 import type { ComponentType, SVGProps } from "react";
 import {
@@ -195,6 +195,7 @@ function AppShellContent({
   useEffect(() => {
     captureSource();
     capturePromo(); // ?ma=STARLY trên mã QR poster: nhớ mã để điền sẵn sau khi đăng nhập
+    captureShop(); // ?goi=1 trong thư sale: đăng nhập xong mở bảng gói
   }, []);
   // Đăng nhập xong: tài khoản chưa có cài đặt thông báo thì máy chủ tự bật thư nhắc học về Gmail đăng nhập
   useEffect(() => {

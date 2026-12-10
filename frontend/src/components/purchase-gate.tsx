@@ -7,6 +7,8 @@ import { VoucherToggle, useVouchers } from "@/components/voucher-toggle";
 import { tx } from "@/lib/i18n";
 import {
   PRODUCTS,
+  priceOf,
+  saleOn,
   TRIAL_DAYS,
   claimOrder,
   clearPurchaseIntent,
@@ -129,7 +131,7 @@ export default function PurchaseGate({
     }
   };
   const currentPack = PRODUCTS.find((item) => item.code === pack);
-  const amount = (currentPack?.price ?? 0) - (voucherOn ? vouchers.value : 0);
+  const amount = (currentPack ? priceOf(currentPack).price : 0) - (voucherOn ? vouchers.value : 0);
 
   // Hoàn tất các lựa chọn đã lưu ở phiên bản trước, gồm đơn đã thanh toán trước đăng nhập.
   useEffect(() => {
@@ -253,8 +255,19 @@ export default function PurchaseGate({
                   <p className="text-[13px] text-[var(--sp-muted)]">{tx("Mua càng nhiều môn, giá mỗi môn càng rẻ")}</p>
                 </div>
 
+                {saleOn() && (
+
+                  <div className="rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] px-3.5 py-2 text-[13.5px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]">
+
+                    {tx("🎄 Siêu sale 12.12: mọi gói môn giảm 50%, chỉ trong hôm nay")}
+
+                  </div>
+
+                )}
+
                 <div role="radiogroup" aria-label={tx("Chọn gói")} className="grid gap-3 sm:grid-cols-3">
                   {PRODUCTS.map((item) => {
+                    const priced = priceOf(item);
                     const on = item.code === pack;
                     return (
                       <button
@@ -276,15 +289,17 @@ export default function PurchaseGate({
                       >
                         {item.badge && (
                           <span className="absolute -top-3 right-3 rounded-[10px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-yellow)] px-2.5 py-0.5 text-[12px] font-bold text-[var(--sp-purple-deep)]">
-                            {tx(item.badge)}
+                            {priced.was !== null ? `${tx(item.badge)} · −50%` : tx(item.badge)}
                           </span>
                         )}
                         <span className="text-[15px] font-bold text-[var(--sp-ink)]">{tx(item.name)}</span>
-                        <span className={`font-[family-name:var(--font-sp-display)] text-[30px] leading-tight ${on ? "text-[var(--sp-pink)]" : "text-[var(--sp-purple)]"}`}>
-                          {formatVnd(item.price)}
-                        </span>
-                        <span className="text-[12.5px] text-[var(--sp-muted)]">{tx("{0} mỗi môn", [formatVnd(item.perCourse)])}</span>
-                        <span className="min-h-[18px] text-[12.5px] font-bold text-emerald-700">{item.save > 0 ? tx("Tiết kiệm {0}", [formatVnd(item.save)]) : ""}</span>
+                        {item.badge === undefined && priced.was !== null && (
+                          <span className="absolute -top-3 right-3 rounded-[10px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] px-2.5 py-0.5 text-[12px] font-bold text-white">12.12 −50%</span>
+                        )}
+                        {priced.was !== null && <span className="text-[13px] font-semibold text-[var(--sp-muted)] line-through">{formatVnd(priced.was)}</span>}
+                        <span className={`font-[family-name:var(--font-sp-display)] text-[30px] leading-tight ${on || priced.was !== null ? "text-[var(--sp-pink)]" : "text-[var(--sp-purple)]"}`}>{formatVnd(priced.price)}</span>
+                        <span className="text-[12.5px] text-[var(--sp-muted)]">{tx("{0} mỗi môn", [formatVnd(priced.perCourse)])}</span>
+                        <span className="min-h-[18px] text-[12.5px] font-bold text-emerald-700">{priced.was !== null ? tx("Siêu sale 12.12: giảm {0}", [formatVnd(priced.was - priced.price)]) : item.save > 0 ? tx("Tiết kiệm {0}", [formatVnd(item.save)]) : ""}</span>
                       </button>
                     );
                   })}

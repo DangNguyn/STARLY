@@ -26,6 +26,8 @@ export const EN_BILLING: Record<string, string> = {
   "Rẻ nhất": "Best value",
   "{0} mỗi môn": "{0} per subject",
   "Tiết kiệm {0}": "Save {0}",
+  "Siêu sale 12.12: giảm {0}": "12.12 sale: save {0}",
+  "🎄 Siêu sale 12.12: mọi gói môn giảm 50%, chỉ trong hôm nay": "🎄 12.12 super sale: 50% off every subject pack, today only",
   "Nạp thêm cho 1 môn": "Top-up for 1 subject",
   "+100 trang, +2 file, +25 buổi cho môn bạn chọn": "+100 pages, +2 files, +25 sessions for the subject you pick",
   "Tối đa 2 gói mỗi môn": "Up to 2 per subject",

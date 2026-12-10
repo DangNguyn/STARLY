@@ -10,6 +10,8 @@ Cách chạy (trong thư mục backend, đã bật .venv):
     python gui_nhac.py chua-hoc --xem-thu nhac.html                      lưu thư mẫu để xem
     python gui_nhac.py chua-hoc --chi-gui a@gmail.com --web ...          chỉ gửi cho 1 người trong danh sách (thử)
     python gui_nhac.py khao-sat --thu                                    11/12: xem ai sẽ nhận thư khảo sát
+    python gui_nhac.py sale-1212 --thu                                   12/12: xem ai nhận thư Siêu sale 12.12
+    python gui_nhac.py sale-1212 --web https://starlyweb.onrender.com    gửi thật (tự đọc form.csv, form1.csv, form2.csv)
     python gui_nhac.py khao-sat --gui-mau a@gmail.com --web ...          gửi 1 thư khảo sát mẫu cho mình xem
     python gui_nhac.py khao-sat --web https://starlyweb.onrender.com     gửi thật (link form mặc định, đổi bằng --link-form)
 
@@ -20,7 +22,9 @@ Loại thư:
               Thêm --form form.csv để nhắc cả người đăng ký form chưa tạo tài khoản
     lich-on   hôm nay (giờ VN) có buổi ôn theo lịch mà chưa xong
     phan-yeu  bài quiz gần nhất trong 7 ngày dưới 80%
-    khao-sat  mọi người đã kích hoạt dùng thử hoặc đã mua gói (đã thực sự dùng Starly). Đợt "khao-sat-ddmm",
+    sale-1212 TOÀN BỘ tài khoản + mọi Gmail đã điền form (form / form1 / form2, .csv hoặc .xlsx trong thư mục
+              backend, hoặc chỉ định bằng --form a.csv b.xlsx). Mỗi Gmail 1 thư dù điền nhiều form. Đợt "sale-1212".
+    khao-sat  TOÀN BỘ người dùng có tài khoản (trừ report_exclude và --bo). Đợt "khao-sat-ddmm",
               không bắt đầu bằng "nhac" nên không tính vào thư nhắc học. Thêm --chi-da-hoc để chỉ gửi người đã học xong buổi 1
 Chạy lại cùng ngày không gửi trùng (mỗi người một thư mỗi loại mỗi ngày). Gmail trong bảng report_exclude
 (nhóm, tài khoản test) không nhận thư và không tính vào số liệu.
@@ -82,7 +86,7 @@ def recipients(kind: str, form_csv: str | None = None) -> list[dict]:
             supabase.table("report_people").select("user_id,email,trial_used_at,purchases,buoi1_xong_at")
             .execute().data or []
         )
-        rows = [r for r in rows if r.get("email") and (r.get("trial_used_at") or (r.get("purchases") or 0))]
+        rows = [r for r in rows if r.get("email")]  # toàn bộ người dùng đã có tài khoản
         try:
             team = {(r.get("email") or "").lower() for r in
                     supabase.table("report_exclude").select("email").execute().data or []}
@@ -100,7 +104,8 @@ def recipients(kind: str, form_csv: str | None = None) -> list[dict]:
             if email in team:
                 continue
             n = done[str(r["user_id"])]
-            kind_note = "đã mua gói" if (r.get("purchases") or 0) else "dùng thử"
+            kind_note = ("đã mua gói" if (r.get("purchases") or 0)
+                         else "dùng thử" if r.get("trial_used_at") else "chưa kích hoạt gói")
             out.append({"email": email, "so_buoi_xong": n, "da_hoc": bool(r.get("buoi1_xong_at")),
                         "note": f"{kind_note}, {n} buổi đã xong"})
         return out
@@ -169,6 +174,81 @@ def form_people(path: str, listed: set[str]) -> list[dict]:
     return out
 
 
+FORM_FILES = ("form", "form1", "form2")
+
+
+def find_form_files() -> list[str]:
+    """form.csv / form.xlsx, form1..., form2... nằm cạnh file này (không đưa lên git)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    found = []
+    for stem in FORM_FILES:
+        for ext in (".csv", ".xlsx"):
+            path = os.path.join(here, stem + ext)
+            if os.path.exists(path):
+                found.append(path)
+                break
+    return found
+
+
+def read_form_any(path: str) -> list[dict]:
+    """Đọc 1 file form (.csv hoặc .xlsx), trả [{email, name}] đã chuẩn hoá Gmail."""
+    from send_trial_codes import clean_email, pick_column, read_people
+
+    if not path.lower().endswith((".xlsx", ".xlsm")):
+        return read_people(path, None, None)[0]
+    from openpyxl import load_workbook
+
+    sheet = load_workbook(path, read_only=True, data_only=True).active
+    values = list(sheet.iter_rows(values_only=True))
+    if not values:
+        return []
+    headers = [str(h or "").strip() for h in values[0]]
+    email_col = pick_column(headers, None, ("gmail", "mail"))
+    name_col = pick_column(headers, None, ("họ và tên", "họ tên", "tên", "name"), avoid=("mail", "tài khoản"))
+    if not email_col:
+        print(f"! {os.path.basename(path)}: không thấy cột Gmail, bỏ qua file này")
+        return []
+    ei, ni = headers.index(email_col), (headers.index(name_col) if name_col else None)
+    out = []
+    for row in values[1:]:
+        email, _ = clean_email(str(row[ei] or "") if ei < len(row) else "")
+        if email:
+            name = str(row[ni] or "").strip() if ni is not None and ni < len(row) else ""
+            out.append({"email": email, "name": name})
+    return out
+
+
+def sale_people(form_files: list[str]) -> list[dict]:
+    """Thư Siêu sale 12.12: mọi tài khoản + mọi Gmail trong các file form (gộp, mỗi Gmail 1 lần).
+    nhom: da_mua / dung_thu / chua_kich_hoat (có tài khoản) / form (điền form, chưa tạo tài khoản)."""
+    from supabase_client import supabase
+
+    try:
+        team = {(r.get("email") or "").lower() for r in supabase.table("report_exclude").select("email").execute().data or []}
+    except Exception:
+        team = set()
+    people: dict[str, dict] = {}
+    for r in supabase.table("report_people").select("email,trial_used_at,purchases").execute().data or []:
+        email = (r.get("email") or "").lower()
+        if not email or email in team:
+            continue
+        group = "da_mua" if (r.get("purchases") or 0) else "dung_thu" if r.get("trial_used_at") else "chua_kich_hoat"
+        people[email] = {"email": email, "nhom": group, "note": {"da_mua": "đã mua gói", "dung_thu": "đã dùng thử",
+                                                                  "chua_kich_hoat": "có tài khoản, chưa kích hoạt"}[group]}
+    for path in form_files:
+        rows = read_form_any(path)
+        added = 0
+        for row in rows:
+            email = row["email"].lower()
+            if email in team or email in people:
+                continue
+            people[email] = {"email": email, "nhom": "form", "ten_form": row.get("name") or "",
+                             "note": f"điền {os.path.basename(path)}, chưa tạo tài khoản"}
+            added += 1
+        print(f"Đọc {os.path.basename(path)}: {len(rows)} Gmail, thêm {added} người chưa có tài khoản")
+    return list(people.values())
+
+
 def names_for(emails: list[str]) -> dict[str, str]:
     from supabase_client import supabase
 
@@ -191,20 +271,88 @@ def already_sent(campaign: str) -> set[str]:
     return {(r.get("email") or "").lower() for r in rows}
 
 
+def check_form_link(form: str) -> list[str]:
+    """Trước khi gửi thư khảo sát: thử bấm nút như người nhận. Trả về danh sách lỗi (rỗng = vào form được).
+    1) Backend thật phải chuyển /api/m/c/... tới đúng Google Form (backend cũ chưa deploy sẽ chuyển về trang chủ).
+    2) Form phải mở được khi chưa đăng nhập Google (form giới hạn trong tổ chức sẽ bắt đăng nhập)."""
+    import urllib.error
+    import urllib.request
+    from urllib.parse import quote
+
+    from mail_tracking import api_url
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    problems = []
+    probe = f"{api_url()}/api/m/c/x?u={quote(form, safe='')}"  # mã "x" không hợp lệ: không ghi lượt bấm giả
+    try:
+        urllib.request.build_opener(NoRedirect).open(probe, timeout=60)
+        problems.append(f"Backend không chuyển hướng ({probe})")
+    except urllib.error.HTTPError as error:
+        target = error.headers.get("Location", "")
+        if error.code not in (301, 302, 303, 307) or not target.startswith(("https://docs.google.com/forms/", "https://forms.gle/")):
+            problems.append("Backend chưa có bản mới: bấm nút trong thư sẽ về trang chủ Starly thay vì form. "
+                            "Đẩy code và đợi Render deploy xong rồi chạy lại.")
+    except Exception as error:
+        problems.append(f"Không gọi được backend {api_url()} (Render đang ngủ? mở link backend rồi thử lại): {error}")
+    try:
+        req = urllib.request.Request(form, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            final = resp.geturl()
+            page = resp.read(400_000).decode("utf-8", "ignore")
+        if "accounts.google.com" in final or "ServiceLogin" in final:
+            problems.append("Form bắt đăng nhập Google: vào Google Form > Cài đặt > Câu trả lời, TẮT "
+                            "\"Giới hạn cho người dùng trong UEH\" (và \"Thu thập email\" kiểu bắt đăng nhập) rồi thử lại.")
+        elif "closedform" in final or "không còn nhận câu trả lời" in page or "no longer accepting responses" in page:
+            problems.append("Form đang TẮT nhận câu trả lời: bật lại \"Chấp nhận câu trả lời\" trong Google Form.")
+    except Exception as error:
+        problems.append(f"Không mở được link form: {error}")
+    return problems
+
+
+def check_sale(web: str) -> list[str]:
+    """Trước khi gửi thư sale: ảnh poster trên web phải mở được, backend phải có bản tính giá sale."""
+    import json
+    import urllib.request
+
+    from mail_tracking import api_url
+
+    problems = []
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{web}/mail/sale-1212.jpg", headers={"User-Agent": "Mozilla/5.0"}),
+                                    timeout=60) as resp:
+            if not (resp.headers.get("Content-Type") or "").startswith("image/"):
+                problems.append(f"{web}/mail/sale-1212.jpg không phải ảnh: web chưa deploy bản mới (ảnh poster sẽ hỏng trong thư).")
+    except Exception as error:
+        problems.append(f"Không mở được ảnh poster {web}/mail/sale-1212.jpg (web chưa deploy bản mới?): {error}")
+    try:
+        with urllib.request.urlopen(f"{api_url()}/api/billing/products", timeout=60) as resp:
+            courses = json.loads(resp.read().decode("utf-8")).get("data", {}).get("courses", [])
+        if not courses or "sale_price" not in courses[0]:
+            problems.append("Backend chưa có bản giảm giá 12.12: khách bấm mua sẽ bị tính giá cũ. Đẩy code và đợi Render deploy xong.")
+    except Exception as error:
+        problems.append(f"Không gọi được backend {api_url()} (Render đang ngủ? mở link backend rồi thử lại): {error}")
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
     from nhac_mail import KINDS, build_reminder
+    from sale_mail import CAMPAIGN as SALE_CAMPAIGN, build_sale
 
     parser = argparse.ArgumentParser(description="Gửi thư nhắc học (10 ngày kiểm chứng)")
-    parser.add_argument("loai", choices=KINDS, help="chua-hoc | lich-on | phan-yeu | khao-sat")
+    parser.add_argument("loai", choices=KINDS + ("sale-1212",), help="chua-hoc | lich-on | phan-yeu | khao-sat | sale-1212")
     parser.add_argument("--thu", action="store_true", help="chỉ xem danh sách, không gửi")
     parser.add_argument("--web", help="địa chỉ web thật cho link trong thư, ví dụ https://starlyweb.onrender.com")
     parser.add_argument("--xem-thu", help="lưu thư mẫu ra file .html để xem, không gửi")
     parser.add_argument("--chi-gui", help="chỉ gửi cho Gmail này (phải có trong danh sách), để thử")
-    parser.add_argument("--form", help="file CSV form đăng ký: nhắc cả người trong form chưa tạo tài khoản (chỉ với chua-hoc)")
+    parser.add_argument("--form", nargs="+", help="file form đăng ký (.csv; sale-1212 nhận cả .xlsx, nhiều file). "
+                        "chua-hoc: nhắc cả người trong form chưa tạo tài khoản. sale-1212: bỏ trống thì tự tìm form/form1/form2")
     parser.add_argument("--chi-form", action="store_true", help="chỉ gửi cho người có trong file --form (bỏ các tài khoản ngoài form)")
     parser.add_argument("--gui-mau", help="gửi 1 thư MẪU (dữ liệu giả) tới Gmail này để xem thử, không cần có trong danh sách")
     parser.add_argument("--bo", default="", help="bỏ qua các Gmail này, cách nhau bằng dấu phẩy (ví dụ tài khoản của nhóm)")
@@ -225,23 +373,47 @@ def main(argv: list[str] | None = None) -> int:
         from email_notifications import send_email
 
         to = args.gui_mau.strip()
-        subject, body, text = build_reminder(args.loai, "Minh Anh", sample)
+        if args.loai == "sale-1212":
+            subject, body, text = build_sale("", {"nhom": "chua_kich_hoat"})
+        else:
+            subject, body, text = build_reminder(args.loai, "", sample)  # thư mẫu: "Chào bạn,"
         send_email(to, "[THƯ MẪU] " + subject, body, text)
         print(f"Đã gửi thư mẫu \"{subject}\" tới {to}. Link trong thư: {app_url}")
         return 0
 
     if args.xem_thu:
-        subject, body, _ = build_reminder(args.loai, "Nguyễn Văn A", sample)
+        if args.loai == "sale-1212":
+            subject, body, _ = build_sale("Nguyễn Văn A", {"nhom": "chua_kich_hoat"})
+        else:
+            subject, body, _ = build_reminder(args.loai, "Nguyễn Văn A", sample)
         with open(args.xem_thu, "w", encoding="utf-8") as handle:
             handle.write(body)
         print(f"Đã lưu thư mẫu vào {args.xem_thu} (tiêu đề: {subject}).")
         return 0
 
-    if args.loai == "khao-sat":
+    if args.loai == "sale-1212":
+        campaign = SALE_CAMPAIGN  # cố định: chạy lại ngày nào cũng không gửi trùng
+    elif args.loai == "khao-sat":
         campaign = f"khao-sat-{datetime.now(VN):%d%m}"  # KHÔNG bắt đầu bằng "nhac": không tính là thư nhắc học
     else:
         campaign = f"nhac-{args.loai}-{datetime.now(VN):%d%m}"  # bắt đầu bằng "nhac" để tính H4
-    people = recipients(args.loai, args.form if args.loai == "chua-hoc" else None)
+    if args.loai == "sale-1212":
+        files = args.form or find_form_files()
+        missing = [f for f in files if not os.path.exists(f)]
+        if missing:
+            print(f"! Không thấy file: {', '.join(missing)}")
+            return 1
+        print("File form: " + (", ".join(os.path.basename(f) for f in files) if files else "không có (chỉ gửi tài khoản)"))
+        people = sale_people(files)
+    elif args.loai == "chua-hoc" and args.form:
+        people = recipients(args.loai, args.form[0])
+        listed = {p["email"].lower() for p in people}
+        for extra in args.form[1:]:
+            more = form_people(extra, listed)
+            people += more
+            listed |= {p["email"].lower() for p in more}
+    else:
+        people = recipients(args.loai, None)
     if args.loai == "khao-sat":
         if args.chi_da_hoc:
             people = [p for p in people if p.get("da_hoc")]
@@ -253,9 +425,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.form:
             print("! --chi-form cần đi kèm --form form.csv")
             return 1
-        from send_trial_codes import read_people
-
-        form_emails = {(r.get("email") or "").lower() for r in read_people(args.form, None, None)[0]}
+        form_emails = {(r.get("email") or "").lower() for path in args.form for r in read_form_any(path)}
         people = [p for p in people if p["email"].lower() in form_emails]
     skip = {item.strip().lower() for item in (args.bo or "").split(",") if item.strip()}
     if skip:
@@ -268,6 +438,26 @@ def main(argv: list[str] | None = None) -> int:
     if any(host in app_url for host in ("localhost", "127.0.0.1")) and not args.thu:
         print("! Link đang là localhost, người nhận bấm sẽ không mở được. Thêm --web https://starlyweb.onrender.com")
         return 1
+    if args.loai == "sale-1212" and not args.thu:
+        print("Kiểm tra ảnh poster và giá sale trên web thật...")
+        problems = check_sale(app_url)
+        if problems:
+            for item in problems:
+                print("! " + item)
+            print("CHƯA GỬI thư nào. Sửa xong chạy lại lệnh.")
+            return 1
+        print("v Ảnh poster và giá sale đã sẵn sàng.")
+    if args.loai == "khao-sat" and not args.thu:
+        from nhac_mail import FORM_KHAO_SAT
+
+        print("Kiểm tra link khảo sát (bấm thử như người nhận)...")
+        problems = check_form_link(form_link or FORM_KHAO_SAT)
+        if problems:
+            for item in problems:
+                print("! " + item)
+            print("CHƯA GỬI thư nào. Sửa xong chạy lại lệnh.")
+            return 1
+        print("v Link khảo sát vào được form.")
     print("-" * 60)
 
     from email_notifications import send_email
@@ -302,7 +492,10 @@ def main(argv: list[str] | None = None) -> int:
             continue
         track = new_send(email, campaign)
         try:
-            subject, body, text = build_reminder(args.loai, names.get(email, ""), person, track)
+            if args.loai == "sale-1212":
+                subject, body, text = build_sale(names.get(email, "") or person.get("ten_form", ""), person, track)
+            else:
+                subject, body, text = build_reminder(args.loai, names.get(email, ""), person, track)
             send_email(email, subject, body, text)
         except Exception as error:
             drop_send(track)
@@ -317,7 +510,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Xem trước xong. Bỏ --thu (và thêm --web) để gửi thật.")
     else:
         print(f"Đã gửi {sent} · lỗi {failed} · bỏ qua {skipped}")
-        if args.loai == "khao-sat":
+        if args.loai in ("khao-sat", "sale-1212"):
             print(f"Xem kết quả: Supabase > SQL: select * from report_mail_people where dot_gui = '{campaign}';")
         else:
             print("Xem kết quả: Supabase > Table Editor > report_email_nhac (mở thư, bấm link, học trong 24h).")
