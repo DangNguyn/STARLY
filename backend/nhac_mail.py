@@ -5,6 +5,8 @@ Ba loại thư (khớp lịch 10 ngày):
   chua-hoc   7/12 19h: đã dùng thử mà chưa học xong buổi 1 (chưa tạo môn thì nhắc tạo môn)
   lich-on    10/12 19h: hôm nay có buổi ôn theo lịch mà chưa xong
   phan-yeu   12/12: bài quiz gần nhất dưới 80%, mời ôn lại phần yếu
+  khao-sat   11/12: mời người đã dùng Starly điền khảo sát (Google Form). Đợt tên "khao-sat-..." (không bắt đầu
+             bằng "nhac") nên KHÔNG tính vào thư nhắc học; vẫn đo mở thư / bấm link.
 Mọi link đi qua mail_tracking để đếm mở thư / bấm link, và gắn ?src=email để đo H4.
 """
 
@@ -14,7 +16,8 @@ from billing_mail import (FONT, GREEN, GREEN_BG, INK, LAV, LINE, MUTED, PAPER, P
                           _mascot_td)
 from email_notifications import _app_url
 
-KINDS = ("chua-hoc", "lich-on", "phan-yeu")
+KINDS = ("chua-hoc", "lich-on", "phan-yeu", "khao-sat")
+FORM_KHAO_SAT = "https://docs.google.com/forms/d/e/1FAIpQLSeTpZvC2VRWpdz8GC12uUgY5FpNjcaP7znZMo60k0BSyxwnPQ/viewform"
 
 
 def _content(kind: str, info: dict) -> dict:
@@ -78,6 +81,23 @@ def _content(kind: str, info: dict) -> dict:
                 ("Bận hôm nay?", "Bạn có thể dời buổi này sang ngày khác trong trang lịch học của môn."),
             ],
         }
+    if kind == "khao-sat":
+        so_buoi = int(info.get("so_buoi_xong") or 0)
+        da_hoc = f"Bạn đã học {so_buoi} buổi cùng Starly và Kiki. " if so_buoi > 0 else "Cảm ơn bạn đã dùng thử Starly. "
+        return {
+            "subject": "💬 Starly cần bạn 3 phút: góp ý để Starly học cùng bạn tốt hơn",
+            "pill": "Khảo sát · khoảng 3 phút",
+            "title": "Bạn thấy Starly thế nào?",
+            "lead": da_hoc + "Nhóm Starly là sinh viên đang làm sản phẩm này, mỗi câu trả lời của bạn đều được đọc kỹ "
+                    "và dùng để sửa web ngay trong tuần. Khen hay chê đều quý, cứ nói thật nhé.",
+            "cta": ("Điền khảo sát (3 phút)", info.get("form") or FORM_KHAO_SAT),
+            "mascot": "kikivui",
+            "steps": [
+                ("Bấm nút phía trên", "Khảo sát mở bằng Google Form, không cần đăng nhập Starly."),
+                ("Trả lời theo trải nghiệm thật", "Phần nào dễ dùng, phần nào khó hiểu, AI soạn bài có đúng không."),
+                ("Bấm Gửi là xong", "Kiki cảm ơn bạn bằng một nải chuối 🍌. Nhóm sẽ báo lại những gì đã sửa nhờ góp ý của bạn."),
+            ],
+        }
     score = info.get("diem_phan_tram")
     return {
         "subject": "🎯 Ôn lại phần còn yếu trên Starly trước khi thi",
@@ -122,7 +142,7 @@ def build_reminder(kind: str, name: str, info: dict, track: str | None = None) -
 <div style="font-size:28px;line-height:1.2;font-weight:700;color:{PURPLE_DEEP};margin-top:14px">{_e(c["title"])}</div>
 <div style="font-size:15px;line-height:1.6;color:#4d4366;margin-top:8px"><b style="color:{INK}">{_e(greeting)}</b><br>{_e(c["lead"])}</div>
 </td>
-{_mascot_td(132 if c.get("mascot") == "kikidoi" else 120, c.get("mascot") or "starly")}
+{_mascot_td(132 if c.get("mascot") in ("kikidoi", "kikivui") else 120, c.get("mascot") or "starly")}
 </tr></table></td></tr>
 <tr><td align="center" style="padding:24px 28px 8px">
 <a href="{_e(href)}" style="display:inline-block;background:{PINK};color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 32px;border-radius:14px;border:2px solid {PURPLE_DEEP}">{_e(label)} &rarr;</a>
@@ -132,7 +152,7 @@ def build_reminder(kind: str, name: str, info: dict, track: str | None = None) -
 </td></tr>
 </table></td></tr>
 <tr><td style="padding:18px 8px 0;font-size:12px;line-height:1.7;color:{MUTED};text-align:center">
-Bạn nhận thư này vì đang dùng Starly. Không muốn nhận thư nhắc? Trả lời thư này để báo nhóm.<br>
+Bạn nhận thư này vì đang dùng Starly. Không muốn nhận thư? Trả lời thư này để báo nhóm.<br>
 <span style="color:#a39db3">STARLY · Học đúng cách hơn mỗi ngày</span>
 </td></tr>
 </table></td></tr></table>{track_pixel(track)}</body></html>"""

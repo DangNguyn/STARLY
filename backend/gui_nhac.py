@@ -9,6 +9,9 @@ Cách chạy (trong thư mục backend, đã bật .venv):
     python gui_nhac.py phan-yeu --web https://starlyweb.onrender.com     12/12
     python gui_nhac.py chua-hoc --xem-thu nhac.html                      lưu thư mẫu để xem
     python gui_nhac.py chua-hoc --chi-gui a@gmail.com --web ...          chỉ gửi cho 1 người trong danh sách (thử)
+    python gui_nhac.py khao-sat --thu                                    11/12: xem ai sẽ nhận thư khảo sát
+    python gui_nhac.py khao-sat --gui-mau a@gmail.com --web ...          gửi 1 thư khảo sát mẫu cho mình xem
+    python gui_nhac.py khao-sat --web https://starlyweb.onrender.com     gửi thật (link form mặc định, đổi bằng --link-form)
 
 Loại thư:
     chua-hoc  mọi tài khoản chưa học xong buổi 1 (chưa mua gói):
@@ -17,6 +20,8 @@ Loại thư:
               Thêm --form form.csv để nhắc cả người đăng ký form chưa tạo tài khoản
     lich-on   hôm nay (giờ VN) có buổi ôn theo lịch mà chưa xong
     phan-yeu  bài quiz gần nhất trong 7 ngày dưới 80%
+    khao-sat  mọi người đã kích hoạt dùng thử hoặc đã mua gói (đã thực sự dùng Starly). Đợt "khao-sat-ddmm",
+              không bắt đầu bằng "nhac" nên không tính vào thư nhắc học. Thêm --chi-da-hoc để chỉ gửi người đã học xong buổi 1
 Chạy lại cùng ngày không gửi trùng (mỗi người một thư mỗi loại mỗi ngày). Gmail trong bảng report_exclude
 (nhóm, tài khoản test) không nhận thư và không tính vào số liệu.
 """
@@ -71,6 +76,33 @@ def recipients(kind: str, form_csv: str | None = None) -> list[dict]:
             out.append({"email": email, "so_mon": plans[p["user_id"]], "nhom": group, "note": note})
         if form_csv:
             out += form_people(form_csv, {p["email"].lower() for p in people})
+        return out
+    if kind == "khao-sat":
+        rows = (
+            supabase.table("report_people").select("user_id,email,trial_used_at,purchases,buoi1_xong_at")
+            .execute().data or []
+        )
+        rows = [r for r in rows if r.get("email") and (r.get("trial_used_at") or (r.get("purchases") or 0))]
+        try:
+            team = {(r.get("email") or "").lower() for r in
+                    supabase.table("report_exclude").select("email").execute().data or []}
+        except Exception:
+            team = set()
+        done = Counter()
+        ids = [r["user_id"] for r in rows]
+        for chunk in range(0, len(ids), 100):
+            for s in (supabase.table("study_sessions").select("user_id").in_("user_id", ids[chunk:chunk + 100])
+                      .eq("status", "completed").execute().data or []):
+                done[str(s["user_id"])] += 1
+        out = []
+        for r in rows:
+            email = r["email"].lower()
+            if email in team:
+                continue
+            n = done[str(r["user_id"])]
+            kind_note = "đã mua gói" if (r.get("purchases") or 0) else "dùng thử"
+            out.append({"email": email, "so_buoi_xong": n, "da_hoc": bool(r.get("buoi1_xong_at")),
+                        "note": f"{kind_note}, {n} buổi đã xong"})
         return out
     if kind == "phan-yeu":
         rows = supabase.table("report_quiz_duoi_80").select("email,diem_phan_tram,mon").execute().data or []
@@ -167,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     from nhac_mail import KINDS, build_reminder
 
     parser = argparse.ArgumentParser(description="Gửi thư nhắc học (10 ngày kiểm chứng)")
-    parser.add_argument("loai", choices=KINDS, help="chua-hoc | lich-on | phan-yeu")
+    parser.add_argument("loai", choices=KINDS, help="chua-hoc | lich-on | phan-yeu | khao-sat")
     parser.add_argument("--thu", action="store_true", help="chỉ xem danh sách, không gửi")
     parser.add_argument("--web", help="địa chỉ web thật cho link trong thư, ví dụ https://starlyweb.onrender.com")
     parser.add_argument("--xem-thu", help="lưu thư mẫu ra file .html để xem, không gửi")
@@ -176,13 +208,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chi-form", action="store_true", help="chỉ gửi cho người có trong file --form (bỏ các tài khoản ngoài form)")
     parser.add_argument("--gui-mau", help="gửi 1 thư MẪU (dữ liệu giả) tới Gmail này để xem thử, không cần có trong danh sách")
     parser.add_argument("--bo", default="", help="bỏ qua các Gmail này, cách nhau bằng dấu phẩy (ví dụ tài khoản của nhóm)")
+    parser.add_argument("--link-form", help="link Google Form khảo sát (chỉ với khao-sat), mặc định link ngày 11/12")
+    parser.add_argument("--chi-da-hoc", action="store_true", help="khao-sat: chỉ gửi người đã học xong buổi 1")
     args = parser.parse_args(argv)
+    form_link = (args.link_form or "").strip()
+    if form_link and not form_link.startswith(("https://docs.google.com/forms/", "https://forms.gle/")):
+        print("! --link-form phải là link Google Form (https://docs.google.com/forms/... hoặc https://forms.gle/...)")
+        return 1
 
     if args.web:
         os.environ["APP_URL"] = args.web.strip().rstrip("/")
     app_url = os.getenv("APP_URL") or "http://localhost:3000"
 
-    sample = {"so_mon": 0, "so_buoi": 1, "chuoi": 5, "diem_phan_tram": 60}
+    sample = {"so_mon": 0, "so_buoi": 1, "chuoi": 5, "diem_phan_tram": 60, "so_buoi_xong": 4, "form": form_link}
     if args.gui_mau:
         from email_notifications import send_email
 
@@ -199,8 +237,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Đã lưu thư mẫu vào {args.xem_thu} (tiêu đề: {subject}).")
         return 0
 
-    campaign = f"nhac-{args.loai}-{datetime.now(VN):%d%m}"  # bắt đầu bằng "nhac" để tính H4
+    if args.loai == "khao-sat":
+        campaign = f"khao-sat-{datetime.now(VN):%d%m}"  # KHÔNG bắt đầu bằng "nhac": không tính là thư nhắc học
+    else:
+        campaign = f"nhac-{args.loai}-{datetime.now(VN):%d%m}"  # bắt đầu bằng "nhac" để tính H4
     people = recipients(args.loai, args.form if args.loai == "chua-hoc" else None)
+    if args.loai == "khao-sat":
+        if args.chi_da_hoc:
+            people = [p for p in people if p.get("da_hoc")]
+        for p in people:
+            p["form"] = form_link
     if args.chi_gui:
         people = [p for p in people if p["email"].lower() == args.chi_gui.strip().lower()]
     if args.chi_form:
@@ -271,7 +317,10 @@ def main(argv: list[str] | None = None) -> int:
         print("Xem trước xong. Bỏ --thu (và thêm --web) để gửi thật.")
     else:
         print(f"Đã gửi {sent} · lỗi {failed} · bỏ qua {skipped}")
-        print("Xem kết quả: Supabase > Table Editor > report_email_nhac (mở thư, bấm link, học trong 24h).")
+        if args.loai == "khao-sat":
+            print(f"Xem kết quả: Supabase > SQL: select * from report_mail_people where dot_gui = '{campaign}';")
+        else:
+            print("Xem kết quả: Supabase > Table Editor > report_email_nhac (mở thư, bấm link, học trong 24h).")
     return 1 if failed else 0
 
 

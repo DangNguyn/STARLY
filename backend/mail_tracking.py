@@ -5,7 +5,7 @@
   (qua máy chủ ảnh của Google) nên ghi được "đã mở". Người tắt tải ảnh sẽ không được đếm, nên số mở
   thư là số tối thiểu.
 - Bấm link: link trong thư đi qua /api/m/c/<mã>?u=<link thật>, ghi lại rồi chuyển ngay tới link thật.
-  Chỉ chuyển tới web Starly và Facebook (không cho dùng làm trang chuyển hướng tuỳ ý).
+  Chỉ chuyển tới web Starly, Facebook và Google Form khảo sát (không cho dùng làm trang chuyển hướng tuỳ ý).
 Không cần đăng nhập (người đọc thư chưa chắc đã đăng nhập). Báo cáo: supabase_mail_tracking.sql.
 """
 
@@ -49,6 +49,8 @@ def allowed(url: str) -> bool:
     if urlparse(url).scheme not in ("http", "https"):
         return False
     app_host = (urlparse(_app_url()).hostname or "").lower()
+    if host in ("docs.google.com", "forms.gle"):  # link khảo sát Google Form (11/12/2026)
+        return url.startswith(("https://docs.google.com/forms/", "https://forms.gle/"))
     return host == app_host or host in {"facebook.com", "fb.com", "fb.me", "m.facebook.com", "www.facebook.com", "web.facebook.com"} \
         or host.endswith(".facebook.com")
 

@@ -314,6 +314,7 @@ MAIL_ASSETS = {
     "logo": ("logo.png", "/brand/starly-icon.png"),
     "starly": ("starly.png", "/brand/pilot-wave.png"),
     "kikidoi": ("kiki-doi.png", "/mascot/kiki/kiki-doi.png"),  # Kiki đói bụng: thư nhắc giữ chuỗi / lịch ôn
+    "kikivui": ("kiki-vui.png", "/mascot/kiki/kiki-vui.png"),  # Kiki vui: thư khảo sát
 }
 _IMG_TOKEN = re.compile(r"starly-img:([a-z]+)")
 _IMG_TAG = re.compile(r"<img[^>]*starly-img:[^>]*>")
