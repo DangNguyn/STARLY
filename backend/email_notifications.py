@@ -997,23 +997,45 @@ _scheduler_started = False
 _retry_after: dict[str, float] = {}
 
 
-def _send_scheduled(user_id: str, settings: dict, kind: str, builder) -> bool:
+def _send_scheduled(user_id: str, settings: dict, kind: str, builder, campaign: str | None = None) -> bool:
     """Gửi 1 loại thư cho 1 người. True = xong cho hôm nay (đã gửi hoặc không có gì để nhắc).
-    Lỗi thì thử lại sau 10 phút, không làm hỏng loại thư còn lại hay người dùng khác."""
+    Lỗi thì thử lại sau 10 phút, không làm hỏng loại thư còn lại hay người dùng khác.
+    campaign: ghi thư vào mail_sends (vd "nhac-chuoi") để đếm là thư nhắc học trong báo cáo
+    report_email_nhac (người nhận, mở thư, bấm link, học lại trong 24 giờ). builder nhận thêm mã đo."""
     retry_key = f"{user_id}:{kind}"
     if time.time() < _retry_after.get(retry_key, 0):
         return False
+    track = None
     try:
-        content = builder(user_id)
+        if campaign:
+            from mail_tracking import new_send
+
+            track = new_send(settings["email"], campaign)
+            content = builder(user_id, track)
+        else:
+            content = builder(user_id)
         if content:
             send_email(settings["email"], *content)
             print(f"Đã gửi thư nhắc ({kind}) tới {settings['email']}")
+        elif track:
+            _drop_track(track)
         _retry_after.pop(retry_key, None)
         return True
     except Exception as error:
+        if track:
+            _drop_track(track)
         _retry_after[retry_key] = time.time() + 10 * 60
         print(f"Lỗi khi gửi thư nhắc ({kind}), sẽ thử lại sau 10 phút:", str(error))
         return False
+
+
+def _drop_track(track: str) -> None:
+    from mail_tracking import drop_send
+
+    drop_send(track)
+
+
+STREAK_CAMPAIGN = "nhac-chuoi"  # bắt đầu bằng "nhac" nên report_email_nhac tự tính là thư nhắc học
 
 
 def _run_for_user(user_id: str, now: datetime, check_bounce: bool) -> None:
@@ -1057,7 +1079,9 @@ def _run_for_user(user_id: str, now: datetime, check_bounce: bool) -> None:
             left = deadline - now
             tag = deadline.isoformat()
             if timedelta(0) < left <= STREAK_WARN_BEFORE and last_sent.get("streak") != tag:
-                if _send_scheduled(user_id, settings, "streak", lambda uid: build_streak_warning(status, now)):
+                if _send_scheduled(user_id, settings, "streak",
+                                   lambda uid, track: build_streak_warning(status, now, track),
+                                   campaign=STREAK_CAMPAIGN):
                     last_sent["streak"] = tag
                     save_settings(settings, user_id)
 
@@ -1070,8 +1094,11 @@ STREAK_CHECK_SECONDS = 10 * 60  # tính lại chuỗi mỗi 10 phút cho mỗi n
 _streak_checked: dict[str, float] = {}
 
 
-def build_streak_warning(status: dict, now: datetime) -> tuple[str, str, str]:
-    """Thư "sắp mất chuỗi": hạn chót, đồng hồ còn lại, nút học 30 giây, nhắc thẻ đóng băng nếu có."""
+def build_streak_warning(status: dict, now: datetime, track: str | None = None) -> tuple[str, str, str]:
+    """Thư "sắp mất chuỗi": hạn chót, đồng hồ còn lại, nút học 30 giây, nhắc thẻ đóng băng nếu có.
+    track: mã đo trong mail_sends, để đếm mở thư / bấm link (None = không đo)."""
+    from mail_tracking import link as track_link, pixel as track_pixel
+
     deadline = status["deadline"].astimezone(VIETNAM_TZ)
     left = max(timedelta(0), status["deadline"] - now)
     hours, minutes = int(left.total_seconds() // 3600), int(left.total_seconds() % 3600 // 60)
@@ -1095,8 +1122,11 @@ def build_streak_warning(status: dict, now: datetime) -> tuple[str, str, str]:
     else:
         rows.append("Bận quá hôm nay? Đổi thẻ Đóng băng chuỗi (50 ⭐) ở Khu đổi sao, lỡ hẹn thẻ sẽ tự dùng.")
     html_body = _layout("Kiki đang đói bụng…", intro, [_block("Giữ chuỗi", rows, PINK)],
-                        ("Cho Kiki ăn chuối (học 30 giây)", _app_url() + "/study-materials"),
+                        ("Cho Kiki ăn chuối (học 30 giây)",
+                         track_link(track, _app_url() + "/study-materials")),
                         mascot="kikidoi", mascot_width=118)
+    if track:
+        html_body = html_body.replace("</body></html>", track_pixel(track) + "</body></html>", 1)
     text_body = (
         f"Kiki đói bụng rồi! Chuỗi {days} ngày của bạn sắp mất. Lần học gần nhất: {last}. Học trước {when} để giữ chuỗi "
         f"(còn {hours} giờ {minutes:02d} phút). Mở {_app_url()}/study-materials và học từ 30 giây."
