@@ -34,6 +34,10 @@ export function capturePromo() {
   } catch {
     /* trình duyệt chặn lưu: người dùng vẫn gõ mã trên poster được */
   }
+  // Xoá ?ma khỏi thanh địa chỉ (đã nhớ ở trên): F5 không mở lại màn nhập mã, pop-up quảng cáo hiện như thường
+  const url = new URL(window.location.href);
+  url.searchParams.delete("ma");
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
 }
 
 export function pendingPromo(): string | null {
@@ -78,12 +82,16 @@ const SHOP_KEY = "sp-open-plans";
 
 export function captureShop() {
   if (typeof window === "undefined") return;
-  if (!new URLSearchParams(window.location.search).has("goi")) return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("goi")) return;
   try {
     window.localStorage.setItem(SHOP_KEY, String(Date.now()));
   } catch {
     /* bỏ qua: người dùng vẫn bấm nút Gói được */
   }
+  // Xoá ?goi khỏi thanh địa chỉ: tải lại trang (F5) sẽ không tự mở bảng gói nữa mà hiện pop-up quảng cáo như thường
+  url.searchParams.delete("goi");
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
 }
 
 export function takeShop(): boolean {
