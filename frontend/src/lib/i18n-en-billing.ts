@@ -32,6 +32,7 @@ export const EN_BILLING: Record<string, string> = {
   "Sale kết thúc sau": "Sale ends in",
   "Kết thúc sau": "Ends in",
   "Giảm": "Save",
+  "GIẢM": "SAVE",
   "mọi gói môn": "every subject pack",
   "MÔN": "SUBJ",
   "Xem gói ngay": "See plans now",

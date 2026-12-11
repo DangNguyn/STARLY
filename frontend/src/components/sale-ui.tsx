@@ -26,23 +26,32 @@ export function useNow(active = true): number {
 
 export function SaleBanner() {
   const now = useNow();
+  const [h, m, sec] = saleLeft(now).split(":");
   return (
-    <div className="relative flex items-center gap-3 overflow-hidden rounded-[18px] border-[3px] border-[#f3c86a] bg-gradient-to-r from-[#8e0b1f] via-[#c3162c] to-[#8e0b1f] p-2 pr-4 shadow-[0_4px_0_#6b0913]">
+    <div
+      className="sale-banner relative flex items-center gap-2 overflow-hidden rounded-[18px] border-2 border-[#e9b65a] p-2 pr-3 sm:gap-4 sm:pr-5"
+    >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/mail/sale-1212-title.jpg" alt="12.12 Siêu sale" className="h-[52px] w-auto shrink-0 rounded-[12px] min-[420px]:h-[64px] sm:h-[74px]" />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="text-[13px] font-extrabold uppercase tracking-wide text-[#ffe7a8]">{tx("Giảm")}</span>
-          <span className="bg-gradient-to-b from-[#fff3c4] to-[#f0b440] bg-clip-text font-[family-name:var(--font-sp-display)] text-[34px] font-extrabold leading-none text-transparent sm:text-[40px]">
-            50%
+      <img src="/mail/sale-1212-title.jpg" alt="12.12 Siêu sale" className="sale-banner-title h-[60px] w-auto shrink-0 min-[420px]:h-[70px] sm:h-[84px]" />
+      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-4 gap-y-2">
+        <div className="sale-marquee relative rounded-[12px] px-4 py-1.5 sm:px-5">
+          <span className="relative z-[1] flex items-baseline gap-1.5 whitespace-nowrap">
+            <span className="text-[14px] font-extrabold tracking-wide text-[#8e0b1f] sm:text-[16px]">{tx("GIẢM")}</span>
+            <span className="font-[family-name:var(--font-sp-display)] text-[30px] font-black leading-none text-[#a3111f] sm:text-[38px]">50%</span>
           </span>
-          <span className="text-[13.5px] font-bold text-white">{tx("mọi gói môn")}</span>
         </div>
-        <div className="mt-1 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#f3c86a]/70 bg-[#6b0913]/60 px-2.5 py-0.5 text-[12px] font-bold text-[#ffe7a8]">
-          ⏰ <span className="hidden min-[420px]:inline">{tx("Kết thúc sau")}</span> <span className="font-mono tabular-nums">{saleLeft(now)}</span>
+        <div className="flex flex-col items-end gap-1">
+          <span className="text-[11.5px] font-bold uppercase tracking-[0.08em] text-[#ffe2a6]/90">{tx("Kết thúc sau")}</span>
+          <span className="flex items-center gap-1 font-mono text-[15px] font-bold tabular-nums text-[#7a0a16] sm:text-[17px]">
+            {[h, m, sec].map((part, i) => (
+              <span key={i} className="flex items-center gap-1">
+                {i > 0 && <span className="text-[#ffe2a6]">:</span>}
+                <span className="rounded-[6px] bg-gradient-to-b from-[#fff6dc] to-[#f3c86a] px-1.5 py-0.5 shadow-[0_2px_0_#6b0913]">{part}</span>
+              </span>
+            ))}
+          </span>
         </div>
       </div>
-      <span className="pointer-events-none absolute -right-1 -top-1 text-[34px] opacity-80" aria-hidden="true">🎄</span>
     </div>
   );
 }

@@ -629,10 +629,10 @@ function PlanModal({
         aria-labelledby="plan-title"
         className={`flex max-h-[94vh] w-full max-w-[1080px] flex-col overflow-hidden rounded-[26px] border-2 border-[var(--sp-purple-deep)] bg-white shadow-[8px_8px_0_var(--sp-purple-deep)] ${saleTheme ? "sale-theme" : ""}`}
       >
-        <div className="relative flex flex-wrap items-center justify-between gap-3 border-b border-[var(--sp-line)] px-6 py-4">
+        <div className={`relative flex flex-wrap items-center justify-between gap-3 border-b border-[var(--sp-line)] px-6 py-4 ${saleTheme ? "sale-head" : ""}`}>
           {saleTheme && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src="/mail/kiki-noel.png" alt="" aria-hidden="true" className="sale-kiki pointer-events-none absolute bottom-[-12px] right-4 h-[100px] w-auto sm:right-[74px] sm:h-[122px]" />
+            <img src="/mail/kiki-noel.png" alt="" aria-hidden="true" className="sale-kiki pointer-events-none absolute bottom-0 right-5 h-[92px] w-auto sm:right-[84px] sm:h-[100px]" />
           )}
           <div className="flex items-center gap-3.5">
             {locked && !closable && view === "plans" && (

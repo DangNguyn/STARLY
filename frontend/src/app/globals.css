@@ -1229,7 +1229,30 @@ html.dark .sp-hl { background: linear-gradient(transparent 45%, #6b5420 45%); }
 .sale-theme .bg-\[var\(--sp-lav\)\] { border: 2px solid #f3c86a; }
 .sale-theme section > div[role="radiogroup"] > button:not([aria-checked]) { background: #fff6e6; }
 .sale-theme .border-dashed { border-color: #f3c86a !important; background: #fff6e6; }
-.sale-theme .sale-kiki { filter: drop-shadow(0 4px 0 rgba(107, 9, 19, 0.55)); animation: sale-pop-bob 2.4s ease-in-out infinite; }
+/* Kiki đội mũ Noel đứng gọn trong phần tiêu đề, chân chạm vạch kẻ, có bóng dưới chân; nhún rất nhẹ */
+.sale-theme .sale-head { min-height: 112px; flex-shrink: 0; }
+.sale-theme .sale-head > div:first-of-type { max-width: calc(100% - 210px); }
+.sale-theme .sale-head::after { content: ""; position: absolute; right: 80px; bottom: 2px; width: 70px; height: 10px; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(60, 0, 8, 0.45), transparent); pointer-events: none; }
+.sale-theme .sale-kiki { transform-origin: 50% 100%; filter: drop-shadow(0 2px 3px rgba(60, 0, 8, 0.35)); animation: sale-kiki-bob 2.8s ease-in-out infinite; }
+@keyframes sale-kiki-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@media (max-width: 639px) {
+  .sale-theme .sale-head { min-height: auto; }
+  .sale-theme .sale-head > div:first-of-type { max-width: 100%; }
+  .sale-theme .sale-head::after { right: 14px; }
+}
 @media (prefers-reduced-motion: reduce) { .sale-theme .sale-kiki { animation: none; } }
 .sale-theme div.rounded-\[20px\].border-2,
 .sale-theme div.rounded-\[18px\].border-2.px-4.py-3 { background-color: #fff6e6; border-color: #f3c86a; }
+/* Băng 12.12 trong bảng gói: nền bokeh mờ lấy từ poster, ảnh chữ 12.12 hoà vào nền, khung "GIẢM 50%" vàng có bóng đèn như poster */
+.sale-banner {
+  background:
+    radial-gradient(circle, rgba(255, 226, 160, 0.55) 0 1px, transparent 1.6px) 7px 5px / 26px 22px,
+    radial-gradient(circle, rgba(255, 240, 200, 0.35) 0 1.4px, transparent 2px) 0 0 / 41px 37px,
+    radial-gradient(60% 120% at 18% 50%, #d42a36 0%, transparent 70%),
+    radial-gradient(40% 90% at 88% 10%, rgba(255, 196, 110, 0.28) 0%, transparent 70%),
+    linear-gradient(135deg, #7a0a16 0%, #b3121f 48%, #8a0c1b 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 226, 166, 0.25), inset 0 -18px 30px rgba(80, 0, 10, 0.35), 0 4px 0 #6b0913; }
+.sale-banner-title { -webkit-mask-image: radial-gradient(ellipse 68% 74% at 50% 50%, #000 66%, transparent 100%); mask-image: radial-gradient(ellipse 68% 74% at 50% 50%, #000 66%, transparent 100%); }
+.sale-marquee { background: linear-gradient(180deg, #fff3c9 0%, #f6d27a 45%, #e3a83c 100%); box-shadow: 0 0 0 2px #7a0a16, 0 0 0 4px #f3c86a, 0 3px 10px rgba(0, 0, 0, 0.35); }
+.sale-marquee::before { content: ""; position: absolute; inset: 3px; border-radius: 9px; background: radial-gradient(circle, #fffbe8 0 1.6px, transparent 2.2px) 0 0 / 9px 9px; -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); padding: 3px; opacity: 0.9; }
