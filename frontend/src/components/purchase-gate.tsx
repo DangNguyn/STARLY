@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { IconCheck, IconX } from "@/components/icons";
 import PaymentThanks from "@/components/payment-thanks";
 import { VoucherToggle, useVouchers } from "@/components/voucher-toggle";
+import { SaleBanner, SaleCard } from "@/components/sale-ui";
 import { tx } from "@/lib/i18n";
 import {
   PRODUCTS,
@@ -255,20 +256,26 @@ export default function PurchaseGate({
                   <p className="text-[13px] text-[var(--sp-muted)]">{tx("Mua càng nhiều môn, giá mỗi môn càng rẻ")}</p>
                 </div>
 
-                {saleOn() && (
-
-                  <div className="rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] px-3.5 py-2 text-[13.5px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]">
-
-                    {tx("🎄 Siêu sale 12.12: mọi gói môn giảm 50%, chỉ trong hôm nay")}
-
-                  </div>
-
-                )}
+                {saleOn() && <SaleBanner />}
 
                 <div role="radiogroup" aria-label={tx("Chọn gói")} className="grid gap-3 sm:grid-cols-3">
                   {PRODUCTS.map((item) => {
                     const priced = priceOf(item);
                     const on = item.code === pack;
+                    if (priced.was !== null)
+                      return (
+                        <SaleCard
+                          key={item.code}
+                          item={item}
+                          on={on}
+                          disabled={paid && !on}
+                          onPick={() => {
+                            if (paid) return;
+                            setPack(item.code as Pack);
+                            if (order?.status === "pending") setOrder(null);
+                          }}
+                        />
+                      );
                     return (
                       <button
                         key={item.code}

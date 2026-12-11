@@ -16,6 +16,7 @@ import BrandMark, { BrandLogo } from "@/components/brand-mark";
 import { getAuthClient, isAuthPath, isAuthRedirectHeld } from "@/lib/auth";
 import NotificationBell from "@/components/notification-settings";
 import PlanWallet from "@/components/plan-wallet";
+import SalePopup from "@/components/sale-popup";
 import StarsWallet from "@/components/stars-wallet";
 import SubjectDonePopup from "@/components/subject-done-popup";
 import NpsSurvey from "@/components/nps-survey";
@@ -803,6 +804,7 @@ function SignedInShell({
           <div className="flex items-center gap-2.5">
             <StarsWallet />
             <PlanWallet />
+            <SalePopup />
             <NotificationBell />
             <UserMenu userName={userName} onOpenHouse={openHouse} onSignOut={onSignOut} />
           </div>

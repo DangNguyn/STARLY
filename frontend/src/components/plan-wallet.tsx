@@ -11,6 +11,7 @@ import { IconCheck, IconChevronLeft, IconX } from "@/components/icons";
 import PaymentThanks from "@/components/payment-thanks";
 import { VoucherToggle, useVouchers } from "@/components/voucher-toggle";
 import { getAuthClient } from "@/lib/auth";
+import { SaleBanner, SaleCard } from "@/components/sale-ui";
 import { tx } from "@/lib/i18n";
 import {
   ADDON_MAX_PER_SUBJECT,
@@ -429,6 +430,7 @@ function PlanModal({
   onDone: () => void;
 }) {
   const [view, setView] = useState<"plans" | "redeem">(initialView);
+  const saleTheme = view === "plans" && saleOn(); // 12.12: cả bảng gói đỏ vàng như poster
   const firstOpen = wallet.subjects.find((item) => item.addons < ADDON_MAX_PER_SUBJECT);
   // Thẻ gói nạp luôn hiện khi đã vào trang chủ; chỉ chọn được khi có môn còn chỗ nạp
   const showAddon = !locked;
@@ -625,9 +627,13 @@ function PlanModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="plan-title"
-        className="flex max-h-[94vh] w-full max-w-[1080px] flex-col overflow-hidden rounded-[26px] border-2 border-[var(--sp-purple-deep)] bg-white shadow-[8px_8px_0_var(--sp-purple-deep)]"
+        className={`flex max-h-[94vh] w-full max-w-[1080px] flex-col overflow-hidden rounded-[26px] border-2 border-[var(--sp-purple-deep)] bg-white shadow-[8px_8px_0_var(--sp-purple-deep)] ${saleTheme ? "sale-theme" : ""}`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--sp-line)] px-6 py-4">
+        <div className="relative flex flex-wrap items-center justify-between gap-3 border-b border-[var(--sp-line)] px-6 py-4">
+          {saleTheme && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src="/mail/kiki-noel.png" alt="" aria-hidden="true" className="sale-kiki pointer-events-none absolute bottom-[-12px] right-4 h-[100px] w-auto sm:right-[74px] sm:h-[122px]" />
+          )}
           <div className="flex items-center gap-3.5">
             {locked && !closable && view === "plans" && (
               <button
@@ -692,15 +698,21 @@ function PlanModal({
         {view === "plans" ? (
           <div className={`grid gap-5 overflow-y-auto px-6 py-5 ${trialOffer ? "lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" : ""}`}>
             <section className="flex flex-col gap-3.5">
-              {saleOn() && (
-                <div className="rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-pink)] px-3.5 py-2 text-[13.5px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]">
-                  {tx("🎄 Siêu sale 12.12: mọi gói môn giảm 50%, chỉ trong hôm nay")}
-                </div>
-              )}
+              {saleOn() && <SaleBanner />}
               <div role="radiogroup" aria-label={tx("Chọn gói")} className={`grid grid-cols-1 gap-3 ${showAddon ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}>
                 {PRODUCTS.map((item) => {
                   const priced = priceOf(item);
                   const on = choice.kind === "pack" && choice.code === item.code;
+                  if (priced.was !== null)
+                    return (
+                      <SaleCard
+                        key={item.code}
+                        item={item}
+                        on={on}
+                        disabled={locking && !on}
+                        onPick={() => !locking && setChoice({ kind: "pack", code: item.code })}
+                      />
+                    );
                   return (
                     <button
                       key={item.code}

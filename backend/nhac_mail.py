@@ -85,12 +85,12 @@ def _content(kind: str, info: dict) -> dict:
         so_buoi = int(info.get("so_buoi_xong") or 0)
         da_hoc = f"Bạn đã học {so_buoi} buổi cùng Starly và Kiki. " if so_buoi > 0 else "Cảm ơn bạn đã tạo tài khoản Starly. "
         return {
-            "subject": "💬 Starly cần bạn 3 phút: góp ý để Starly học cùng bạn tốt hơn",
-            "pill": "Khảo sát · khoảng 3 phút",
+            "subject": "💬 Starly cần bạn 5 phút: góp ý để Starly học cùng bạn tốt hơn",
+            "pill": "Khảo sát · khoảng 5 phút",
             "title": "Bạn thấy Starly thế nào?",
             "lead": da_hoc + "Nhóm Starly là sinh viên đang làm sản phẩm này, mỗi câu trả lời của bạn đều được đọc kỹ "
                     "và dùng để sửa web ngay trong tuần. Khen hay chê đều quý, cứ nói thật nhé.",
-            "cta": ("Điền khảo sát (3 phút)", info.get("form") or FORM_KHAO_SAT),
+            "cta": ("Điền khảo sát (5 phút)", info.get("form") or FORM_KHAO_SAT),
             "mascot": "kikivui",
             "steps": [
                 ("Bấm nút phía trên", "Khảo sát mở bằng Google Form, không cần đăng nhập Starly."),
