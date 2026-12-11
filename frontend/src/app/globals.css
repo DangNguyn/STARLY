@@ -1192,3 +1192,44 @@ html.dark .sp-hl { background: linear-gradient(transparent 45%, #6b5420 45%); }
 @media (prefers-reduced-motion: reduce) {
   .sale-pop-fade, .sale-pop-in, .sale-pop-bob { animation: none; }
 }
+
+/* Bảng gói ngày Siêu sale 12.12 (plan-wallet.tsx, class sale-theme): đổi bảng màu sang đỏ / vàng / kem như poster */
+.sale-theme {
+  --sp-purple-deep: #6b0913;
+  --sp-purple: #b3121f;
+  --sp-peri: #c3162c;
+  --sp-peri-dark: #8e0b1f;
+  --sp-pink: #c3162c;
+  --sp-pink-dark: #8e0b1f;
+  --sp-pink-bg: #ffe7a8;
+  --sp-ink: #4a1015;
+  --sp-text-2: #6b3a35;
+  --sp-muted: #8a5a55;
+  --sp-soft: #b48f86;
+  --sp-line: #f0d39c;
+  --sp-lav: #fff1d6;
+  --sp-lav-line: #f0d39c;
+  --sp-paper: #fff6e6;
+  --sp-amber-bg: #fff1d6;
+  background: linear-gradient(160deg, #a3111f 0%, #c3162c 45%, #8e0b1f 100%) !important;
+  border: 3px solid #f3c86a !important;
+  box-shadow: 0 0 0 3px #6b0913, 8px 10px 0 #6b0913 !important;
+}
+.sale-theme > div:first-child { border-color: rgba(243, 200, 106, 0.5) !important; }
+.sale-theme #plan-title { color: #ffe7a8 !important; text-shadow: 0 2px 0 #6b0913; }
+.sale-theme #plan-title + p { color: #ffd9a0 !important; }
+.sale-theme > div:first-child button[aria-label] { background: #7a0a16; border: 2px solid #f3c86a; color: #ffe7a8; }
+.sale-theme .bg-white,
+.sale-theme .bg-\[\#f4f1fb\],
+.sale-theme .bg-\[\#faf8fc\],
+.sale-theme .bg-\[var\(--sp-lav\)\],
+.sale-theme .bg-\[var\(--sp-paper\)\] { background-color: #fff6e6 !important; }
+.sale-theme .bg-\[\#f4f1fb\],
+.sale-theme .bg-\[\#faf8fc\],
+.sale-theme .bg-\[var\(--sp-lav\)\] { border: 2px solid #f3c86a; }
+.sale-theme section > div[role="radiogroup"] > button:not([aria-checked]) { background: #fff6e6; }
+.sale-theme .border-dashed { border-color: #f3c86a !important; background: #fff6e6; }
+.sale-theme .sale-kiki { filter: drop-shadow(0 4px 0 rgba(107, 9, 19, 0.55)); animation: sale-pop-bob 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .sale-theme .sale-kiki { animation: none; } }
+.sale-theme div.rounded-\[20px\].border-2,
+.sale-theme div.rounded-\[18px\].border-2.px-4.py-3 { background-color: #fff6e6; border-color: #f3c86a; }

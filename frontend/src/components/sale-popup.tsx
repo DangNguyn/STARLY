@@ -1,38 +1,30 @@
 "use client";
 
-/* Pop-up quảng cáo Siêu sale 12.12 (12/12/2026): hiện 1 lần mỗi ngày sau khi đăng nhập, trong khung giờ sale
-   (lib/billing SALE). Ảnh lấy từ poster, giá lấy từ priceOf (giống bảng gói), nút "Xem gói" nhún nhẹ tại chỗ.
-   Không hiện khi đang mở màn nhập mã chung (?ma=) hoặc vừa bấm "Mua gói" từ thư (?goi=1). */
+/* Pop-up quảng cáo Siêu sale 12.12 (12/12/2026): hiện MỖI LẦN vào web (mọi tài khoản, kể cả đã mua gói) trong
+   khung giờ sale (lib/billing SALE). Bấm × / "Để sau" thì không hiện nữa cho tới khi tải lại trang (F5 / mở lại web).
+   Ảnh lấy từ poster, giá lấy từ priceOf (giống bảng gói), nút "Xem gói" nhún nhẹ tại chỗ.
+   Không chen vào khi đang mở màn nhập mã chung (?ma= từ QR tờ rơi) hoặc vừa bấm "Mua gói" từ thư (?goi=1). */
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { saleLeft as left, useNow } from "@/components/sale-ui";
 import { OPEN_PLANS_EVENT } from "@/lib/access";
-import { PRODUCTS, SALE, formatVnd, priceOf, saleOn } from "@/lib/billing";
+import { PRODUCTS, formatVnd, priceOf, saleOn } from "@/lib/billing";
 import { tx } from "@/lib/i18n";
 import { pendingPromo } from "@/lib/promo";
 
-const SEEN_KEY = "sp-sale-1212-seen";
-
-function vnDay(now: number): string {
-  return new Date(now + 7 * 3600 * 1000).toISOString().slice(0, 10);
-}
-
-function left(now: number): string {
-  const s = Math.max(0, Math.floor((SALE.end - now) / 1000));
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
-}
+// Nhớ trong bộ nhớ trang (không lưu trình duyệt): đổi trang trong web không hiện lại, tải lại trang thì hiện lại.
+let dismissed = false;
 
 export default function SalePopup({ force = false }: { force?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const now = useNow(open);
 
   useEffect(() => {
     if (!force) {
-      if (!saleOn() || pendingPromo()) return;
+      if (dismissed || !saleOn() || pendingPromo()) return;
       try {
-        if (window.localStorage.getItem(SEEN_KEY) === vnDay(Date.now())) return;
         if (window.localStorage.getItem("sp-open-plans")) return; // vừa bấm "Mua gói" trong thư: bảng gói tự mở
       } catch {
         /* không đọc được bộ nhớ: vẫn hiện */
@@ -44,23 +36,17 @@ export default function SalePopup({ force = false }: { force?: boolean }) {
 
   useEffect(() => {
     if (!open) return;
-    const tick = window.setInterval(() => setNow(Date.now()), 1000);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", onKey);
     return () => {
-      window.clearInterval(tick);
       window.removeEventListener("keydown", onKey);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   function close() {
+    dismissed = true;
     setOpen(false);
-    try {
-      window.localStorage.setItem(SEEN_KEY, vnDay(Date.now()));
-    } catch {
-      /* bỏ qua */
-    }
   }
 
   function seePlans() {
