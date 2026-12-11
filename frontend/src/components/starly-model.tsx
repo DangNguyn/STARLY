@@ -10,7 +10,7 @@ import { tx } from "@/lib/i18n";
 /* ?v=2: file đã nén (05/12/2026, 12,7 → 9,6 MB). ?v=4 (09/12/2026): thêm clip Kiki đói (SitUp gập bụng, HungryIdle/Unsure/Oops/Scratch/Look mặt nhăn nhó;
    tạo bằng tools/kiki_clips.py từ file gốc ?v=2).
    Thay file .glb thì tăng số này (và ở app/layout.tsx) */
-export const STARLY_SOURCE = "/mascot/starly-wardrobe.glb?v=4";
+export const STARLY_SOURCE = "/mascot/starly-wardrobe.glb?v=5";
 const SOURCE = STARLY_SOURCE;
 type Node = { name: string; mesh?: number; extras?: { wearMesh?: number } };
 type Model = { nodes: Node[]; materials: { name: string; pbrMetallicRoughness: { baseColorFactor: number[] } }[] };
@@ -281,7 +281,7 @@ export default function StarlyModel({ clip = "Idle", action, outfit, interactive
   useEffect(() => () => window.clearTimeout(pointer.current?.timer), []);
   // Đói: bấm, vuốt, kéo Kiki đều chỉ ra động tác mặt nhăn nhó (không cười, không nháy mắt)
   const react = (name: string) => {
-    if (hungry && !/^(Hungry|Concern|SitUp)/.test(name)) name = reactionClips?.length ? reactionClips[taps.current++ % reactionClips.length] : "HungryUnsure";
+    if (hungry && !/^(Hungry|SitUp)/.test(name)) name = reactionClips?.length ? reactionClips[taps.current++ % reactionClips.length] : "HungryUnsure";
     setReaction({ clip: name });
   };
   const hit = (event: { clientX: number; clientY: number }) =>

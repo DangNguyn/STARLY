@@ -37,12 +37,12 @@ const FLIP_STEPS: [number, Pose | null, string | null, string | null][] = [
   [4700, null, "HungryOops", tx("Không nổi… đói quá 😵")],
   [6800, "side", "HungryIdle", null],
 ];
-const HUNGRY_AMBIENT = ["HungryIdle", "Concern", "HungryIdle", "HungryUnsure", "HungryIdle", "HungryLook"];
-const HUNGRY_REACT = ["Concern", "HungryOops", "HungryUnsure"];
+const HUNGRY_AMBIENT = ["HungryIdle", "HungryScratch", "HungryIdle", "HungryUnsure", "HungryIdle", "HungryLook"];
+const HUNGRY_REACT = ["HungryLook", "HungryOops", "HungryUnsure"]; // chỉ clip đói: mặt mếu suốt clip (không lóe cười)
 /* Hoạt động lúc nằm đói (tự diễn mỗi 6–10 giây): động tác 3D + hiệu ứng + câu nói */
 type HungryActivity = { id: "rumble" | "dream" | "roll" | "flip" | "scratch" | "look" | "sigh"; clip: string; line: string; ms: number };
 const HUNGRY_ACTIVITIES: HungryActivity[] = [
-  { id: "rumble", clip: "Concern", line: tx("Ọc ọc ọc… bụng réo dữ quá 😵"), ms: 1800 },
+  { id: "rumble", clip: "HungryUnsure", line: tx("Ọc ọc ọc… bụng réo dữ quá 😵"), ms: 1800 },
   { id: "dream", clip: "HungryIdle", line: tx("Mơ thấy chuối… 🤤"), ms: 3600 },
   { id: "roll", clip: "HungryUnsure", line: tx("Lăn qua lăn lại vẫn đói…"), ms: 2400 },
   { id: "flip", clip: "HungryIdle", line: tx("Lật ngửa ra… thử đứng dậy nào!"), ms: 7600 },
@@ -199,7 +199,7 @@ export const StarlyStage = forwardRef<StarlyStageHandle, { lines: string[]; rest
 
   useImperativeHandle(ref, () => ({ greet: () => {
     if (rest) return;
-    if (hungry) { play("Concern"); say(tx("Chào… bạn… mình đói quá 😵")); return; }
+    if (hungry) { play("HungryUnsure"); say(tx("Chào… bạn… mình đói quá 😵")); return; }
     play("Wave"); say(tx("Chào bạn! 👋"));
   } }), [hungry, play, rest, say]);
 
