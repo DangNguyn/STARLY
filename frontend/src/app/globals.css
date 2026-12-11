@@ -1180,3 +1180,15 @@ html.dark .sp-hl { background: linear-gradient(transparent 45%, #6b5420 45%); }
 .sp-short-loader-exit { position: absolute; inset: 0 8px auto 0; z-index: 2; pointer-events: none; animation: sp-short-loader-fade 300ms ease-out both; }
 @keyframes sp-short-loader-fade { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .sp-short-loader-exit { display: none; } }
+
+/* Pop-up Siêu sale 12.12 (sale-popup.tsx): hiện ra mềm, nút "Xem gói" nhún nhẹ lên xuống tại chỗ */
+@keyframes sale-pop-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sale-pop-in { from { opacity: 0; transform: translateY(18px) scale(0.96); } to { opacity: 1; transform: none; } }
+@keyframes sale-pop-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+.sale-pop-fade { animation: sale-pop-fade 0.25s ease-out both; }
+.sale-pop-in { animation: sale-pop-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.15) both; }
+.sale-pop-bob { animation: sale-pop-bob 1.6s ease-in-out infinite; }
+.sale-pop-bob:hover { animation-play-state: paused; filter: brightness(1.05); }
+@media (prefers-reduced-motion: reduce) {
+  .sale-pop-fade, .sale-pop-in, .sale-pop-bob { animation: none; }
+}
