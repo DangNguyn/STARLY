@@ -195,6 +195,21 @@ def read_form_any(path: str) -> list[dict]:
     from send_trial_codes import clean_email, pick_column, read_people
 
     if not path.lower().endswith((".xlsx", ".xlsm")):
+        import csv
+
+        with open(path, encoding="utf-8-sig", newline="") as handle:
+            raw = [row for row in csv.reader(handle) if any(cell.strip() for cell in row)]
+        if raw and any("@" in cell for cell in raw[0]):
+            # File không có dòng tiêu đề (dòng 1 đã là người điền): lấy mọi Gmail trong mọi ô, không bỏ sót dòng 1
+            out, seen = [], set()
+            for row in raw:
+                for cell in row:
+                    email, _ = clean_email(cell) if "@" in cell else ("", "")
+                    if email and email not in seen:
+                        seen.add(email)
+                        out.append({"email": email, "name": ""})
+            print(f"{os.path.basename(path)}: không có dòng tiêu đề, đọc Gmail ở mọi ô")
+            return out
         return read_people(path, None, None)[0]
     from openpyxl import load_workbook
 
@@ -315,6 +330,7 @@ def check_form_link(form: str) -> list[str]:
 def check_sale(web: str) -> list[str]:
     """Trước khi gửi thư sale: ảnh poster trên web phải mở được, backend phải có bản tính giá sale."""
     import json
+    import urllib.error
     import urllib.request
 
     from mail_tracking import api_url
@@ -332,6 +348,12 @@ def check_sale(web: str) -> list[str]:
             courses = json.loads(resp.read().decode("utf-8")).get("data", {}).get("courses", [])
         if not courses or "sale_price" not in courses[0]:
             problems.append("Backend chưa có bản giảm giá 12.12: khách bấm mua sẽ bị tính giá cũ. Đẩy code và đợi Render deploy xong.")
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):  # trang giá cần đăng nhập: backend đang chạy, không tự xem được giá
+            print("! Không tự kiểm tra được giá sale (trang giá cần đăng nhập). Hãy chắc backend trên Render đã "
+                  "Deploy live commit 12.12, rồi thử bấm Thanh toán trên web thấy 29.500đ.")
+        else:
+            problems.append(f"Backend báo lỗi {error.code} khi xem giá ({api_url()}/api/billing/products).")
     except Exception as error:
         problems.append(f"Không gọi được backend {api_url()} (Render đang ngủ? mở link backend rồi thử lại): {error}")
     return problems
@@ -356,9 +378,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chi-form", action="store_true", help="chỉ gửi cho người có trong file --form (bỏ các tài khoản ngoài form)")
     parser.add_argument("--gui-mau", help="gửi 1 thư MẪU (dữ liệu giả) tới Gmail này để xem thử, không cần có trong danh sách")
     parser.add_argument("--bo", default="", help="bỏ qua các Gmail này, cách nhau bằng dấu phẩy (ví dụ tài khoản của nhóm)")
+    parser.add_argument("--kenh", choices=("smtp", "brevo"),
+                        help="bỏ qua Apps Script (hết hạn mức ~100 thư/ngày): smtp = Gmail mật khẩu ứng dụng, brevo = Brevo")
     parser.add_argument("--link-form", help="link Google Form khảo sát (chỉ với khao-sat), mặc định link ngày 11/12")
     parser.add_argument("--chi-da-hoc", action="store_true", help="khao-sat: chỉ gửi người đã học xong buổi 1")
     args = parser.parse_args(argv)
+    if args.kenh:
+        import email_notifications as _mail
+
+        _mail.FORCE_CHANNEL = args.kenh
     form_link = (args.link_form or "").strip()
     if form_link and not form_link.startswith(("https://docs.google.com/forms/", "https://forms.gle/")):
         print("! --link-form phải là link Google Form (https://docs.google.com/forms/... hoặc https://forms.gle/...)")
@@ -460,8 +488,13 @@ def main(argv: list[str] | None = None) -> int:
         print("v Link khảo sát vào được form.")
     print("-" * 60)
 
+    import email_notifications
     from email_notifications import send_email
     from mail_tracking import drop_send, new_send
+
+    if args.kenh:
+        email_notifications.FORCE_CHANNEL = args.kenh
+        print(f"Kênh gửi: {args.kenh} (bỏ qua Apps Script)")
 
     sent = failed = skipped = 0
     for index, person in enumerate(people, start=1):

@@ -1,6 +1,7 @@
 """Kiểm thử gói môn / gói nạp với Supabase giả trong bộ nhớ. Chạy: python test_billing.py"""
 
 import os
+os.environ["SALE_PERCENT"] = "0"  # test giá thường: tắt Siêu sale 12.12 dù chạy đúng ngày sale
 from datetime import datetime, timedelta, timezone
 
 os.environ["SEPAY_BANK_ACCOUNT"] = "0000000000"

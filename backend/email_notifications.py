@@ -396,6 +396,11 @@ def _resolve_images(html_body: str, inline_ok: bool) -> tuple[str, dict[str, byt
     return _IMG_TOKEN.sub(lambda m: f"cid:{m.group(1)}", html_body), inline
 
 
+# Ép kênh gửi cho lệnh gửi hàng loạt (gui_nhac.py --kenh): "smtp" = Gmail + mật khẩu ứng dụng (giới hạn ~500 thư/ngày),
+# "brevo" = API Brevo. None = như cũ (Apps Script trước; Apps Script tài khoản Gmail thường chỉ ~100 thư/ngày).
+FORCE_CHANNEL: str | None = None
+
+
 def send_email(to: str, subject: str, html_body: str, text_body: str) -> None:
     if not gmail_configured():
         raise RuntimeError(
@@ -403,13 +408,13 @@ def send_email(to: str, subject: str, html_body: str, text_body: str) -> None:
         )
 
     script_url, script_secret = _apps_script_settings()
-    if script_url and script_secret:
+    if script_url and script_secret and FORCE_CHANNEL not in ("smtp", "brevo"):
         body, inline = _resolve_images(html_body, inline_ok=True)
         _send_apps_script(script_url, script_secret, to, subject, body, text_body, inline)
         return
 
     brevo_key, brevo_sender = _brevo_settings()
-    if brevo_key and brevo_sender:
+    if brevo_key and brevo_sender and FORCE_CHANNEL != "smtp":
         body, _ = _resolve_images(html_body, inline_ok=False)
         _send_brevo(brevo_key, brevo_sender, to, subject, body, text_body)
         return
@@ -1039,6 +1044,28 @@ def _drop_track(track: str) -> None:
 
 
 STREAK_CAMPAIGN = "nhac-chuoi"  # bắt đầu bằng "nhac" nên report_email_nhac tự tính là thư nhắc học
+DAILY_CAMPAIGN = "nhac-sang"  # thư nhắc ôn buổi sáng (buổi ôn đến hạn hôm nay)
+WEAK_CAMPAIGN = "nhac-phan-yeu"  # thư ôn phần còn yếu trước ngày thi
+
+
+def _apply_track(content: tuple[str, str, str] | None, track: str | None) -> tuple[str, str, str] | None:
+    """Gắn đo lượt mở / bấm vào 1 thư đã dựng sẵn: link tới web Starly đi qua bộ đếm, thêm ảnh 1px cuối thư."""
+    if not content or not track:
+        return content
+    from mail_tracking import allowed, link as track_link, pixel as track_pixel
+
+    subject, body, text_body = content
+
+    def swap(match: "re.Match[str]") -> str:
+        url = html.unescape(match.group(1))
+        return f'href="{html.escape(track_link(track, url), quote=True)}"' if allowed(url) else match.group(0)
+
+    body = re.sub(r'href="(https?://[^"]+)"', swap, body)
+    if "</body></html>" in body:
+        body = body.replace("</body></html>", track_pixel(track) + "</body></html>", 1)
+    else:
+        body += track_pixel(track)
+    return subject, body, text_body
 
 
 def _run_for_user(user_id: str, now: datetime, check_bounce: bool) -> None:
@@ -1057,7 +1084,8 @@ def _run_for_user(user_id: str, now: datetime, check_bounce: bool) -> None:
         and hour <= now.hour < hour + 4
         and last_sent.get("daily") != today
     ):
-        if _send_scheduled(user_id, settings, "daily", build_daily_digest):
+        if _send_scheduled(user_id, settings, "daily",
+                           lambda uid, track: _apply_track(build_daily_digest(uid), track), campaign=DAILY_CAMPAIGN):
             last_sent["daily"] = today
             save_settings(settings, user_id)
 
@@ -1067,7 +1095,8 @@ def _run_for_user(user_id: str, now: datetime, check_bounce: bool) -> None:
         and hour <= now.hour < hour + 4
         and last_sent.get("weak") != today
     ):
-        if _send_scheduled(user_id, settings, "weak", build_weak_review):
+        if _send_scheduled(user_id, settings, "weak",
+                           lambda uid, track: _apply_track(build_weak_review(uid), track), campaign=WEAK_CAMPAIGN):
             last_sent["weak"] = today
             save_settings(settings, user_id)
 
