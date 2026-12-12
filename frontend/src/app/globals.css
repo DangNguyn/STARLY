@@ -1256,3 +1256,7 @@ html.dark .sp-hl { background: linear-gradient(transparent 45%, #6b5420 45%); }
 .sale-banner-title { -webkit-mask-image: radial-gradient(ellipse 68% 74% at 50% 50%, #000 66%, transparent 100%); mask-image: radial-gradient(ellipse 68% 74% at 50% 50%, #000 66%, transparent 100%); }
 .sale-marquee { background: linear-gradient(180deg, #fff3c9 0%, #f6d27a 45%, #e3a83c 100%); box-shadow: 0 0 0 2px #7a0a16, 0 0 0 4px #f3c86a, 0 3px 10px rgba(0, 0, 0, 0.35); }
 .sale-marquee::before { content: ""; position: absolute; inset: 3px; border-radius: 9px; background: radial-gradient(circle, #fffbe8 0 1.6px, transparent 2.2px) 0 0 / 9px 9px; -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); padding: 3px; opacity: 0.9; }
+/* Pop-up "Siêu sale 12.12 đã kết thúc": Kiki buồn khẽ lắc lư */
+@keyframes sale-ended-sway { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(2px) rotate(-2deg); } }
+.sale-ended-kiki { transform-origin: 50% 100%; animation: sale-ended-sway 3.2s ease-in-out infinite; filter: drop-shadow(0 6px 6px rgba(51, 9, 74, 0.18)); }
+@media (prefers-reduced-motion: reduce) { .sale-ended-kiki { animation: none; } }

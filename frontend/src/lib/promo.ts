@@ -5,7 +5,7 @@
  *   và hiện "Còn N/100 lượt" (backend: GET /api/billing/promo, bảng trial_promos).
  */
 import { API_URL } from "@/lib/api";
-import { CODE_LENGTH, normalizeCode } from "@/lib/billing";
+import { CODE_LENGTH, SALE, normalizeCode } from "@/lib/billing";
 
 const KEY = "sp-promo";
 const MAX_AGE = 14 * 24 * 60 * 60 * 1000;
@@ -80,18 +80,43 @@ export async function fetchPromo(code: string): Promise<PromoStatus | null> {
    Nhớ trong trình duyệt vì đuôi link mất khi bị chuyển sang trang đăng nhập. Hết hiệu lực sau 1 ngày. */
 const SHOP_KEY = "sp-open-plans";
 
+/* Bấm link thư Siêu sale 12.12 SAU khi sale đã hết (13/12 trở đi): không mở bảng gói ngay mà báo
+   "sự kiện đã kết thúc" (Kiki buồn). Link thư sale có ?goi=1 và &c=sale-1212 (backend gắn khi bấm). */
+const SALE_ENDED_KEY = "sp-sale-ended";
+let saleEndedOnce = false;
+
 export function captureShop() {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (!url.searchParams.has("goi")) return;
+  const fromSaleMail = (url.searchParams.get("c") || "").startsWith("sale-1212");
+  // Link "nhập mã STARLY" trong thư sale vẫn dùng được sau 12/12: không báo hết sale (capturePromo chạy trước, đã xoá ?ma)
+  const viaCode = url.searchParams.has("ma") || pendingPromo() !== null;
+  if (!url.searchParams.has("goi") && !(fromSaleMail && !viaCode)) return;
   try {
-    window.localStorage.setItem(SHOP_KEY, String(Date.now()));
+    if (Date.now() >= SALE.end && (fromSaleMail || url.searchParams.has("goi"))) {
+      window.sessionStorage.setItem(SALE_ENDED_KEY, "1");
+    } else if (url.searchParams.has("goi")) {
+      window.localStorage.setItem(SHOP_KEY, String(Date.now()));
+    }
   } catch {
     /* bỏ qua: người dùng vẫn bấm nút Gói được */
   }
   // Xoá ?goi khỏi thanh địa chỉ: tải lại trang (F5) sẽ không tự mở bảng gói nữa mà hiện pop-up quảng cáo như thường
   url.searchParams.delete("goi");
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+}
+
+/** Vừa bấm link thư sale khi sale đã hết? (chỉ trả true 1 lần mỗi lần mở link) */
+export function takeSaleEnded(): boolean {
+  if (typeof window === "undefined" || saleEndedOnce) return false;
+  try {
+    if (window.sessionStorage.getItem(SALE_ENDED_KEY) !== "1") return false;
+    window.sessionStorage.removeItem(SALE_ENDED_KEY);
+    saleEndedOnce = true;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function takeShop(): boolean {

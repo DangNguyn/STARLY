@@ -8,6 +8,7 @@ import { SaleBanner, SaleCard } from "@/components/sale-ui";
 import { tx } from "@/lib/i18n";
 import {
   PRODUCTS,
+  onSaleEnd,
   priceOf,
   saleOn,
   TRIAL_DAYS,
@@ -72,6 +73,8 @@ export default function PurchaseGate({
   // Nhập mã thành công: hiện thông báo trước, bấm nút mới vào học (06/12/2026)
   const [redeemOk, setRedeemOk] = useState<RedeemResult | null>(null);
   const [pack, setPack] = useState<Pack>("course_3");
+  const [, redrawAtSaleEnd] = useState(0);
+  useEffect(() => onSaleEnd(() => redrawAtSaleEnd((n) => n + 1)), []); // 0h 13/12: tự về giá thường
   const [code, setCode] = useState("");
   const [codeError, setCodeError] = useState("");
   const [order, setOrder] = useState<Order | null>(null);

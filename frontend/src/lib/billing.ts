@@ -106,6 +106,14 @@ export const PRODUCTS: Product[] = [
    số tiền thật do máy chủ tính khi tạo đơn (backend/billing.py course_price, cùng khung giờ). */
 export const SALE = { start: Date.parse("2026-12-12T00:00:00+07:00"), end: Date.parse("2026-12-13T00:00:00+07:00"), percent: 50 };
 
+/* Hết sale đúng 0h00 ngày 13/12 kể cả khi trang đang mở: gọi done() lúc sale kết thúc (để vẽ lại giá thường). */
+export function onSaleEnd(done: () => void): () => void {
+  const ms = SALE.end - Date.now();
+  if (ms <= 0 || ms > 2 * 24 * 3600 * 1000) return () => {};
+  const timer = window.setTimeout(done, ms + 300);
+  return () => window.clearTimeout(timer);
+}
+
 export function saleOn(now: number = Date.now()): boolean {
   return now >= SALE.start && now < SALE.end;
 }

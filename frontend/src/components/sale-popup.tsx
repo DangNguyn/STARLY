@@ -10,14 +10,81 @@ import { createPortal } from "react-dom";
 
 import { saleLeft as left, useNow } from "@/components/sale-ui";
 import { OPEN_PLANS_EVENT } from "@/lib/access";
-import { PRODUCTS, formatVnd, priceOf, saleOn } from "@/lib/billing";
+import { PRODUCTS, formatVnd, onSaleEnd, priceOf, saleOn } from "@/lib/billing";
 import { tx } from "@/lib/i18n";
-import { pendingPromo } from "@/lib/promo";
+import { pendingPromo, takeSaleEnded } from "@/lib/promo";
 
 // Nhớ trong bộ nhớ trang (không lưu trình duyệt): đổi trang trong web không hiện lại, tải lại trang thì hiện lại.
 let dismissed = false;
 
+/* Bấm link thư sale khi sự kiện đã hết (từ 0h 13/12): báo "đã kết thúc", Kiki buồn đội mũ Noel. */
+function SaleEndedPopup({ onClose }: { onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-[rgba(36,18,58,0.55)] p-3 backdrop-blur-[2px] sale-pop-fade"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={tx("Sự kiện Siêu sale 12.12 đã kết thúc")}
+    >
+      <div
+        className="sale-pop-in relative w-full max-w-[380px] overflow-hidden rounded-[26px] border-2 border-[var(--sp-purple-deep)] bg-[#fbf8f1] text-center shadow-[6px_6px_0_var(--sp-purple-deep)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={tx("Đóng")}
+          className="absolute right-3 top-3 z-10 grid h-9 w-9 place-items-center rounded-full border-2 border-[var(--sp-purple-deep)] bg-white text-[18px] font-bold leading-none text-[var(--sp-purple-deep)]"
+        >
+          ×
+        </button>
+        <div className="relative bg-gradient-to-b from-[#e9e4f3] to-[#fbf8f1] px-6 pb-2 pt-7">
+          <span className="absolute left-4 top-4 -rotate-[8deg] rounded-[8px] border-2 border-[#a3111f]/70 px-2 py-0.5 text-[12px] font-extrabold tracking-[0.12em] text-[#a3111f]/80">
+            {tx("ĐÃ KẾT THÚC")}
+          </span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/mail/kiki-buon.png" alt={tx("Kiki buồn")} className="sale-ended-kiki mx-auto h-[150px] w-auto" />
+        </div>
+        <div className="px-6 pb-6">
+          <h2 className="font-[family-name:var(--font-sp-display)] text-[22px] font-bold leading-tight text-[var(--sp-purple-deep)]">
+            {tx("Siêu sale 12.12 đã kết thúc rồi")} 🥺
+          </h2>
+          <p className="mt-2 text-[14.5px] leading-relaxed text-[var(--sp-text-2)]">
+            {tx("Kiki tiếc quá… ưu đãi giảm 50% đã hết lúc 23h59 ngày 12/12. Cảm ơn bạn đã quan tâm Starly! Bạn vẫn học được với giá thường, và nhóm sẽ báo bạn ngay khi có ưu đãi mới.")}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              window.dispatchEvent(new CustomEvent(OPEN_PLANS_EVENT));
+            }}
+            className="mt-4 w-full rounded-[14px] border-2 border-[var(--sp-purple-deep)] bg-[var(--sp-peri)] px-5 py-3 text-[16px] font-bold text-white shadow-[3px_3px_0_var(--sp-purple-deep)]"
+          >
+            {tx("Xem các gói học")}
+          </button>
+          <button type="button" onClick={onClose} className="mt-2.5 text-[13.5px] font-semibold text-[var(--sp-muted)] hover:underline">
+            {tx("Để sau")}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export default function SalePopup({ force = false }: { force?: boolean }) {
+  const [ended, setEnded] = useState(false);
+  useEffect(() => {
+    // Đọc cờ bên trong hẹn giờ: chế độ StrictMode chạy effect 2 lần cũng không làm mất pop-up
+    const timer = window.setTimeout(() => takeSaleEnded() && setEnded(true), 600);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [open, setOpen] = useState(false);
   const now = useNow(open);
 
@@ -33,6 +100,8 @@ export default function SalePopup({ force = false }: { force?: boolean }) {
     const timer = window.setTimeout(() => setOpen(true), 700);
     return () => window.clearTimeout(timer);
   }, [force]);
+
+  useEffect(() => (open ? onSaleEnd(() => setOpen(false)) : undefined), [open]); // 0h 13/12: tự đóng pop-up
 
   useEffect(() => {
     if (!open) return;
@@ -54,6 +123,7 @@ export default function SalePopup({ force = false }: { force?: boolean }) {
     window.dispatchEvent(new CustomEvent(OPEN_PLANS_EVENT));
   }
 
+  if (ended) return <SaleEndedPopup onClose={() => setEnded(false)} />;
   if (!open) return null;
   return createPortal(
     <div

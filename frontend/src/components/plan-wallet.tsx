@@ -18,6 +18,7 @@ import {
   ADDON_PRICE,
   CODE_LENGTH,
   PRODUCTS,
+  onSaleEnd,
   priceOf,
   saleOn,
   TRIAL_DAYS,
@@ -430,6 +431,8 @@ function PlanModal({
   onDone: () => void;
 }) {
   const [view, setView] = useState<"plans" | "redeem">(initialView);
+  const [, redrawAtSaleEnd] = useState(0);
+  useEffect(() => onSaleEnd(() => redrawAtSaleEnd((n) => n + 1)), []); // 0h 13/12: tự về bảng tím, giá thường
   const saleTheme = view === "plans" && saleOn(); // 12.12: cả bảng gói đỏ vàng như poster
   const firstOpen = wallet.subjects.find((item) => item.addons < ADDON_MAX_PER_SUBJECT);
   // Thẻ gói nạp luôn hiện khi đã vào trang chủ; chỉ chọn được khi có môn còn chỗ nạp
