@@ -3,6 +3,7 @@
 import { currentLocale, tx } from "@/lib/i18n";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { FitProblem } from "@/lib/plan-limits";
+import type { ScheduleAdvice } from "@/lib/schedule-advice";
 import { IconCheck, IconLayers, IconTarget, IconX, Sparkle } from "@/components/icons";
 import { PilotMascot } from "@/components/loading-play";
 import { stripOutlineNumbers } from "@/lib/content-titles";
@@ -117,7 +118,7 @@ export type OutlineState =
 export type CreateStep = { title: string; complete: boolean };
 
 /* Tài liệu không vừa lịch (vượt trần 60'/buổi, 4 buổi/ngày, 50 buổi/môn): chặn trước khi gọi AI */
-export function FitBlock({ fit, onPickDays }: { fit: FitProblem; onPickDays: () => void }) {
+export function FitBlock({ fit, onPickDays, onAdvice, sessionLimit = 50 }: { fit: FitProblem; onPickDays: () => void; onAdvice?: () => void; sessionLimit?: number }) {
   const rows = [
     [tx("Tài liệu cần"), tx("khoảng {0} giờ học bài mới", [fit.needHours])],
     [tx("Lịch chứa được"), tx("{0} giờ · {1} ngày × {2} giờ", [fit.newHours.toLocaleString(currentLocale()), fit.studyDays, fit.hoursPerDay])],
@@ -140,16 +141,164 @@ export function FitBlock({ fit, onPickDays }: { fit: FitProblem; onPickDays: () 
         {fit.needDays !== null ? (
           <li>{tx("Hoặc chọn ít nhất {0} ngày học.", [fit.needDays])}</li>
         ) : fit.overCourse ? (
-          <li>{tx("Thêm ngày học vẫn không đủ: môn này vượt mức 50 buổi.")}</li>
+          <li>{tx("Thêm ngày học vẫn không đủ: môn này vượt mức {0} buổi.", [sessionLimit])}</li>
         ) : (
           <li>{tx("Thêm ngày học vẫn không đủ: không còn đủ ngày trước ngày thi.")}</li>
         )}
       </ul>
-      {fit.needDays !== null && (
-        <button type="button" onClick={onPickDays} className="sp-btn sp-btn-secondary mt-3 w-full justify-center py-2 text-[13px] sm:w-[220px]">
-          {tx("Chọn thêm ngày học")}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {onAdvice && (
+          <button type="button" onClick={onAdvice} className="sp-btn sp-btn-primary w-full justify-center py-2 text-[13px] sm:w-[220px]">
+            {tx("Xem gợi ý của Kiki")}
+          </button>
+        )}
+        {fit.needDays !== null && (
+          <button type="button" onClick={onPickDays} className="sp-btn sp-btn-secondary w-full justify-center py-2 text-[13px] sm:w-[220px]">
+            {tx("Chọn thêm ngày học")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* Popup gợi ý chọn lịch hợp lý khi tài liệu không vừa lịch (15/12/2026): mỗi cách sửa một nút áp dụng ngay */
+export function ScheduleAdvicePopup({
+  advice,
+  trial,
+  onClose,
+  onSetHours,
+  onPickDays,
+  onEditFiles,
+}: {
+  advice: ScheduleAdvice;
+  trial: boolean;
+  onClose: () => void;
+  onSetHours: (hours: number) => void;
+  onPickDays: (minDays: number, hours?: number) => void;
+  onEditFiles: () => void;
+}) {
+  const { fit } = advice;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  type Option = { key: string; title: string; detail: string; action: string; run: () => void };
+  const options: Option[] = [];
+  if (advice.raiseHours !== null) {
+    options.push({
+      key: "hours",
+      title: tx("Học {0} giờ mỗi ngày", [advice.raiseHours]),
+      detail: tx("Giữ nguyên {0} ngày học đã chọn, chỉ tăng thời gian mỗi ngày.", [fit.studyDays]),
+      action: tx("Đổi thành {0} giờ/ngày", [advice.raiseHours]),
+      run: () => onSetHours(advice.raiseHours as number),
+    });
+  }
+  if (advice.daysAtCurrent !== null) {
+    options.push({
+      key: "days",
+      title: tx("Chọn ít nhất {0} ngày học", [advice.daysAtCurrent]),
+      detail: tx("Giữ {0} giờ mỗi ngày, rải đều các ngày trước ngày thi.", [fit.hoursPerDay]),
+      action: tx("Chọn lại ngày học"),
+      run: () => onPickDays(advice.daysAtCurrent as number),
+    });
+  } else if (advice.daysAtMax !== null) {
+    options.push({
+      key: "max",
+      title: tx("Học 4 giờ/ngày và chọn ít nhất {0} ngày", [advice.daysAtMax]),
+      detail: tx("Ngày thi khá gần: cần học nhiều hơn mỗi ngày và thêm ngày học."),
+      action: tx("Áp dụng 4 giờ và chọn ngày"),
+      run: () => onPickDays(advice.daysAtMax as number, 4),
+    });
+  }
+  const mustCut = options.length === 0;
+  options.push({
+    key: "cut",
+    title: mustCut
+      ? tx("Bỏ bớt khoảng {0} trang tài liệu", [advice.cutPagesAtBest || advice.cutPages])
+      : tx("Hoặc bỏ bớt khoảng {0} trang", [advice.cutPages]),
+    detail: advice.overCourse
+      ? trial
+        ? tx("Gói dùng thử học tối đa {0} buổi mỗi môn. Bỏ bớt chương không thi, hoặc mua gói để học tới 50 buổi.", [advice.sessionLimit])
+        : tx("Mỗi môn tối đa {0} buổi. Bỏ bớt chương không thi, hoặc tách thành 2 môn.", [advice.sessionLimit])
+      : mustCut
+        ? tx("Dù học 4 giờ mỗi ngày đến trước ngày thi vẫn chưa đủ. Hãy bỏ mục lục, bài tập mẫu dài hoặc chương không thi.")
+        : tx("Bỏ mục lục, bài tập mẫu dài hoặc chương không thi."),
+    action: tx("Sửa tài liệu"),
+    run: onEditFiles,
+  });
+
+  return (
+    <div
+      className="sp-dialog-veil fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(47,42,74,0.45)] p-4 backdrop-blur-[2px]"
+      onClick={(event) => event.target === event.currentTarget && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="schedule-advice-title"
+        className="sp-dialog-pop relative max-h-[92vh] w-full max-w-[560px] overflow-y-auto rounded-[24px] border-2 border-[var(--sp-line)] bg-white p-5 shadow-[4px_4px_0_var(--sp-lav-line)] sm:p-6"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={tx("Đóng")}
+          className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full text-[var(--sp-muted)] hover:bg-[var(--sp-surface-2)]"
+        >
+          <IconX size={18} />
         </button>
-      )}
+        <div className="grid grid-cols-[76px_minmax(0,1fr)] items-center gap-3 pr-8">
+          <PilotMascot size={76} pose="point" />
+          <div>
+            <h2 id="schedule-advice-title" className="text-[20px] font-extrabold leading-tight text-[var(--sp-purple)]">
+              {tx("Lịch học chưa vừa tài liệu")}
+            </h2>
+            <p className="mt-1 text-[13.5px] leading-relaxed text-[var(--sp-text-2)]">
+              {tx("Tài liệu cần khoảng {0} giờ học bài mới, lịch đang chọn chứa được {1} giờ ({2} ngày × {3} giờ).", [
+                fit.needHours,
+                fit.newHours.toLocaleString(currentLocale()),
+                fit.studyDays,
+                fit.hoursPerDay,
+              ])}
+            </p>
+          </div>
+        </div>
+
+        <p className="mt-4 text-[13px] font-bold text-[var(--sp-ink)]">{tx("Kiki gợi ý cách sửa:")}</p>
+        <ol className="mt-2 space-y-2">
+          {options.map((option, index) => (
+            <li
+              key={option.key}
+              className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-2xl border-2 border-[var(--sp-lav-line)] bg-[var(--sp-lav)] p-3 sm:grid-cols-[28px_minmax(0,1fr)_190px] sm:items-center"
+            >
+              <span className="grid h-7 w-7 place-items-center rounded-full bg-[var(--sp-purple)] text-[13px] font-extrabold text-white">{index + 1}</span>
+              <div>
+                <p className="text-[14px] font-extrabold text-[var(--sp-ink)]">{option.title}</p>
+                <p className="mt-0.5 text-[12.5px] leading-snug text-[var(--sp-muted)]">{option.detail}</p>
+              </div>
+              <button
+                type="button"
+                onClick={option.run}
+                className={`sp-btn ${index === 0 ? "sp-btn-primary" : "sp-btn-secondary"} col-start-2 w-full justify-center py-2 text-[13px] sm:col-start-3`}
+              >
+                {option.action}
+              </button>
+            </li>
+          ))}
+        </ol>
+
+        <div className="mt-4 rounded-2xl bg-[var(--sp-surface-2)] px-4 py-3 text-[12.5px] leading-relaxed text-[var(--sp-text-2)]">
+          <p className="font-bold text-[var(--sp-ink)]">{tx("Mẹo chọn lịch vừa sức")}</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            <li>{tx("1–3 giờ mỗi ngày là vừa sức; mỗi ngày tối đa 4 buổi, mỗi buổi không quá 60 phút.")}</li>
+            <li>{tx("Học đều các ngày trong tuần dễ giữ nhịp hơn dồn vào cuối tuần.")}</li>
+            <li>{tx("Chừa 1–2 ngày cuối trước ngày thi để ôn lại phần yếu.")}</li>
+            <li>{tx("Starly đã chừa sẵn 20% thời gian để ôn lại và làm lại bài kiểm tra.")}</li>
+          </ul>
+        </div>
+      </div>
     </div>
   );
 }

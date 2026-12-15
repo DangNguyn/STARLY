@@ -83,7 +83,7 @@ class Query:
         rows = self.rows()
         hit = [r for r in rows if all(f(r) for f in self.filters)]
         if self.op == "insert":
-            row = {"created_at": f"2026-12-04T10:{next(ids):05d}", **self.payload}
+            row = {"created_at": f"{__import__('datetime').date.today().isoformat()}T10:{next(ids):05d}", **self.payload}
             row.setdefault("id", f"id{next(ids)}")
             if self.name == "community_posts":
                 row.setdefault("deleted_at", None)

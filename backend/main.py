@@ -687,7 +687,10 @@ def abandon_empty_exam_plan(exam_plan_id: UUID):
     if topic_ids:
         supabase.table("topics").delete().eq("exam_plan_id", plan_id).eq("user_id", user_id).execute()
     supabase.table("exam_plans").delete().eq("id", plan_id).eq("user_id", user_id).execute()
-    billing.refund_credit(user_id, plan_id)  # tạo môn lỗi, chưa có buổi học: hoàn lượt
+    try:
+        billing.refund_credit(user_id, plan_id)  # tạo môn lỗi, chưa có buổi học: hoàn lượt
+    except Exception as error:  # không để lỗi hoàn lượt chặn việc dọn kế hoạch rỗng
+        print("Không hoàn được lượt môn:", str(error))
 
     subject_id = plan[0].get("subject_id")
     if subject_id:

@@ -1,6 +1,7 @@
 "use client";
 
 import { checkFit, sessionCap } from "@/lib/plan-limits";
+import { scheduleAdvice } from "@/lib/schedule-advice";
 import { currentLocale, tx } from "@/lib/i18n";
 import {
   useCallback,
@@ -27,6 +28,7 @@ import {
   type CapacityCheck,
   CapacityWarning,
   FitBlock,
+  ScheduleAdvicePopup,
   type OutlineChapter,
   type OutlineState,
   type PlanMode,
@@ -1387,6 +1389,37 @@ export default function StudyPlansPage() {
     ? checkFit(totalChars, selectedStudyDates.length, Number(dailyHours), daysToExam ?? Infinity, onTrial ? fileLimits.sessions : undefined)
     : null;
 
+  // Gợi ý sửa lịch (15/12/2026): tự mở popup mỗi khi lịch vừa đổi mà tài liệu không vừa
+  const advice = isScheduleConfirmed
+    ? scheduleAdvice(totalChars, selectedStudyDates.length, Number(dailyHours), daysToExam, onTrial ? fileLimits.sessions : undefined)
+    : null;
+  const [isAdviceOpen, setIsAdviceOpen] = useState(false);
+  const [dayHint, setDayHint] = useState("");
+  const adviceKeyRef = useRef("");
+  const adviceKey = advice ? `${totalChars}|${selectedStudyDates.length}|${dailyHours}|${daysToExam}` : "";
+  useEffect(() => {
+    if (!adviceKey) {
+      adviceKeyRef.current = "";
+      return;
+    }
+    if (adviceKeyRef.current === adviceKey) return;
+    adviceKeyRef.current = adviceKey;
+    setIsAdviceOpen(true);
+  }, [adviceKey]);
+  /* Số ngày mỗi tuần nhỏ nhất để có đủ minDays ngày học trước ngày thi */
+  const perWeekFor = (minDays: number) => {
+    if (!daysToExam) return 7;
+    for (let perWeek = 1; perWeek <= 7; perWeek += 1) {
+      const total = Math.floor(daysToExam / 7) * perWeek + Math.min(perWeek, daysToExam % 7);
+      if (total >= minDays) return perWeek;
+    }
+    return 7;
+  };
+
+  useEffect(() => {
+    if (!isScheduleDialogOpen) setDayHint("");
+  }, [isScheduleDialogOpen]);
+
   const estimatedStudyDays = useMemo(() => {
     if (selectedStudyDates.length > 0) return selectedStudyDates.length;
     if (!daysToExam) return 0;
@@ -1685,7 +1718,7 @@ export default function StudyPlansPage() {
 
           {/* --- Cột phải: tài liệu + cách chia --- */}
           <div className="space-y-6 border-t-2 border-dashed border-[var(--sp-line)] p-5 sm:p-7 lg:border-l-2 lg:border-t-0">
-            <div>
+            <div id="plan-files" className="scroll-mt-24">
               <StepHead number={3} title={tx("Tài liệu")} done={workflowSteps[2].complete} />
               <MaterialDropzone
                 compact
@@ -1749,6 +1782,8 @@ export default function StudyPlansPage() {
                 <FitBlock
                   fit={fit}
                   onPickDays={() => setIsScheduleDialogOpen(true)}
+                  onAdvice={advice ? () => setIsAdviceOpen(true) : undefined}
+                  sessionLimit={onTrial ? fileLimits.sessions : 50}
                 />
               </div>
             )}
@@ -1779,6 +1814,11 @@ export default function StudyPlansPage() {
           onClick={(event) => event.target === event.currentTarget && setIsScheduleDialogOpen(false)}
         >
           <div className="sp-dialog-pop max-h-[92vh] w-full max-w-[860px] overflow-y-auto rounded-[24px]">
+            {dayHint && (
+              <p role="status" className="rounded-t-[24px] border-b-2 border-[var(--sp-lav-line)] bg-[var(--sp-lav)] px-5 py-2.5 text-[13px] font-bold text-[var(--sp-purple)]">
+                💡 {dayHint}
+              </p>
+            )}
             <StudyDayPicker
               weeks={getStudyWeeks()}
               selectedDates={selectedStudyDates}
@@ -1806,6 +1846,41 @@ export default function StudyPlansPage() {
             />
           </div>
         </div>
+      )}
+
+      {isAdviceOpen && advice && !isScheduleDialogOpen && (
+        <ScheduleAdvicePopup
+          advice={advice}
+          trial={onTrial}
+          onClose={() => setIsAdviceOpen(false)}
+          onSetHours={(hours) => {
+            setDailyHours(String(hours));
+            setIsAdviceOpen(false);
+            setFeedback(tx("Đã đổi thành {0} giờ mỗi ngày, lịch học đã vừa tài liệu.", [hours]), "success");
+          }}
+          onPickDays={(minDays, hours) => {
+            if (hours) setDailyHours(String(hours));
+            const perWeek = perWeekFor(minDays);
+            setStudyDays(String(perWeek));
+            setSelectedStudyDates([]);
+            setIsScheduleConfirmed(false);
+            setIsScheduleTableExpanded(true);
+            setIsAdviceOpen(false);
+            setFeedback("");
+            setDayHint(
+              tx("Kiki gợi ý: chọn {0} ngày mỗi tuần để có ít nhất {1} ngày học{2}.", [
+                perWeek,
+                minDays,
+                hours ? tx(", học {0} giờ/ngày", [hours]) : "",
+              ])
+            );
+            setIsScheduleDialogOpen(true);
+          }}
+          onEditFiles={() => {
+            setIsAdviceOpen(false);
+            document.getElementById("plan-files")?.scrollIntoView({ behavior: "smooth", block: "center" });
+          }}
+        />
       )}
 
       <PlanPreviewDialog

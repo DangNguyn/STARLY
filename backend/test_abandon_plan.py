@@ -35,6 +35,8 @@ db = {
 }
 main.supabase = FakeSupabase(db)
 main.supabase.storage = FakeStorage()
+import billing
+billing.supabase = main.supabase
 
 with acting_as("u"):
     main.abandon_empty_exam_plan(uuid.UUID(P_EMPTY))
