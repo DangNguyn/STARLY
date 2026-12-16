@@ -856,7 +856,10 @@ def redeem_code(request: RedeemRequest):
         owner = str(activation["user_id"])
         # Mã quà tặng gửi cho người chưa có tài khoản (06/12/2026): gắn với Gmail ("email:..."),
         # ai đăng nhập đúng Gmail đó thì nhập được
-        if owner.startswith("email:"):
+        # "any": mã tặng không gắn tài khoản, ai nhập trước thì được (chỉ một lần)
+        if owner == "any":
+            pass
+        elif owner.startswith("email:"):
             if owner[6:].strip().lower() != current_user_email().strip().lower():
                 raise HTTPException(status_code=403, detail="Mã này được tặng cho một Gmail khác. Hãy đăng nhập đúng Gmail đã nhận thư.")
         elif owner != user_id:
@@ -868,7 +871,7 @@ def redeem_code(request: RedeemRequest):
             raise HTTPException(status_code=400, detail="Mã đã quá hạn nhập (6 tháng kể từ ngày mua). Liên hệ hỗ trợ kèm mã đơn.")
         # Chỉ một lần kích hoạt: cập nhật khi used_at còn trống
         taken = (
-            supabase.table(CODES).update({"used_at": _now().isoformat()})
+            supabase.table(CODES).update({"used_at": _now().isoformat(), "user_id": user_id})
             .eq("code", code).is_("used_at", "null").execute().data
         )
         if not taken:
