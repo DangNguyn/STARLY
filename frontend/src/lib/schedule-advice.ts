@@ -23,7 +23,8 @@ export function scheduleAdvice(
   studyDays: number,
   dailyHours: number,
   daysToExam: number | null,
-  maxSessions: number = MAX_SESSIONS
+  maxSessions: number = MAX_SESSIONS,
+  totalPages: number | null = null
 ): ScheduleAdvice | null {
   const available = daysToExam ?? Infinity;
   const fit = checkFit(totalChars, studyDays, dailyHours, available, maxSessions);
@@ -52,13 +53,20 @@ export function scheduleAdvice(
     cutPagesAtBest = best ? Math.max(1, best.cutPages) : 0;
   }
 
+  // Quy đổi "trang chữ dày" (2.500 ký tự) sang trang thật của tài liệu, không vượt tổng số trang
+  const realPages = (pages: number) => {
+    if (!totalPages || totalPages < 2) return pages;
+    const ratio = Math.min(1, (pages * 2500) / Math.max(1, totalChars));
+    return Math.min(totalPages - 1, Math.max(1, Math.ceil(ratio * totalPages)));
+  };
+
   return {
     fit,
     raiseHours,
     daysAtCurrent,
     daysAtMax,
-    cutPages: Math.max(1, fit.cutPages),
-    cutPagesAtBest,
+    cutPages: realPages(Math.max(1, fit.cutPages)),
+    cutPagesAtBest: cutPagesAtBest ? realPages(cutPagesAtBest) : 0,
     overCourse: fit.overCourse,
     sessionLimit: maxSessions,
   };

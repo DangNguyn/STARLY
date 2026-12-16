@@ -34,4 +34,8 @@ assert.equal(a.overCourse, true);
 assert.equal(a.sessionLimit, 5);
 assert.equal(a.daysAtCurrent, null);
 
+// 6. Tài liệu 60 trang thật, lịch quá ít: số trang cần bỏ không vượt 59
+a = scheduleAdvice(hours(15), 1, 1, 40, 50, 60)!;
+assert.ok(a.cutPages <= 59 && a.cutPages >= 1, String(a.cutPages));
+
 console.log("OK: schedule-advice");

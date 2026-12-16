@@ -1391,12 +1391,13 @@ export default function StudyPlansPage() {
 
   // Gợi ý sửa lịch (15/12/2026): tự mở popup mỗi khi lịch vừa đổi mà tài liệu không vừa
   const advice = isScheduleConfirmed
-    ? scheduleAdvice(totalChars, selectedStudyDates.length, Number(dailyHours), daysToExam, onTrial ? fileLimits.sessions : undefined)
+    ? scheduleAdvice(totalChars, selectedStudyDates.length, Number(dailyHours), daysToExam, onTrial ? fileLimits.sessions : undefined, totalPages)
     : null;
   const [isAdviceOpen, setIsAdviceOpen] = useState(false);
   const [dayHint, setDayHint] = useState("");
   const adviceKeyRef = useRef("");
-  const adviceKey = advice ? `${totalChars}|${selectedStudyDates.length}|${dailyHours}|${daysToExam}` : "";
+  // Chỉ tự mở khi vừa xác nhận ngày học hoặc đổi tài liệu; đổi ngày thi, giờ học thì không bật lại (vẫn mở được bằng nút "Xem gợi ý của Kiki")
+  const adviceKey = advice ? `${totalChars}|${selectedStudyDates.join(",")}` : "";
   useEffect(() => {
     if (!adviceKey) {
       adviceKeyRef.current = "";
